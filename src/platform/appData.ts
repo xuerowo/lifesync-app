@@ -144,6 +144,26 @@ export const fetchAppData = async (): Promise<AppLoadResult> => {
   return createBrowserBackend().load();
 };
 
+/**
+ * 讀檔失敗畫面能不能提供「載入最近一次自動備份」：電腦版看 electronAPI 有沒有 restoreLatestBackup（和原本一樣）；
+ * Android App 一律可以（手機的存檔層也有每日備份和快照）；瀏覽器模式不行
+ */
+export const canRestoreLatestBackup = (): boolean => {
+  if (window.electronAPI?.restoreLatestBackup) return true;
+  return detectPlatform() === 'capacitor';
+};
+
+/**
+ * 「載入最近一次自動備份」：電腦版交給主程序（electronAPI.restoreLatestBackup，和原本一樣，失敗時可能丟錯）；
+ * Android App 用手機的存檔層（優先用帶 _sync 的備份、還原後換裝置代號，不丟錯）。
+ * 只在 canRestoreLatestBackup() 是 true 時呼叫
+ */
+export const restoreLatestBackupOnPlatform = async (): Promise<RestoreBackupResult> => {
+  if (window.electronAPI?.restoreLatestBackup) return window.electronAPI.restoreLatestBackup();
+  if (detectPlatform() === 'capacitor') return (await import('./capacitorData.ts')).restorePhoneLatestBackup();
+  return { status: 'error', code: 'RESTORE_NOT_AVAILABLE', error: '這個環境不能從自動備份還原' };
+};
+
 /** 存檔。失敗時丟出帶 code 的錯誤 */
 export const persistData = async (data: LifeSyncData): Promise<void> => {
   const platform = detectPlatform();

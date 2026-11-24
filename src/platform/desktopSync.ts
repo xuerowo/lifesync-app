@@ -990,7 +990,13 @@ export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined
 export function getDesktopSync(): Promise<SyncController | null> {
   shared ??=
     detectPlatform() === 'capacitor'
-      ? import('./phoneSync.ts').then((m) => m.createPhoneSync())
+      ? import('./phoneSync.ts')
+          .then((m) => m.createPhoneSync())
+          // 連手機版的檔都載入不了（照理不會）：照第 0 階段的方式讀檔、存檔，不要讓畫面卡在讀取中
+          .catch((e: unknown) => {
+            console.error('[phoneSync] 載入失敗:', e);
+            return null;
+          })
       : detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined);
   return shared;
 }

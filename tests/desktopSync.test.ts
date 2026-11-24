@@ -1118,7 +1118,25 @@ describe('getDesktopSync：Android App 才載入 phoneSync.ts', () => {
     expect(loaded.created).toBe(1);
   });
 
-  it('phoneSync.ts 現在還沒做（WP7）：createPhoneSync() 回 null，手機照原本的方式讀檔、存檔', async () => {
-    expect(await createPhoneSync()).toBeNull();
+  it('Android App：連 phoneSync.ts 都載入不了時當成沒有控制器（null），畫面不會卡在讀取中', async () => {
+    vi.resetModules();
+    vi.doMock('../src/platform/detect.ts', () => ({ detectPlatform: () => 'capacitor' }));
+    vi.doMock('../src/platform/phoneSync.ts', () => {
+      throw new Error('chunk failed to load (test)');
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mod = await import('../src/platform/desktopSync.ts');
+    expect(await mod.getDesktopSync()).toBeNull();
+    errors.mockRestore();
+  });
+
+  it('createPhoneSync() 絕不丟錯（第 2 階段計畫修訂 B3）：沒有 Android 外掛時照樣建好控制器，讀檔回報失敗而不是卡住', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sync = await createPhoneSync();
+    expect(sync).not.toBeNull();
+    const loaded = await sync!.load();
+    expect(loaded.result.ok).toBe(false);
+    expect(sync!.getStatus().mode).toBe('unavailable');
+    errors.mockRestore();
   });
 });

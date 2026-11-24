@@ -4,6 +4,8 @@
 // 手機沒有「關窗」，App 退到背景（回主畫面、切到別的 App、關螢幕）之後隨時可能被滑掉或被系統關掉，
 // 剛改完就離開的話，那 500 毫秒內的修改會不見。所以手機一退到背景就立刻存，不等計時器。
 // 電腦版和瀏覽器模式不裝（行為不變）。
+// 手機有新同步控制器時（src/platform/phoneSync.ts），進背景的存檔改由控制器做（它接了同一個 'pause'，
+// 先存好再同步），AppDataContext 這時傳進來的 flush 什麼都不做，免得兩邊搶著存同一份。
 
 import { App } from '@capacitor/app';
 import { detectPlatform } from './detect.ts';

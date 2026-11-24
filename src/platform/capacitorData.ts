@@ -8,7 +8,11 @@ import { createDefaultData } from '../shared/defaultData.ts';
 import { createSampleData } from './sampleData.ts';
 import { createPhoneStorage, DATA_FILE_NAME } from './phoneStorage.ts';
 import type { PhoneStorage } from './phoneStorage.ts';
+import { createPhoneIdentityStore } from './phoneIdentity.ts';
+import type { PhoneIdentityStore } from './phoneIdentity.ts';
+import { restorePhoneBackup } from './phoneSyncApi.ts';
 import type { AppDataBackend } from './appData.ts';
+import type { RestoreBackupResult } from '../types/electronApi.ts';
 
 export { serializeForPhone } from './phoneStorage.ts';
 
@@ -66,3 +70,30 @@ export const getPhoneStorage = (): Promise<PhoneStorage> => {
 };
 
 export const createCapacitorBackend = async (): Promise<AppDataBackend> => createPhoneBackend(await getPhoneStorage());
+
+// 整個 App 只有一份手機身分檔（新同步的「這台裝置是誰」）：同步控制器和「載入最近一次自動備份」共用同一個佇列
+let phoneIdentity: Promise<PhoneIdentityStore> | null = null;
+
+/** 手機的身分檔（第一次呼叫時才載入外掛；讀寫要等第一次用到時才做） */
+export const getPhoneIdentityStore = (): Promise<PhoneIdentityStore> => {
+  phoneIdentity ??= import('./filesPlugin.ts').then(({ LifeSyncFiles }) => createPhoneIdentityStore({ files: LifeSyncFiles }));
+  phoneIdentity.catch(() => {
+    phoneIdentity = null;
+  });
+  return phoneIdentity;
+};
+
+/**
+ * 讀檔失敗畫面的「載入最近一次自動備份」（手機版；電腦版是 electronAPI.restoreLatestBackup）：
+ * 優先用帶 _sync 的備份，還原後換新的裝置代號；不丟錯（規則見 phoneSyncApi.ts 的 restorePhoneBackup）
+ */
+export const restorePhoneLatestBackup = async (): Promise<RestoreBackupResult> => {
+  let storage: PhoneStorage;
+  let identity: PhoneIdentityStore;
+  try {
+    [storage, identity] = await Promise.all([getPhoneStorage(), getPhoneIdentityStore()]);
+  } catch (e) {
+    return { status: 'error', code: 'RESTORE_FAILED', error: e instanceof Error ? e.message : String(e), dataFile: DATA_FILE_NAME };
+  }
+  return restorePhoneBackup(storage, identity);
+};

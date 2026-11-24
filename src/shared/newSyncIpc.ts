@@ -10,10 +10,16 @@ export interface SyncTestConfig {
   masterPassword: string;
 }
 
-/** IPC sync-test-config-get 的回傳值 */
+/**
+ * IPC sync-test-config-get 的回傳值（手機版的 src/platform/phoneSyncApi.ts 也回同樣的格式）。
+ * 手機才有的錯誤碼：
+ * - NO_CLOUD_CONFIG：沒有雲端設定（測試版：建置時沒帶到測試用設定，要用 npm run android:apk 重新建置；
+ *   正式版：用戶還沒填）
+ * - CLOUD_CONFIG_UNREADABLE：正式版存的設定讀不出來（金鑰失效、檔案壞了），請用戶重新輸入
+ */
 export type SyncTestConfigResult =
   | { ok: true; config: SyncTestConfig }
-  | { ok: false; code: 'NEW_SYNC_DISABLED' | 'NO_TEST_CONFIG' | 'BAD_TEST_CONFIG'; error: string };
+  | { ok: false; code: 'NEW_SYNC_DISABLED' | 'NO_TEST_CONFIG' | 'BAD_TEST_CONFIG' | 'NO_CLOUD_CONFIG' | 'CLOUD_CONFIG_UNREADABLE'; error: string };
 
 /** IPC sync-savepoint-local 的請求（檔名一律是存檔點檔名，見 src/sync/cloudLayout.ts） */
 export type SavepointLocalRequest =

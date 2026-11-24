@@ -372,3 +372,15 @@ export const WHOLE_RESTORE_SYNC_NOTE =
 
 /** 在原本的確認文字後面加上新同步的說明 */
 export const withWholeRestoreSyncNote = (message: string): string => `${message}\n\n${WHOLE_RESTORE_SYNC_NOTE}`;
+
+// ── 手機的雲端設定讀不到（src/platform/phoneSyncApi.ts 的 configError；WP10 依手機的面板再調整說法）──
+
+/** 測試版建置時沒帶到測試用的雲端設定（NO_CLOUD_CONFIG） */
+export const PHONE_TEST_CONFIG_MISSING_TEXT =
+  '這個測試版建置時沒有帶到測試用的雲端設定。請在電腦上用 npm run android:apk 重新建置、重新安裝這個 App。';
+
+/** 正式版還沒填雲端設定（NO_CLOUD_CONFIG） */
+export const PHONE_USER_CONFIG_MISSING_TEXT = '還沒設定雲端。請在下面填好雲端網址、帳號、應用程式密碼和主密碼。';
+
+/** 正式版存的雲端設定讀不出來（CLOUD_CONFIG_UNREADABLE） */
+export const PHONE_USER_CONFIG_UNREADABLE_TEXT = '這台存的雲端設定讀不出來了（可能是手機的安全金鑰換掉了）。請重新輸入一次雲端設定。';
