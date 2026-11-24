@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Zap, X, ArrowUp, ArrowDown } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { comparePriorityOrder } from '../../domain/tasks.ts';
 
 interface PriorityManagerProps {
@@ -12,6 +13,7 @@ interface PriorityManagerProps {
 
 const PriorityManager = ({ isOpen, onClose }: PriorityManagerProps) => {
   const { data, updateData } = useAppData();
+  useBackHandler(isOpen, onClose); // Android 返回鍵＝按 X
   
   if (!isOpen) return null;
   

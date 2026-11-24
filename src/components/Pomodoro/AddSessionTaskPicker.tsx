@@ -2,6 +2,7 @@ import React, { useEffect, useEffectEvent, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Target, X } from 'lucide-react';
 import { formatTaskTime } from '../../utils/index.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import type { SubTask } from '../../types/data.ts';
 
 interface AddSessionTaskPickerProps {
@@ -19,6 +20,7 @@ interface AddSessionTaskPickerProps {
  */
 const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerProps) => {
   const closeRef = useRef<HTMLButtonElement>(null);
+  useBackHandler(true, onClose); // Android 返回鍵＝按 X
 
   // 計時器每秒都會讓畫面重繪，onClose 每次都是新的函式；用 useEffectEvent 讓下面的 effect 只在打開時跑一次，
   // 否則鍵盤焦點會每秒被拉回關閉鈕

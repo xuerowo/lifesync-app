@@ -15,7 +15,7 @@ installNativeDialogs(window)
 installFocusGuard(window)
 // 焦點診斷：平常不記錄，Ctrl+Shift+F11 開啟、Ctrl+Shift+F12 記下狀態（見 focusDiagnostics.ts）
 installFocusDiagnostics(window)
-// Android 返回鍵：暫時先縮到背景（見 platform/backButton.ts）
+// Android 返回鍵：先關視窗、再退回分頁，最後才縮到背景（見 platform/backButton.ts）
 installBackButton()
 
 // index.html 一定有 <div id="root">，所以 ! 是安全的

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { RotateCw, X, CheckCircle2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { INDICATORS } from '../../constants/index.tsx';
 import { formatForDateTimeLocal } from '../../utils/index.ts';
 import { addHistoryRecord, historyFieldsFromTask, linkableHistoryTasks } from '../../domain/taskHistory.ts';
@@ -22,6 +23,7 @@ type LocalHistory = EditingTaskHistory & Required<Pick<EditingTaskHistory, 'titl
 const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHistoryEditorProps) => {
   // syncClampOptions：新同步啟用時完成次數照實加減；平常是 undefined
   const { data, updateData, syncClampOptions } = useAppData();
+  useBackHandler(true, () => setEditingTaskHistory(null)); // Android 返回鍵＝按 X
   // 預設值先放進一個變數再展開：completedAt 在型別上一定有，直接寫在同一個物件裡型別檢查會說「一定被蓋掉」。
   // 執行起來和原本一樣（資料檔裡缺 completedAt 的舊紀錄仍會用現在時間）
   const defaults: LocalHistory = {

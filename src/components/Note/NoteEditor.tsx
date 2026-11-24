@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { BookOpen, X, CheckCircle2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { DISCARD_NOTE_MESSAGE, hasUnsavedNoteChanges } from '../../domain/confirmations.ts';
 import type { Dispatch, SetStateAction } from 'react';
 import type { EditingNote } from '../../types/ui.ts';
@@ -35,6 +36,7 @@ const NoteEditor = ({ editingNote, setEditingNote }: NoteEditorProps) => {
     if (hasUnsavedNoteChanges(editingNote, localItem) && !confirm(DISCARD_NOTE_MESSAGE)) return;
     setEditingNote(null);
   };
+  useBackHandler(true, handleClose); // Android 返回鍵＝按 X（有沒存的修改時照樣先問）
 
   return createPortal(
     <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
