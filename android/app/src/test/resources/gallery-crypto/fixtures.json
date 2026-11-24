@@ -1,0 +1,44 @@
+[
+  {
+    "file": "desktop-synthetic.png.e2ee",
+    "plain": "synthetic.png",
+    "password": "fixture-only-test-password",
+    "sha256": "9a2b3e07406273dd20e78e58d96bd4838ae8f89a7deaa34ff5b39dd1fff13f5e",
+    "madeBy": "electron/galleryCrypto.ts"
+  },
+  {
+    "file": "desktop-fixed.bin.e2ee",
+    "plain": "fixed.bin",
+    "password": "fixture-only-test-password",
+    "sha256": "883c67e32042ca1bae9fc29f4eb0decaa08bc424960395f0f2f84f59c56c6cdf",
+    "madeBy": "electron/galleryCrypto.ts"
+  },
+  {
+    "file": "desktop-unicode-password.bin.e2ee",
+    "plain": "fixed.bin",
+    "password": "測試用密碼-fixture-🔐-é",
+    "sha256": "883c67e32042ca1bae9fc29f4eb0decaa08bc424960395f0f2f84f59c56c6cdf",
+    "madeBy": "electron/galleryCrypto.ts"
+  },
+  {
+    "file": "desktop-empty.e2ee",
+    "plain": null,
+    "password": "fixture-only-test-password",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "madeBy": "electron/galleryCrypto.ts"
+  },
+  {
+    "file": "desktop-data.json.e2ee",
+    "plain": "data.json",
+    "password": "測試用密碼-fixture-🔐-é",
+    "sha256": "3ff4f82642061b50524a958446adf0fb1048b9d8eb5df5b8fea546c03c5ccdb4",
+    "madeBy": "src/utils/crypto.ts"
+  },
+  {
+    "file": "android-made.png.e2ee",
+    "plain": "synthetic.png",
+    "password": "fixture-only-test-password",
+    "sha256": "9a2b3e07406273dd20e78e58d96bd4838ae8f89a7deaa34ff5b39dd1fff13f5e",
+    "madeBy": "android GalleryCrypto plugin"
+  }
+]

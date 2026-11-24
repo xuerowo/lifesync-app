@@ -1,0 +1,3 @@
+# 加密相容性測試檔：每個位元組都要和產生時一樣，不能讓 Git 轉換換行符號
+android/app/src/test/resources/gallery-crypto/** binary
+android/app/src/test/resources/gallery-crypto/fixtures.json -binary text eol=lf
