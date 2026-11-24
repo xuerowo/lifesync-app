@@ -43,6 +43,7 @@ import { readSyncFormat } from '../sync/format.ts';
 import { isHlc } from '../sync/hlc.ts';
 import { withLocalOnly } from '../sync/index.ts';
 import type { DeviceId, SyncMetaLocal } from '../sync/model.ts';
+import { recordCreatedBy } from '../sync/notices.ts';
 import type { SyncNotice } from '../sync/notices.ts';
 import type { LegacyRestorePointSource, RestorePoint, SavepointLocalStore } from '../sync/savepoints.ts';
 import { SyncSession, SyncSessionError, rotateMeta } from '../sync/session.ts';
@@ -183,6 +184,8 @@ export interface DesktopSync {
   start(): void;
   /** 目前畫面上的資料（還沒讀完是 null） */
   currentData(): LifeSyncData | null;
+  /** 紀錄（例如 'taskHistory:<id>'）是這台還是別台建立的（「重複完成」清單用）；新同步還沒開始或看不出來時 null */
+  recordOrigin(key: string): 'this' | 'other' | null;
   /** 讀完檔了（之後畫面的 setData 都要經過 apply） */
   isLoaded(): boolean;
   /** 畫面改資料（setData、updateData 都經過這裡） */
@@ -812,6 +815,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       void syncNow('load');
     },
     currentData: () => screen,
+    recordOrigin: (key) => (mode.kind === 'active' ? recordCreatedBy(mode.session.head, key) : null),
     isLoaded: () => screen !== null,
     apply,
     save,

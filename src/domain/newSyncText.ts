@@ -99,7 +99,7 @@ export function describeNotice(notice: SyncNotice): string {
     case 'keptAfterRemoteDelete':
       return `另一台裝置刪掉了${notice.title ? `「${notice.title}」` : '一筆資料'}，但這台在那之後還改過它，所以先保留下來。不需要的話可以再刪一次。`;
     case 'duplicateCompletion':
-      return `同一個任務${notice.date ? `在 ${notice.date} ` : ''}被兩台裝置各完成了一次，兩筆紀錄都留著。如果其實只做了一次，可以到「任務歷史」刪掉多的那一筆。`;
+      return `同一個任務${notice.date ? `在 ${notice.date} ` : ''}被兩台裝置各完成了一次，兩筆紀錄都留著。如果其實只做了一次，可以在多的那一筆按「撤銷這一筆」。`;
     case 'goalsOverLimit':
       return `有一個維度的目標太多了（共 ${notice.count} 個），請刪掉一些。`;
     case 'clockSkew':
@@ -124,6 +124,48 @@ export function describeNotice(notice: SyncNotice): string {
 /** 同一種提醒只留一則（例如好幾個檔案都是另一組資料） */
 export function noticeLines(notices: readonly SyncNotice[]): string[] {
   return [...new Set(notices.map(describeNotice))];
+}
+
+// ── 重複完成（撤銷其中一筆）──────────────────────────────────────────────────
+
+/** 重複完成清單上面的說明；title 是任務名稱，date 是每日、每週任務重複的那一天 */
+export function duplicateCompletionHeading(title: string, date?: string): string {
+  return (
+    `「${title}」${date ? `在 ${date} ` : ''}被兩台裝置各完成了一次，兩筆紀錄都留著。` +
+    '如果其實只做了一次，在多的那一筆按「撤銷這一筆」，會刪掉那筆紀錄，並把它多給的券和次數扣回來。'
+  );
+}
+
+/** 一筆紀錄是哪台完成的 */
+export function recordOriginText(origin: 'this' | 'other' | null): string | null {
+  if (origin === 'this') return '這台完成的';
+  if (origin === 'other') return '另一台裝置完成的';
+  return null;
+}
+
+/** 「撤銷這一筆」前的確認 */
+export function confirmRevertDuplicateMessage(info: {
+  title: string;
+  /** 完成時間（毫秒）；不知道時是 null */
+  time: number | null;
+  origin: 'this' | 'other' | null;
+  /** 會扣回幾張券（那筆紀錄記的張數） */
+  tickets: number;
+  /** 任務有完成次數（每日、每週、隨時挑戰），撤銷後會減 1 */
+  countsCompletion: boolean;
+  /** 撤銷後持有的券（負數表示欠券） */
+  ticketsAfter: number;
+}): string {
+  const origin = recordOriginText(info.origin);
+  const head = `確定要撤銷這一筆嗎？\n「${info.title}」${formatSyncTime(info.time)}${origin ? `（${origin}）` : ''}`;
+  const effects = ['刪掉這筆完成紀錄'];
+  if (info.tickets > 0) effects.push(`扣回它給的 ${info.tickets} 張抽卡券`);
+  if (info.countsCompletion) effects.push('完成次數減 1');
+  const lines = [`會${effects.join('、')}。`];
+  if (info.tickets <= 0) lines.push('這筆沒有給券，所以不會扣券。');
+  else if (info.ticketsAfter < 0) lines.push(`券不夠扣，扣完會先欠 ${Math.abs(info.ticketsAfter)} 張，之後拿到的券會先補上。`);
+  lines.push('任務本身不會變（另一筆紀錄還在）。另一台裝置下次同步時也會跟著撤銷。');
+  return `${head}\n\n${lines.join('\n')}`;
 }
 
 // ── 存檔點 ──────────────────────────────────────────────────────────────────

@@ -174,6 +174,24 @@ export function detectDuplicateCompletions(
   return out;
 }
 
+/**
+ * 一筆紀錄是哪一台建立的（給「重複完成」的清單顯示）：'this'＝這台（含這台換掉的舊代號，A14），'other'＝別台。
+ * 判斷方式和 detectDuplicateCompletions 相同：看 created 的 HLC，沒有就算轉換那台（floor 的裝置）。
+ * 時間格式壞了、看不出來時回傳 null。
+ */
+export function recordCreatedBy(
+  meta: Pick<SyncMetaShared, 'created' | 'floor' | 'deviceId' | 'retired'>,
+  key: RecordKey,
+): 'this' | 'other' | null {
+  let device: DeviceId;
+  try {
+    device = hlcDevice(hasOwn(meta.created, key) ? meta.created[key] : meta.floor);
+  } catch {
+    return null;
+  }
+  return device === meta.deviceId || (meta.retired ?? []).includes(device) ? 'this' : 'other';
+}
+
 // ---------------------------------------------------------------------------
 // 雲端檔、時鐘、換代號
 // ---------------------------------------------------------------------------

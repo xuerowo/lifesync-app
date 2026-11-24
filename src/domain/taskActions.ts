@@ -1,5 +1,6 @@
 /**
- * 完成任務、撤銷完成、刪除任務、刪除計畫：會動到完成紀錄、完成次數與抽卡券的操作（純函式）。
+ * 完成任務、撤銷完成、刪除任務、刪除計畫，以及新同步的「撤銷重複完成的其中一筆」：
+ * 會動到完成紀錄、完成次數與抽卡券的操作（純函式）。
  *
  * 規則和改版前寫在 AppDataContext 裡的一模一樣（tests/taskActions.test.ts 拿舊程式逐字對照）。
  * AppDataContext 負責呼叫前的檢查（防連點、今天已完成、優先任務擋住）、產生 id 和時間，
@@ -16,7 +17,7 @@
 
 import { completionRewardTickets, isStoppedTask, priorityAfterCompletion, renumberPriorityTasks, ticketsAfterDeduction } from './tasks.ts';
 import { localStampedIsoFromUtcIso } from './dates.ts';
-import { revertStoppedTaskRecord } from './taskHistory.ts';
+import { deleteHistoryRecords, hasCompletionCount, revertStoppedTaskRecord } from './taskHistory.ts';
 import type { TicketClampOptions } from './tasks.ts';
 import type { CountClampOptions } from './taskHistory.ts';
 import type { ArchivedSubTask, LifeSyncData, SubTask, TaskHistoryRecord } from '../types/data.ts';
@@ -195,6 +196,63 @@ export function revertTaskCompletion(
   }
 
   return { ticketsDeducted, changes: { lotteryTickets: newTickets, taskHistory: newTaskHistory } };
+}
+
+// ---------------------------------------------------------------------------
+// 撤銷重複完成的其中一筆（新同步）
+// ---------------------------------------------------------------------------
+
+/**
+ * 新同步提示「重複完成」（兩台裝置各完成了一次）時，「撤銷這一筆」的動作
+ * （手機同步設計第 5 節「重複完成」）：
+ * - 刪掉這一筆完成紀錄 recordId
+ * - 扣回它記的券（rewardTickets；新同步啟用時傳 clampTickets: false，券可以變成負數）
+ * - 對應任務有完成次數（每日、每週、隨時挑戰）時：完成次數減 1，
+ *   lastCompletedAt 改成這個任務剩下最新那筆紀錄的時間（沒有紀錄了就是 null）。
+ *   進行中和「已結束」區的任務都算，同一個 id 兩邊都有時只改進行中那一份（和任務歷史的刪除一樣）
+ * - 任務本身的狀態不動：已歸檔的一次性任務照樣留在「已結束」區（另一筆紀錄還在）
+ *
+ * 和其他動作的差別：任務歷史的「刪除紀錄」（Q18）不扣券；revertTaskCompletion 會把已歸檔的一次性任務拉回進行中。
+ * 找不到這筆紀錄時回傳 null。
+ */
+export function revertDuplicateCompletion(
+  data: TaskActionData,
+  recordId: string,
+  options: TicketClampOptions & CountClampOptions = {},
+): TicketActionResult | null {
+  const record = data.taskHistory.find((h) => h?.id === recordId);
+  if (!record) return null;
+  const ticketsDeducted = completionRewardTickets(record);
+  const { taskHistory, subTasks, archivedSubTasks } = deleteHistoryRecords(data, [recordId], options);
+
+  // 重算 lastCompletedAt：剩下的紀錄裡完成時間最新的那一筆（同步合併後清單順序不一定是新的在前，所以比時間）
+  const taskId = record.taskId;
+  let latest: TaskHistoryRecord | null = null;
+  let latestTime = -Infinity;
+  for (const h of taskHistory) {
+    if (!taskId || h?.taskId !== taskId) continue;
+    const time = h.completedAt ? new Date(h.completedAt).getTime() : NaN;
+    if (Number.isFinite(time) && time > latestTime) {
+      latest = h;
+      latestTime = time;
+    }
+  }
+  const lastCompletedAt = latest ? localStampedIsoFromUtcIso(latest.completedAt) : null;
+  const inActive = subTasks.some((t) => t.id === taskId);
+  const withLast = <T extends SubTask>(list: T[], isTarget: boolean): T[] =>
+    !isTarget
+      ? list
+      : list.map((t) => (t.id === taskId && hasCompletionCount(t) && t.lastCompletedAt !== lastCompletedAt ? { ...t, lastCompletedAt } : t));
+
+  return {
+    ticketsDeducted,
+    changes: {
+      taskHistory,
+      subTasks: withLast(subTasks, inActive),
+      archivedSubTasks: withLast(archivedSubTasks, !inActive),
+      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsDeducted, options),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

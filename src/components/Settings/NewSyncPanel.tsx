@@ -1,10 +1,12 @@
 // 設定頁的「新同步（測試中）」區塊：只在新同步打開時（沙盒加 --new-sync）出現，平常完全看不到。
-// 狀態、立即同步、提醒、另一組資料的選擇、存檔點（建立、讀回、刪除）。文字都在 src/domain/newSyncText.ts。
+// 狀態、立即同步、提醒（重複完成可以撤銷其中一筆）、另一組資料的選擇、存檔點（建立、讀回、刪除）。文字都在 src/domain/newSyncText.ts。
 import { useState } from 'react';
 import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
 import type { RestorePoint, SavepointRestorePoint } from '../../sync/savepoints.ts';
 import { snapshotSavedNote } from '../../domain/overwriteGuard.ts';
+import DuplicateCompletionList from './DuplicateCompletionList.tsx';
+import type { DuplicateCompletionNotice } from './DuplicateCompletionList.tsx';
 import {
   CONFIRM_USE_CLOUD_SET,
   CONFIRM_USE_LOCAL_SET,
@@ -47,7 +49,9 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
 
   const disabled = busy || status.mode === 'loading';
   const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome) : null;
-  const notices = noticeLines(status.notices);
+  // 重複完成另外列出那幾筆、各有「撤銷這一筆」（DuplicateCompletionList）；其他提醒只顯示一句話
+  const duplicates = status.notices.filter((n): n is DuplicateCompletionNotice => n.kind === 'duplicateCompletion');
+  const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'));
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -219,6 +223,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
           ))}
         </div>
       )}
+      {duplicates.length > 0 && <DuplicateCompletionList sync={sync} notices={duplicates} disabled={disabled} />}
 
       {/* 另一組資料 */}
       {status.conflict && (
