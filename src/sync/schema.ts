@@ -45,6 +45,14 @@ export const STATUS_GROUP = '@status';
  */
 export const POSITION_STAMP = '@pos';
 
+/**
+ * 復活戳記在戳記裡的欄位鍵（第 1 階段計畫修訂 A5）：有刪除記號的紀錄又出現在要存的內容裡
+ * （整份還原、匯入把它帶回來）時，同一個 tick 蓋上這個戳記。
+ * 合併時，被刪除的紀錄只有「建立時間（created）或復活戳記比刪除記號新」才算活著；
+ * 一般欄位的修改（重新編號、改名）再新也不會讓它復活，所以要另外記這個戳記，合併才分得出是復活還是一般修改。
+ */
+export const REVIVAL_STAMP = '@revive';
+
 /** 只屬於這台裝置、不同步的頂層欄位（雲端設定、上次選的圖片資料夾、同步資訊本身） */
 export const LOCAL_ONLY_TOP = ['cloudConfig', 'rewardFolderPath', SYNC_META_KEY] as const satisfies readonly (
   | keyof LifeSyncData
