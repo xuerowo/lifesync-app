@@ -12,6 +12,8 @@
 //      不准就回錯誤，連線不會建立。http 轉 https 也走得到（兩個 agent 都有檢查）。
 //      檢查的是 Node 真正要連的主機（options.host，來自 WHATWG URL 解析過的網址），不是原始字串。
 //   被擋下時 node-fetch 丟 FetchError，code 是 HOST_NOT_ALLOWED（node-fetch 會把底層錯誤的 code 複製過來）。
+// - 新同步（sync-dav）另用 createSyncDavClient：同樣靠 agent，但整個用戶端只准一條連線，等於完全不跟著轉址
+//   （Android 外掛也不跟）。舊雲端不受影響。
 import http from 'http';
 import https from 'https';
 import type { Duplex } from 'stream';
@@ -63,6 +65,50 @@ export class LoopbackOnlyHttpsAgent extends https.Agent {
   }
 }
 
+/** 新同步拒絕跟著重新導向時的錯誤代號（node-fetch 會把它複製到 FetchError.code） */
+export const REDIRECT_REFUSED = 'REDIRECT_REFUSED';
+
+/**
+ * 新同步（sync-dav）用的一對 agent：整個用戶端只准建立一條連線。
+ * sync-dav 每個請求都建立新的用戶端，帳密用 Basic（webdav 的 AuthType.Password，不會為了 Digest 再送一次），
+ * agent 也沒開 keepAlive（每個請求一條新連線），所以第二條連線一定是 node-fetch 在跟著 3xx 轉址。
+ * 在建立連線前就擋下，轉址的目的地（就算是同一台主機的別的路徑）一個位元組都收不到。
+ * Android 的外掛本來就不跟著轉址；這讓電腦版一樣（/LifeSync/ 的路徑檢查只做在第一站）。
+ * http 轉 https 也擋得到：兩個 agent 共用同一個計數。沙盒模式另外照樣只准本機。
+ */
+function singleConnectionAgents(loopbackOnly: boolean): { httpAgent: http.Agent; httpsAgent: https.Agent } {
+  let used = false;
+  const take = (options: http.ClientRequestArgs, callback: ConnectCallback | undefined): boolean => {
+    if (!used) {
+      used = true;
+      return true;
+    }
+    const error = Object.assign(new Error(`Redirect refused: ${hostOfConnection(options)}`), { code: REDIRECT_REFUSED });
+    if (callback) callback(error, undefined as unknown as Duplex);
+    else throw error;
+    return false;
+  };
+  const HttpBase: typeof http.Agent = loopbackOnly ? LoopbackOnlyHttpAgent : http.Agent;
+  const HttpsBase: typeof https.Agent = loopbackOnly ? LoopbackOnlyHttpsAgent : https.Agent;
+  class SingleHttpAgent extends HttpBase {
+    createConnection(options: http.ClientRequestArgs, callback?: ConnectCallback): Duplex | null | undefined {
+      if (!take(options, callback)) return undefined;
+      return super.createConnection(options, callback);
+    }
+  }
+  class SingleHttpsAgent extends HttpsBase {
+    createConnection(options: http.ClientRequestArgs, callback?: ConnectCallback): Duplex | null | undefined {
+      if (!take(options, callback)) return undefined;
+      return super.createConnection(options, callback);
+    }
+  }
+  return { httpAgent: new SingleHttpAgent(), httpsAgent: new SingleHttpsAgent() };
+}
+
+function clientWithAgents(url: string, { username, password }: DavCredentials, agents: { httpAgent: http.Agent; httpsAgent: https.Agent }) {
+  return createClient(url, { username, password, httpAgent: agents.httpAgent, httpsAgent: agents.httpsAgent });
+}
+
 /**
  * 建立 WebDAV 用戶端。帳號、密碼裡有中文或全形字時 createClient 會丟錯（照舊），沙盒裡主機不准時丟 HostNotAllowedError，
  * 所以要在 try 裡面呼叫。
@@ -77,10 +123,14 @@ export function createGuardedClient(
     return createClient(url, { username, password });
   }
   checkConnection(url, isLoopbackHost);
-  return createClient(url, {
-    username,
-    password,
-    httpAgent: new LoopbackOnlyHttpAgent(),
-    httpsAgent: new LoopbackOnlyHttpsAgent(),
-  });
+  return clientWithAgents(url, { username, password }, { httpAgent: new LoopbackOnlyHttpAgent(), httpsAgent: new LoopbackOnlyHttpsAgent() });
+}
+
+/**
+ * 新同步（electron/syncDavHandlers.ts）專用：每次請求建一個，只准一條連線（不跟著轉址），沙盒裡另外只准本機。
+ * 只有新同步開著才會用到；舊的雲端備份仍走 createGuardedClient，安裝版路徑完全不變。
+ */
+export function createSyncDavClient(url: string, credentials: DavCredentials, mode: GuardMode = guardModeFromEnv()): WebDAVClient {
+  if (mode === 'loopback-only') checkConnection(url, isLoopbackHost);
+  return clientWithAgents(url, credentials, singleConnectionAgents(mode === 'loopback-only'));
 }
