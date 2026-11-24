@@ -26,6 +26,7 @@ import {
 import type { BackupInspection } from '../src/shared/storageRules.ts';
 
 const at = new Date(2026, 10, 20, 9, 3, 7);
+const BOM = String.fromCharCode(0xfeff);
 
 describe('檔名', () => {
   it('每日備份、快照、壞檔保留的檔名用本地時間', () => {
@@ -96,12 +97,12 @@ describe('isStaleSave（A67）', () => {
 
 describe('還原時挑哪一份備份', () => {
   it('inspectBackupText：去掉 BOM、只有物件算讀得出來、有沒有 _sync', () => {
-    expect(inspectBackupText('﻿{"a":1}')).toEqual({ parses: true, hasSyncMeta: false });
+    expect(inspectBackupText(`${BOM}{"a":1}`)).toEqual({ parses: true, hasSyncMeta: false });
     expect(inspectBackupText('{"_sync":{"formatVersion":1}}')).toEqual({ parses: true, hasSyncMeta: true });
     expect(inspectBackupText('[1]')).toEqual({ parses: false, hasSyncMeta: false });
     expect(inspectBackupText('{ broken')).toEqual({ parses: false, hasSyncMeta: false });
     expect(parsesAsObject('null')).toBe(false);
-    expect(parsesAsObject('﻿{}')).toBe(true);
+    expect(parsesAsObject(`${BOM}{}`)).toBe(true);
   });
 
   it('orderRestoreCandidates：修改時間新的在前，相同時依檔名倒序；不改動傳入的陣列', () => {
