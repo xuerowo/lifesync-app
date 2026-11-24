@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 正式（release）版：一律只准 https，不准 http 明碼。
+     debug 版改用 src/debug/res/xml/ 的同名檔，只對本機測試伺服器開放明碼。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
