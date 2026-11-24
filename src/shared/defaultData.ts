@@ -26,6 +26,9 @@ export const DEFAULT_CLOUD_CONFIG = (): CloudConfig => ({
 
 const GOAL_CATEGORIES: IndicatorId[] = ['growth', 'health', 'happiness'];
 
+/** 每個維度最多幾個目標（新增與恢復目標都受這個限制；同步合併後超過時只提示、不刪，見 src/sync/notices.ts） */
+export const MAX_GOALS_PER_INDICATOR = 3;
+
 // 改過名字的維度代號：舊代號 → 新代號。
 // 2026-11-22 起「學習」改名「成長」，代號 learning 改成 growth。
 // 每次讀檔、匯入、還原、雲端下載都會經過 normalizeData，舊資料（包括舊備份）一律在這裡換成新代號。

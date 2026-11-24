@@ -4,12 +4,11 @@ import { Archive, Trophy, RotateCcw, Trash2, Plus, CheckCircle2, ArrowUp, ArrowD
 import { useAppData } from '../../contexts/useAppData.ts';
 import { INDICATORS } from '../../constants/index.tsx';
 import { deleteGoalMessage } from '../../domain/confirmations.ts';
+import { MAX_GOALS_PER_INDICATOR } from '../../shared/defaultData.ts';
 import { focusCardTextField } from '../../utils/cardFocus.ts';
 import { formatDisplayDate } from '../../utils/displayFormat.ts';
 import type { Goal, IndicatorId } from '../../types/data.ts';
 
-// 每個維度最多幾個目標（新增與恢復目標都受這個限制）
-const MAX_GOALS_PER_INDICATOR = 3;
 
 const IndicatorsView = () => {
   const { data, updateData, getIndicatorStats } = useAppData();
