@@ -1,0 +1,83 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.lifesync.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.lifesync.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0.0"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures {
+        // 產生 BuildConfig（下面的 ALLOW_USER_CLOUD_HOSTS 放在裡面）
+        buildConfig = true
+    }
+
+    // 測試版和正式版是兩個不同的 App（手機同步設計第 8 節）：
+    // 可以同時裝在手機上、資料互不相干。App 名稱：src/main/res（正式版）、src/dev/res（測試版）。
+    flavorDimensions = ["channel"]
+    productFlavors {
+        dev {
+            dimension "channel"
+            // com.lifesync.app.test
+            applicationIdSuffix ".test"
+            versionNameSuffix "-test"
+        }
+        prod {
+            dimension "channel"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// BuildConfig.ALLOW_USER_CLOUD_HOSTS：這個版本能不能連「用戶自己填的雲端網址」。
+// 只有正式版（prod）的 release 是 true；其他（測試版的所有版本、正式版的 debug）一律 false，
+// 之後的雲端外掛在 false 時只准連本機測試伺服器，開發時跑錯版本也碰不到用戶的雲端。
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def allow = variant.flavorName == 'prod' && variant.buildType == 'release'
+        variant.buildConfigFields.put(
+            "ALLOW_USER_CLOUD_HOSTS",
+            new com.android.build.api.variant.BuildConfigField(
+                "boolean", allow.toString(), "true only for the prod release build"))
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

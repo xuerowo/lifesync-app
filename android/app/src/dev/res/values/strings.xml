@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- 測試版（dev flavor）的名稱，蓋過 src/main/res/values/strings.xml 的正式版名稱 -->
+<resources>
+    <string name="app_name">LifeSync 測試版</string>
+    <string name="title_activity_main">LifeSync 測試版</string>
+</resources>

@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig([
   // 建置產物與打包輸出不檢查
-  globalIgnores(['dist', 'dist-electron', 'dist_electron', 'coverage', '.claude']),
+  globalIgnores(['dist', 'dist-electron', 'dist_electron', 'dist-android', 'android', 'coverage', '.claude']),
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     extends: [
@@ -42,7 +42,7 @@ export default defineConfig([
   },
   {
     // Electron 主程序、開發伺服器、腳本與測試在 Node 環境執行
-    files: ['electron/**/*.{js,ts}', 'server.{js,ts}', 'scripts/**/*.{js,ts}', 'vite.config.{js,ts}', 'vitest.config.{js,ts}', '**/*.test.{js,jsx,ts,tsx}', 'tests/**/*.{js,ts}'],
+    files: ['electron/**/*.{js,ts}', 'server.{js,ts}', 'scripts/**/*.{js,ts}', 'vite.config.{js,ts}', 'vitest.config.{js,ts}', 'capacitor.config.{js,ts}', '**/*.test.{js,jsx,ts,tsx}', 'tests/**/*.{js,ts}'],
     languageOptions: {
       globals: { ...globals.node },
     },

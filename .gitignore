@@ -12,6 +12,8 @@ dist
 dist-ssr
 dist-electron
 dist_electron
+# Web build copied into the Android app (npm run build:android)
+dist-android
 *.local
 out
 release

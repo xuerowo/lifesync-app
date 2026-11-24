@@ -6,5 +6,5 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  "include": ["electron", "scripts", "server.*", "vite.config.*", "vitest.config.*"]
+  "include": ["electron", "scripts", "server.*", "vite.config.*", "vitest.config.*", "capacitor.config.*"]
 }
