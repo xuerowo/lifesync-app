@@ -10,6 +10,7 @@ import { revertStoppedTaskRecord } from '../domain/taskHistory.ts';
 import { withoutReenteredSecret } from '../domain/loadError.ts';
 import { AppDataContext } from './useAppData.ts';
 import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
+import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
 import type { SaveFailure } from '../domain/saveRetry.ts';
@@ -58,6 +59,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   // 失敗狀態下正在重試（只在失敗時才更新，平常存檔不會因此多重繪一次）
   const [isRetryingSave, setIsRetryingSave] = useState(false);
   const saveFailedRef = useRef(false);
+  // 還在等的存檔（修改後 500 毫秒才存）；手機退到背景時提早執行
+  const pendingSaveRef = useRef(createPendingRun());
   const saveFailCountRef = useRef(0);
   const lastFailedSeqRef = useRef(0);
 
@@ -198,9 +201,15 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
         if (retrying) setIsRetryingSave(false);
       }
     };
-    const timer = setTimeout(saveData, 500);
-    return () => clearTimeout(timer);
+    // 修改後 500 毫秒才存（連續修改只存一次）；手機退到背景時會提早存（見下面的 installFlushOnBackground）
+    const pendingSave = pendingSaveRef.current;
+    pendingSave.schedule(() => void saveData(), 500);
+    return () => pendingSave.cancel();
   }, [data, isLoading, loadError, saveRetryNonce]);
+
+  // 手機（Capacitor）退到背景時，把還在等的存檔馬上存完：之後 App 隨時可能被滑掉或被系統關掉。
+  // 電腦版關窗時由下面的 beforeunload 同步存檔處理；電腦版和瀏覽器模式這裡什麼都不做。
+  useEffect(() => installFlushOnBackground(() => { pendingSaveRef.current.flush(); }), []);
 
   // 存檔失敗後自動重試：2、5、10、30 秒，之後每 60 秒一次。
   // 主程序擋下的存檔（SAVE_BLOCKED，資料沒有成功載入）重試也沒用，不自動重試。
