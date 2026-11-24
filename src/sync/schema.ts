@@ -4,8 +4,9 @@
 // 合併的單位：
 // - 每筆紀錄的每個頂層欄位各自比戳記（欄位的值整個比，例如抽卡紀錄的 odds、番茄鐘紀錄的 timeline 都是一整個），
 //   除了下面三種：
-// - 狀態組（statusFields）：「在哪個清單」「位置鍵」和這裡列的欄位一起變，合併時整組比一個戳記（STATUS_GROUP），
+// - 狀態組（statusFields）：「在哪個清單」和這裡列的欄位一起變，合併時整組比一個戳記（STATUS_GROUP），
 //   不然會拼出不可能的組合（例如計畫完成把任務收起來，另一台同時完成同一個任務，第 1 階段計畫草稿 S1-7）
+// - 位置鍵：自己一個戳記（POSITION_STAMP），不在狀態組裡（理由見 POSITION_STAMP 的說明）
 // - 計數器（counters）：各裝置累計增減，不比戳記（model.ts 的 CounterState）
 // - id：紀錄的身分，不合併
 // 不屬於任何集合、也不是只屬於這台的頂層欄位，合在一筆固定的「頂層設定」紀錄（SETTINGS_KEY）裡，每個欄位整個比
@@ -21,21 +22,28 @@ import type {
   RewardHistoryRecord,
   TaskHistoryRecord,
 } from '../types/data.ts';
-
-/**
- * 同步資料格式的版本（_sync.formatVersion、雲端檔頭）。
- * 注意：src/sync/format.ts（另一個部分）也會定義格式版本的檢查；合併時兩邊要統一成同一個常數。
- */
-export const SYNC_FORMAT_VERSION = 1;
-
-/** 資料檔裡放同步資訊的頂層欄位 */
-export const SYNC_META_KEY = '_sync';
+// 格式版本（SYNC_FORMAT_VERSION）和 _sync 這個欄位名稱只定義在 format.ts
+import { SYNC_META_KEY } from './format.ts';
 
 /** 頂層設定那筆紀錄的紀錄鍵 */
 export const SETTINGS_KEY = '@settings';
 
-/** 狀態組在戳記裡的欄位鍵 */
+/** 狀態組在戳記裡的欄位鍵（「在哪個清單」+ statusFields） */
 export const STATUS_GROUP = '@status';
+
+/**
+ * 位置鍵在戳記裡的欄位鍵。位置鍵刻意不放進狀態組：
+ * 放在同一組時，B 只是拖曳調整順序（換了位置鍵、蓋了新的組戳記），就會把 A 同時做的完成、歸檔
+ * （清單和狀態欄位）整組蓋掉；調順序絕不能撤銷完成。分開之後：
+ * - 只調順序：只蓋 POSITION_STAMP
+ * - 在清單之間搬動（完成、歸檔、恢復）：同一個 tick 同時蓋 STATUS_GROUP（清單屬於狀態）
+ *   和 POSITION_STAMP（在新清單裡的位置）
+ * - 合併時兩個各自取最新的；每個清單照（位置鍵, 同分規則, 紀錄鍵）排序，不管位置鍵是哪台贏的。
+ *   贏的位置鍵就算是替另一個清單算的也無妨：位置鍵只決定先後，不決定在哪個清單
+ * - 位置鍵相同、順序又符合同分規則的紀錄不換鍵（positions.ts 的 assignPositions，A16），
+ *   所以不會每次存檔都蓋新戳記
+ */
+export const POSITION_STAMP = '@pos';
 
 /** 只屬於這台裝置、不同步的頂層欄位（雲端設定、上次選的圖片資料夾、同步資訊本身） */
 export const LOCAL_ONLY_TOP = ['cloudConfig', 'rewardFolderPath', SYNC_META_KEY] as const satisfies readonly (
@@ -68,7 +76,7 @@ export interface CollectionDef {
   readonly lists: readonly (keyof LifeSyncData)[];
   /** 以鍵分組的清單（目標的各維度、卡池的各稀有度） */
   readonly keyedLists?: KeyedLists;
-  /** 和「在哪個清單」「位置鍵」一起合併的欄位（STATUS_GROUP） */
+  /** 和「在哪個清單」一起合併的欄位（STATUS_GROUP）；位置鍵另外蓋 POSITION_STAMP */
   readonly statusFields: readonly string[];
   /** 計數器欄位 */
   readonly counters: readonly string[];

@@ -21,8 +21,9 @@ export type RecordKey = string;
 export type CounterKey = string;
 
 /**
- * 戳記的欄位鍵：一般欄位用欄位名稱；狀態組（在哪個清單、位置鍵、和清單一起變的欄位，
- * 見 schema.ts 的 statusFields）共用一個 STATUS_GROUP（'@status'）。
+ * 戳記的欄位鍵：一般欄位用欄位名稱；狀態組（在哪個清單、和清單一起變的欄位，見 schema.ts 的 statusFields）
+ * 共用一個 STATUS_GROUP（'@status'）；位置鍵自己一個 POSITION_STAMP（'@pos'）。
+ * 位置鍵不放進狀態組，調順序才不會撤銷另一台同時做的完成、歸檔（理由見 schema.ts 的 POSITION_STAMP）。
  */
 export type StampKey = string;
 
@@ -50,7 +51,7 @@ export type DeletionMarks = Record<DeviceId, Hlc>;
 
 /** 和雲端檔一起上傳的同步資訊（_sync 去掉只屬於這台的部分） */
 export interface SyncMetaShared {
-  /** 資料格式版本（schema.ts 的 SYNC_FORMAT_VERSION）；比自己新的拒絕存檔、雲端檔跳過 */
+  /** 資料格式版本（format.ts 的 SYNC_FORMAT_VERSION）；比自己新的拒絕存檔、雲端檔跳過 */
   formatVersion: number;
   dataSetId: DataSetId;
   /** 寫這份資料的裝置 */
@@ -71,7 +72,10 @@ export interface SyncMetaShared {
   stamps: Record<RecordKey, Record<StampKey, Hlc>>;
   /** 紀錄鍵 → 建立時間（HLC 裡有建立的裝置，用來判斷「不同裝置的重複完成」） */
   created: Record<RecordKey, Hlc>;
-  /** 紀錄鍵 → 位置鍵（positions.ts）；位置鍵屬於狀態組，和清單一起蓋戳記（A16） */
+  /**
+   * 紀錄鍵 → 位置鍵（positions.ts）。戳記是 stamps[紀錄鍵]['@pos']（POSITION_STAMP），和狀態組分開：
+   * 只調順序時只蓋 '@pos'；在清單之間搬動時同一個 tick 蓋 '@status' 和 '@pos'。
+   */
   pos: Record<RecordKey, string>;
   /** 紀錄鍵 → 刪除記號（分裝置） */
   deleted: Record<RecordKey, DeletionMarks>;
@@ -96,6 +100,13 @@ export type CloudDoc = Record<string, unknown> & { _sync: SyncMetaShared };
 /**
  * 同步後要給用戶看的提示（骨架；第 4 部分 fixups/notices、第 8 部分 engine 會補齊內容）。
  * 每種都有固定的 kind，畫面照 kind 決定說法。
+ *
+ * 第 4 部分（fixups.ts）必做、不產生提示的整理（在這裡記下，免得漏掉）：
+ * - 已歸檔的任務一定不是優先任務：archivedSubTasks 裡的任務 isPriority = false、priorityOrder = 0。
+ *   原因：archivePlan（src/domain/plans.ts）和停止任務（src/domain/tasks.ts）除了狀態組的欄位，
+ *   還會把 isPriority、priorityOrder 改掉，但這兩個欄位不在狀態組裡（放進去的話，另一台重新編優先順位
+ *   就會把歸檔整組蓋掉），所以合併後可能出現「已歸檔、但還標著優先」，要在整理時改回來
+ *   （計畫歸檔時原本的順位已經記在狀態組的 priorityOrderBeforeArchive，不受影響）。只在不符合時才寫（A6）。
  */
 export type SyncNotice =
   /** 另一台刪了這筆，但這台之後還有新的變動（例如新的完成紀錄），所以先留著 */

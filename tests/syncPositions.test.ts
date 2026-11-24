@@ -174,6 +174,23 @@ describe('assignPositions（依清單順序決定位置鍵，盡量不改舊的�
     expect(sortedBy(r.positions, ['old', 'h1', 'h2'])).toEqual(['h2', 'h1', 'old']);
   });
 
+  it('合併後清單裡的位置鍵來自不同裝置、甚至是替別的清單算的：照規則排出固定順序，下次存檔也不換鍵', () => {
+    // 例：t2 在 A 被完成搬進這個清單（A 替這個清單算了 'a1V'），t3 的位置鍵是 B 在另一個清單調順序時算的 'Zz'，
+    // t4 和 t1 剛好一樣。位置鍵和狀態分開合併，所以這種組合是正常的；位置鍵只決定先後。
+    const merged = { t1: 'a1', t2: 'a1V', t3: 'Zz', t4: 'a1' };
+    const order = sortedBy(merged, ['t1', 't2', 't3', 't4']);
+    expect(order).toEqual(['t3', 't1', 't4', 't2']);
+    expect(sortedBy(merged, ['t4', 't3', 't2', 't1'])).toEqual(order);
+    expect(assignPositions(merged, order).changed).toEqual([]);
+  });
+
+  it('只調順序：只有被移動的那一筆換位置鍵（只會蓋 @pos，不碰狀態）', () => {
+    const prev = { a: 'a0', b: 'a1', c: 'a2' };
+    const r = assignPositions(prev, ['a', 'c', 'b']);
+    expect(r.changed).toHaveLength(1);
+    expect(sortedBy(r.positions, ['a', 'b', 'c'])).toEqual(['a', 'c', 'b']);
+  });
+
   it('要插在兩筆相同鍵中間時，後面那筆也換鍵', () => {
     const prev = { p: 'a0', q: 'a0' };
     const r = assignPositions(prev, ['p', 'n', 'q']);

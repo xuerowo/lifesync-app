@@ -27,7 +27,8 @@ import { isHlc } from './hlc.ts';
 import type { Hlc } from './hlc.ts';
 import { isDataSetId, isDeviceId } from './model.ts';
 import type { CloudDoc, DataSetId, DeviceId } from './model.ts';
-import { LOCAL_ONLY_TOP, SYNC_FORMAT_VERSION, SYNC_META_KEY } from './schema.ts';
+import { SYNC_FORMAT_VERSION, SYNC_META_KEY } from './format.ts';
+import { LOCAL_ONLY_TOP } from './schema.ts';
 
 export const LSYNC_MAGIC = 'LSYNC';
 export const LSYNC_HEADER_VERSION = 1;

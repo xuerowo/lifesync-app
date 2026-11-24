@@ -7,8 +7,8 @@ import {
   PRIZE_KEYS,
   SETTINGS,
   SETTINGS_KEY,
+  POSITION_STAMP,
   STATUS_GROUP,
-  SYNC_FORMAT_VERSION,
   classifyTopKey,
   compareTieBreak,
   listPath,
@@ -29,6 +29,8 @@ import {
   parseRecordKey,
   recordKey,
 } from '../src/sync/model.ts';
+import * as schema from '../src/sync/schema.ts';
+import { SYNC_FORMAT_VERSION, SYNC_META_KEY } from '../src/sync/format.ts';
 import { RARITIES, createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 
 describe('集合登記表（schema.ts）和實際資料格式一致', () => {
@@ -99,7 +101,26 @@ describe('集合登記表（schema.ts）和實際資料格式一致', () => {
     expect(SETTINGS.counters).toEqual(['lotteryTickets']);
     expect([...LOCAL_ONLY_TOP]).toEqual(['cloudConfig', 'rewardFolderPath', '_sync']);
     expect(SETTINGS_KEY).toBe('@settings');
+  });
+
+  it('格式版本和 _sync 欄位名稱只定義在 format.ts（schema.ts 不重複定義）', () => {
     expect(SYNC_FORMAT_VERSION).toBe(1);
+    expect(Object.keys(schema)).not.toContain('SYNC_FORMAT_VERSION');
+    expect(Object.keys(schema)).not.toContain('SYNC_META_KEY');
+    expect(LOCAL_ONLY_TOP).toContain(SYNC_META_KEY);
+  });
+
+  it('位置鍵有自己的戳記 @pos，不在狀態組裡（調順序不能撤銷另一台的完成、歸檔）', () => {
+    expect(POSITION_STAMP).toBe('@pos');
+    expect(POSITION_STAMP).not.toBe(STATUS_GROUP);
+    for (const def of COLLECTION_LIST) {
+      expect(def.statusFields).not.toContain('pos');
+      expect(def.statusFields).not.toContain(POSITION_STAMP);
+      // 紀錄的欄位不會對到 @pos
+      for (const field of [...def.statusFields, 'title', 'sortOrder', 'priorityOrder']) {
+        expect(stampKeyOf(def, field)).not.toBe(POSITION_STAMP);
+      }
+    }
   });
 
   it('上層關係指向存在的集合', () => {
