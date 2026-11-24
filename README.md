@@ -192,7 +192,7 @@ npm run mock-webdav -- --no-copy-move     # 模擬不支援伺服器端複製、
 
 - 帳號 `lifesync-test`、密碼 `mock-only-not-a-real-password`，是寫死的測試值。
 - 只接受這台電腦自己的連線，同一個 Wi-Fi 的手機連不進來。
-- Android 測試版只准連這類本機測試伺服器，其他網址一律擋下、不送出（`android/app/src/main/java/com/lifesync/app/webdav/`）。
+- Android 測試版只准連 `localhost`、`127.0.0.1` 和私人網段的位址（`10.*`、`172.16.*`～`172.31.*`、`192.168.*`；模擬器連這台電腦用的 `10.0.2.2` 也在其中），其他網址一律擋下、不送出（`android/app/src/main/java/com/lifesync/app/webdav/`）。私人網段也包括同一個區網裡的其他機器（例如家裡的 NAS），所以這道限制只保證連不到外面的網路，不保證連到的一定是上面這個假雲端；測試時只填上面的測試網址。
 
 ### 檢查
 
