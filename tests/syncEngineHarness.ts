@@ -61,7 +61,7 @@ export interface DeviceOptions {
   now?: () => number;
   /** session 的 HLC 時間 */
   sessionNow?: () => number;
-  engine?: Partial<Pick<SyncEngineOptions, 'support' | 'legacyRestorePoints'>>;
+  engine?: Partial<Pick<SyncEngineOptions, 'support' | 'legacyRestorePoints' | 'allowConvert'>>;
   /** adopt 時怎麼回（預設 adopted） */
   adoptAnswer?: () => 'adopted' | 'stale' | 'declined';
   deviceId?: DeviceId;

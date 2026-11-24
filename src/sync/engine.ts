@@ -11,6 +11,7 @@
 //  3. PROPFIND /LifeSync/sync/：回應的 Date 標頭和本機時間差超過 5 分鐘只提醒（A3）
 //  4. 依「清單」決定（S1-5）：
 //     - 這台還沒轉換、雲端沒有任何裝置檔 → 轉換（convertLegacy），整組資料只有這一次
+//       （allowConvert: false 的這台〔手機〕不轉換：擋下 cloudEmpty；這時第 2 步也不做，雲端什麼都不寫，plan D5）
 //     - 這台還沒轉換、雲端有裝置檔 → 每個檔都要讀得懂、同一組、主密碼對，才加入（bootstrapFromCloud）；
 //       任何一個讀不懂（主密碼不對、格式太新、壞掉、清單讀不到）都擋下，絕不另建一組資料
 //     - 這台已經轉換：雲端有另一組資料（dataSetId 不同，看明文檔頭就知道，不必主密碼）→ 整次同步擋下，等用戶選
@@ -181,6 +182,13 @@ export interface SyncEngineOptions {
   support?: DavSupport;
   /** 判斷重複完成時用的時區（只給測試用） */
   duplicateOptions?: DuplicateOptions;
+  /**
+   * 這台可不可以「第一次轉換」（預設 true＝電腦版今天的行為）。
+   * false（手機，plan D5）：這台永遠只加入雲端上已經有的那組資料。還沒轉換時先只列 /LifeSync/sync/、不建任何資料夾
+   * （不存在＝空的）；雲端沒有裝置檔就擋下 'cloudEmpty'，雲端什麼都不寫（沒有 MKCOL、PUT）。
+   * 已經開始新同步（有 _sync）的這台不受影響：雲端後來被清空也照常同步、重新上傳自己的檔（那不是轉換）
+   */
+  allowConvert?: boolean;
 }
 
 // ── 結果 ────────────────────────────────────────────────────────────────────
@@ -213,7 +221,9 @@ export type BlockReason =
   /** 合併結果寫進資料檔失敗 */
   | 'commitFailed'
   /** 還沒轉換，雲端還沒有裝置檔、但另一台正在上傳第一個檔（有最近的暫存檔）：等一下再試 */
-  | 'cloudBusy';
+  | 'cloudBusy'
+  /** 還沒轉換、這台不准轉換（allowConvert: false，手機），雲端還沒有任何一組資料：要先在電腦上開始新同步 */
+  | 'cloudEmpty';
 
 export interface SyncStats {
   /** 下載了幾個裝置檔 */
@@ -412,6 +422,7 @@ function createLock() {
 export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   const { transport, identity, host } = options;
   const now = options.now ?? Date.now;
+  const allowConvert = options.allowConvert !== false;
   const support: DavSupport = { ...options.support };
   const lock = createLock();
   /** 路徑 → 下載過的雲端檔 */
@@ -431,6 +442,12 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     return code === 'NOT_FOUND' || code === 'CONFLICT';
   };
 
+  /**
+   * 這次可不可以在雲端建資料夾：不准轉換（allowConvert: false）而且還沒開始新同步的這台不可以
+   * （雲端是空的時什麼都不寫，plan D5）；預設一律可以
+   */
+  const mayCreateDirs = (): boolean => allowConvert || host.getLocal().kind !== 'unconverted';
+
   async function mkcolIfMissing(path: string): Promise<void> {
     try {
       await transport.mkcol(path);
@@ -449,12 +466,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     dirsReady = true;
   }
 
-  /** 列資料夾；不存在時建起來再回傳空的 */
+  /** 列資料夾；不存在時建起來再回傳空的（不可以建資料夾時只回傳空的） */
   async function listOrCreate(dir: string): Promise<SyncEntry[]> {
     try {
       return (await transport.list(dir)).items;
     } catch (error) {
       if (!isMissing(error)) throw error;
+      if (!mayCreateDirs()) return [];
       await mkcolIfMissing(LIFESYNC_DIR);
       await mkcolIfMissing(dir);
       return [];
@@ -510,13 +528,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     return result;
   }
 
-  /** /LifeSync/sync/ 的清單 + Date 標頭的時間差提醒 */
+  /** /LifeSync/sync/ 的清單 + Date 標頭的時間差提醒（不可以建資料夾時，不存在就當成空的） */
   async function listSyncDir(notices: SyncNotice[]): Promise<SyncEntry[]> {
     const listing = await step('list', async () => {
       try {
         return await transport.list(SYNC_DIR);
       } catch (error) {
         if (!isMissing(error)) throw error;
+        if (!mayCreateDirs()) {
+          const serverTime = (error as { serverTime?: unknown } | null)?.serverTime;
+          return { items: [] as SyncEntry[], serverTime: typeof serverTime === 'number' ? serverTime : null };
+        }
         dirsReady = false;
         await ensureSyncDirs();
         return transport.list(SYNC_DIR);
@@ -693,7 +715,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       } catch (error) {
         throw new StepError('flush', error);
       }
-      await ensureSyncDirs();
+      // 不准轉換、還沒開始新同步的這台：先只看雲端（雲端是空的時什麼都不寫）；加入時才建資料夾
+      if (mayCreateDirs()) await ensureSyncDirs();
       const items = await listSyncDir(notices);
       const local = host.getLocal();
       if (local.kind === 'unavailable') return { status: 'blocked', reason: 'localUnavailable', notices, stats };
@@ -715,7 +738,12 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   /** 還沒轉換的這台第一次連上：依清單決定轉換、加入或擋下（S1-5） */
   async function firstConnect(items: readonly SyncEntry[], notices: SyncNotice[], stats: SyncStats, attempt = 1): Promise<SyncOutcome> {
     const local = host.getLocal();
-    if (local.kind !== 'unconverted') return local.kind === 'active' ? activeSync(items, notices, stats) : { status: 'blocked', reason: 'localUnavailable', notices, stats };
+    if (local.kind === 'active') {
+      // 列清單時還沒轉換（可能沒建資料夾），現在已經開始了：照常同步前先補建
+      await ensureSyncDirs();
+      return activeSync(items, notices, stats);
+    }
+    if (local.kind !== 'unconverted') return { status: 'blocked', reason: 'localUnavailable', notices, stats };
     const basis = local.data;
     const tooLarge: string[] = [];
     const files = await fetchDeviceFiles(items, stats, notices, tooLarge);
@@ -731,6 +759,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         return e.lastModified === null || Math.abs(lastListingTime - e.lastModified) < UPLOAD_IN_PROGRESS_MS;
       });
       if (uploading) return { status: 'blocked', reason: 'cloudBusy', notices, stats };
+      // 這台只能加入（手機）：雲端沒有任何一組資料時不轉換、什麼都不寫，等電腦先開始新同步
+      if (!allowConvert) return { status: 'blocked', reason: 'cloudEmpty', notices, stats };
       const idn = await identity.get();
       const clock = createClock({ deviceId: idn.deviceId, now });
       try {
@@ -753,6 +783,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         }
         docs.push(doc);
       }
+      // 確定要加入了：加入後會上傳這台的檔，資料夾要在（預設的流程開頭已經建好，這裡不會再做一次）
+      await ensureSyncDirs();
       let deviceId = (await identity.get()).deviceId;
       const taken = new Set(docs.flatMap((d) => [d[SYNC_META_KEY].deviceId, ...(d[SYNC_META_KEY].retired ?? [])]));
       for (let i = 0; i < 8 && taken.has(deviceId); i++) deviceId = (await identity.rotate()).identity.deviceId;
@@ -1039,7 +1071,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const stats = emptyStats();
     try {
       await host.flushSave();
-      await ensureSyncDirs();
+      if (mayCreateDirs()) await ensureSyncDirs();
       const local = host.getLocal();
       if (local.kind !== 'active') return { status: 'blocked', reason: 'localUnavailable', notices, stats };
       const mySet = local.session.head.dataSetId;
