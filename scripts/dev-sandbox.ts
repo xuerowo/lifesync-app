@@ -7,7 +7,7 @@
 //   npm run sandbox -- --reuse <沙盒資料夾>   沿用之前建立的沙盒（例如關窗後再開，確認資料有存到）
 //   npm run sandbox -- --browser             改用瀏覽器模式（server.ts + 網頁），可和上面的參數一起用
 //   npm run sandbox -- --built               不開 vite 開發伺服器，改用建置好的版本開 Electron（可以同時開好幾個）
-//   npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1（新同步功能的開關，還沒有程式讀它）
+//   npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1（新同步功能的開關，electron/syncIdentity.ts 的 isNewSyncEnabled 讀它）
 //   node scripts/dev-sandbox.ts --no-launch  只建立沙盒資料夾、印出路徑就結束，不啟動任何程式
 //
 // 複製進來的資料會清掉雲端設定（網址、帳號、密碼、主密碼，並關閉雲端），避免誤連真實雲端。

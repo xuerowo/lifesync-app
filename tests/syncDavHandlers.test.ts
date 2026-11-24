@@ -1,0 +1,437 @@
+// 新同步的 WebDAV 動作（electron/syncDavHandlers.ts）和畫面那一側的 SyncTransport（src/platform/electronSyncTransport.ts），
+// 真的連本機測試伺服器（scripts/mock-webdav.ts）。重點：
+// - 路徑不在 /lifesync-sync/ 底下的一律在送出前擋掉（伺服器一個請求都沒收到）
+// - 每個結果都帶伺服器的 Date 標頭
+// - 重新導向到外部主機被擋下
+// - 新同步沒開時什麼都不做
+import fs from 'fs';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { parsePropfind, performSyncDav, setupSyncDavHandlers } from '../electron/syncDavHandlers.ts';
+import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
+import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
+import { createElectronSyncTransport } from '../src/platform/electronSyncTransport.ts';
+import { SyncTransportError } from '../src/platform/syncTransport.ts';
+import type { SyncTransport } from '../src/platform/syncTransport.ts';
+import type { WebDavErrorCode } from '../src/platform/webdavPlugin.ts';
+import { codeForStatus, normalizeSyncDavPath } from '../src/shared/syncDav.ts';
+import type { SyncDavErrorCode, SyncDavRequest, SyncDavResponse } from '../src/shared/syncDav.ts';
+
+// 型別層面確認：Android 外掛的每個錯誤代號，SyncTransport 都有（多出 PATH_NOT_ALLOWED、NEW_SYNC_DISABLED）
+type AssertSubset<A, B> = A extends B ? true : never;
+const androidCodesCovered: AssertSubset<WebDavErrorCode, SyncDavErrorCode> = true;
+
+let tmpRoot: string;
+let server: MockWebDavServer;
+const requests: string[] = [];
+let transport: SyncTransport;
+let connection: { url: string; username: string; password: string };
+
+const enabled = { enabled: true, mode: 'loopback-only' as const };
+const invoker = { syncDav: (request: SyncDavRequest) => performSyncDav(request, enabled) as Promise<SyncDavResponse> };
+
+/** 丟出的 SyncTransportError */
+async function errorOf(promise: Promise<unknown>): Promise<SyncTransportError> {
+  try {
+    await promise;
+  } catch (e) {
+    expect(e).toBeInstanceOf(SyncTransportError);
+    return e as SyncTransportError;
+  }
+  throw new Error('expected the call to fail');
+}
+
+const davFile = (...segments: string[]) => path.join(server.davDir, ...segments);
+
+beforeAll(async () => {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-sync-dav-'));
+  server = await startMockWebDav({ root: tmpRoot, port: 0, log: (line) => requests.push(line) });
+  connection = { url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD };
+  transport = createElectronSyncTransport(connection, invoker);
+});
+afterAll(async () => {
+  await server?.close();
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+beforeEach(() => {
+  fs.rmSync(server.davDir, { recursive: true, force: true });
+  fs.mkdirSync(server.davDir, { recursive: true });
+  // 舊的雲端檔案：新同步絕對不能碰
+  fs.writeFileSync(davFile('lifesync_backup_e2ee.dat'), 'old backup');
+  fs.mkdirSync(davFile('gallery'));
+  fs.writeFileSync(davFile('gallery', 'cat.jpg'), 'cat');
+  requests.length = 0;
+});
+afterEach(() => server.faults.clear());
+
+const expectServerTime = (meta: { serverDate: string | null; serverTime: number | null; status: number }) => {
+  expect(meta.serverDate).toMatch(/GMT$/);
+  expect(meta.serverTime).toBe(Date.parse(meta.serverDate!));
+  expect(Math.abs(meta.serverTime! - Date.now())).toBeLessThan(60_000);
+};
+
+describe('每個動作（mkcol/put/list/stat/get/copy/move/delete）都能用，而且帶伺服器時間', () => {
+  it('完整走一次：建資料夾、上傳、列出、查詢、下載、複製、搬移、刪除', async () => {
+    const mk = await transport.mkcol('/lifesync-sync/');
+    expect(mk.status).toBe(201);
+    expectServerTime(mk);
+    expectServerTime(await transport.mkcol('/lifesync-sync/versions/'));
+
+    const bytes = new Uint8Array([0, 1, 2, 250, 251, 252, 253, 254, 255]);
+    const put = await transport.put('/lifesync-sync/0123456789ab.lsync.tmp', bytes);
+    expect(put.bytes).toBe(bytes.length);
+    expectServerTime(put);
+
+    const moved = await transport.move('/lifesync-sync/0123456789ab.lsync.tmp', '/lifesync-sync/0123456789ab.lsync');
+    expect(moved.status).toBe(201);
+    expectServerTime(moved);
+
+    const copied = await transport.copy('/lifesync-sync/0123456789ab.lsync', '/lifesync-sync/versions/0123456789ab.prev-20261124T000000Z.lsync');
+    expectServerTime(copied);
+
+    const listed = await transport.list('/lifesync-sync/');
+    expectServerTime(listed);
+    expect(listed.items.map((i) => [i.name, i.path, i.isDir])).toEqual([
+      ['0123456789ab.lsync', '/lifesync-sync/0123456789ab.lsync', false],
+      ['versions', '/lifesync-sync/versions/', true],
+    ]);
+    const file = listed.items[0];
+    expect(file.size).toBe(bytes.length);
+    expect(file.etag).toMatch(/^".+"$/);
+    expect(file.lastModified).toBeGreaterThan(0);
+    expect(file.contentType).toBe('application/octet-stream');
+    expect(listed.items[1].size).toBeNull();
+
+    const versions = await transport.list(listed.items[1].path);
+    expect(versions.items.map((i) => i.path)).toEqual(['/lifesync-sync/versions/0123456789ab.prev-20261124T000000Z.lsync']);
+
+    const stat = await transport.stat('/lifesync-sync/0123456789ab.lsync');
+    expectServerTime(stat);
+    expect(stat.item).toMatchObject({ name: '0123456789ab.lsync', path: '/lifesync-sync/0123456789ab.lsync', isDir: false, size: bytes.length });
+    expect((await transport.stat('/lifesync-sync')).item).toMatchObject({ name: 'lifesync-sync', path: '/lifesync-sync/', isDir: true });
+
+    const got = await transport.get('/lifesync-sync/0123456789ab.lsync');
+    expectServerTime(got);
+    expect(got.data).toBeInstanceOf(Uint8Array);
+    expect([...got.data]).toEqual([...bytes]);
+    expect(got.size).toBe(bytes.length);
+    expect(got.etag).toBe(file.etag);
+
+    const deleted = await transport.delete('/lifesync-sync/versions/0123456789ab.prev-20261124T000000Z.lsync');
+    expect(deleted.status).toBe(204);
+    expectServerTime(deleted);
+    expect((await transport.list('/lifesync-sync/versions/')).items).toEqual([]);
+
+    // 舊的雲端檔案沒被動過
+    expect(fs.readFileSync(davFile('lifesync_backup_e2ee.dat'), 'utf8')).toBe('old backup');
+    expect(fs.readFileSync(davFile('gallery', 'cat.jpg'), 'utf8')).toBe('cat');
+  });
+
+  it('檔名有空白、中文時正確編碼，列出來的名稱是解碼後的', async () => {
+    await transport.mkcol('/lifesync-sync/');
+    await transport.put('/lifesync-sync/探測 檔.txt', new TextEncoder().encode('probe'));
+    expect(fs.readFileSync(davFile('lifesync-sync', '探測 檔.txt'), 'utf8')).toBe('probe');
+    const listed = await transport.list('/lifesync-sync/');
+    expect(listed.items.map((i) => [i.name, i.path])).toEqual([['探測 檔.txt', '/lifesync-sync/探測 檔.txt']]);
+    expect(new TextDecoder().decode((await transport.get(listed.items[0].path)).data)).toBe('probe');
+  });
+
+  it('WebDAV 網址本身有路徑（像 Koofr 的 /dav/Koofr）：/lifesync-sync/ 放在那個路徑底下', async () => {
+    fs.mkdirSync(davFile('dav', 'Koofr'), { recursive: true });
+    const nested = createElectronSyncTransport({ ...connection, url: `${server.url}dav/Koofr` }, invoker);
+    await nested.mkcol('/lifesync-sync/');
+    await nested.put('/lifesync-sync/a.lsync', new Uint8Array([1]));
+    expect(fs.existsSync(davFile('dav', 'Koofr', 'lifesync-sync', 'a.lsync'))).toBe(true);
+    expect((await nested.list('/lifesync-sync/')).items.map((i) => i.path)).toEqual(['/lifesync-sync/a.lsync']);
+    expect((await nested.stat('/lifesync-sync/a.lsync')).item.path).toBe('/lifesync-sync/a.lsync');
+  });
+});
+
+describe('錯誤代號（同 Android 外掛）', () => {
+  it('不存在：NOT_FOUND；資料夾已存在：ALREADY_EXISTS；上層不存在：CONFLICT；目的地已存在：PRECONDITION_FAILED', async () => {
+    expect((await errorOf(transport.get('/lifesync-sync/none.lsync'))).code).toBe('NOT_FOUND');
+    expect((await errorOf(transport.stat('/lifesync-sync/'))).code).toBe('NOT_FOUND');
+    expect((await errorOf(transport.delete('/lifesync-sync/none.lsync'))).code).toBe('NOT_FOUND');
+    await transport.mkcol('/lifesync-sync/');
+    const exists = await errorOf(transport.mkcol('/lifesync-sync/'));
+    expect(exists.code).toBe('ALREADY_EXISTS');
+    expect(exists.status).toBe(405);
+    expectServerTime(exists as unknown as { serverDate: string; serverTime: number; status: number });
+    expect((await errorOf(transport.put('/lifesync-sync/no-dir/a.lsync', new Uint8Array([1])))).code).toBe('CONFLICT');
+    await transport.put('/lifesync-sync/a', new Uint8Array([1]));
+    await transport.put('/lifesync-sync/b', new Uint8Array([2]));
+    // overwrite 預設 false：目的地已存在就不蓋掉
+    expect((await errorOf(transport.move('/lifesync-sync/a', '/lifesync-sync/b'))).code).toBe('PRECONDITION_FAILED');
+    expect((await errorOf(transport.copy('/lifesync-sync/a', '/lifesync-sync/b'))).code).toBe('PRECONDITION_FAILED');
+    expect(fs.readFileSync(davFile('lifesync-sync', 'b'))[0]).toBe(2);
+    expect((await transport.move('/lifesync-sync/a', '/lifesync-sync/b', { overwrite: true })).status).toBe(204);
+    expect(fs.readFileSync(davFile('lifesync-sync', 'b'))[0]).toBe(1);
+  });
+
+  it('帳號密碼錯：AUTH_FAILED；伺服器 500：SERVER_ERROR；不支援 COPY/MOVE：UNSUPPORTED_METHOD', async () => {
+    const wrong = createElectronSyncTransport({ ...connection, password: 'wrong' }, invoker);
+    expect((await errorOf(wrong.list('/lifesync-sync/'))).code).toBe('AUTH_FAILED');
+    server.faults.add({ method: 'MOVE', action: { type: 'status', status: 500 } });
+    await transport.mkcol('/lifesync-sync/');
+    await transport.put('/lifesync-sync/a', new Uint8Array([1]));
+    const e = await errorOf(transport.move('/lifesync-sync/a', '/lifesync-sync/b'));
+    expect([e.code, e.status]).toEqual(['SERVER_ERROR', 500]);
+    server.faults.clear();
+    server.faults.add({ method: 'COPY', action: { type: 'status', status: 501 } });
+    expect((await errorOf(transport.copy('/lifesync-sync/a', '/lifesync-sync/b'))).code).toBe('UNSUPPORTED_METHOD');
+  });
+
+  it('下載超過 maxBytes：TOO_LARGE；上傳、下載到一半斷線：NETWORK', async () => {
+    await transport.mkcol('/lifesync-sync/');
+    await transport.put('/lifesync-sync/big', new Uint8Array(1000));
+    expect((await errorOf(transport.get('/lifesync-sync/big', { maxBytes: 999 }))).code).toBe('TOO_LARGE');
+    expect((await transport.get('/lifesync-sync/big', { maxBytes: 1000 })).size).toBe(1000);
+    server.faults.add({ method: 'GET', action: { type: 'cut', afterBytes: 10 } });
+    expect((await errorOf(transport.get('/lifesync-sync/big'))).code).toBe('NETWORK');
+    server.faults.clear();
+    server.faults.add({ method: 'PUT', action: { type: 'cut', afterBytes: 10 } });
+    expect((await errorOf(transport.put('/lifesync-sync/big', new Uint8Array(5000)))).code).toBe('NETWORK');
+    expect(fs.statSync(davFile('lifesync-sync', 'big')).size).toBe(1000);
+  });
+
+  it('伺服器沒開：NETWORK', async () => {
+    const closed = await new Promise<number>((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => {
+        const port = (s.address() as net.AddressInfo).port;
+        s.close(() => resolve(port));
+      });
+    });
+    const t = createElectronSyncTransport({ ...connection, url: `http://127.0.0.1:${closed}/` }, invoker);
+    const e = await errorOf(t.list('/lifesync-sync/'));
+    expect([e.code, e.status, e.serverTime]).toEqual(['NETWORK', null, null]);
+  });
+
+  it('逾時：TIMEOUT', async () => {
+    server.faults.add({ action: { type: 'delay', ms: 400 } });
+    const slow = { syncDav: (request: SyncDavRequest) => performSyncDav(request, { ...enabled, timeoutMs: 100 }) };
+    const e = await errorOf(createElectronSyncTransport(connection, slow).list('/lifesync-sync/'));
+    expect(e.code).toBe('TIMEOUT');
+  });
+
+  it('codeForStatus 和 Android 的 WebDavErrors.codeForStatus 相同', () => {
+    const table: [number, Parameters<typeof codeForStatus>[1], SyncDavErrorCode][] = [
+      [207, 'delete', 'PARTIAL_FAILURE'], [301, 'get', 'REDIRECT'], [302, 'list', 'REDIRECT'], [401, 'get', 'AUTH_FAILED'],
+      [403, 'put', 'FORBIDDEN'], [404, 'get', 'NOT_FOUND'], [410, 'get', 'NOT_FOUND'], [405, 'mkcol', 'ALREADY_EXISTS'],
+      [405, 'copy', 'UNSUPPORTED_METHOD'], [501, 'move', 'UNSUPPORTED_METHOD'], [409, 'put', 'CONFLICT'],
+      [412, 'move', 'PRECONDITION_FAILED'], [413, 'put', 'TOO_LARGE'], [423, 'put', 'LOCKED'], [429, 'get', 'RATE_LIMITED'],
+      [507, 'put', 'INSUFFICIENT_STORAGE'], [418, 'get', 'HTTP_ERROR'], [500, 'get', 'SERVER_ERROR'], [503, 'get', 'SERVER_ERROR'],
+      [100, 'get', 'BAD_RESPONSE'],
+    ];
+    for (const [status, op, code] of table) expect([status, op, codeForStatus(status, op)]).toEqual([status, op, code]);
+    expect(androidCodesCovered).toBe(true);
+  });
+});
+
+describe('只准 /lifesync-sync/ 底下：其他路徑在送出前就擋掉', () => {
+  const outside = [
+    '/lifesync_backup_e2ee.dat',
+    '/lifesync_backup_e2ee.dat.prev-20261124T000000Z',
+    '/gallery/',
+    '/gallery/cat.jpg',
+    '/',
+    '',
+    'lifesync-sync/a.lsync',
+    '/lifesync-sync/../lifesync_backup_e2ee.dat',
+    '/lifesync-sync/./a',
+    '/lifesync-sync//a',
+    '/lifesync-sync/%2e%2e/lifesync_backup_e2ee.dat',
+    '/lifesync-sync/..%2Fgallery',
+    '/lifesync-sync\\..\\gallery',
+    '/LifeSync-Sync/a',
+    '/lifesync-sync-other/a',
+    '/lifesync-syncx',
+    '/lifesync-sync/a?x=1',
+    '/lifesync-sync/a#b',
+    '/lifesync-sync/a\u0000',
+    '/lifesync-sync/ a',
+    'http://127.0.0.1/lifesync-sync/a',
+  ];
+
+  it('normalizeSyncDavPath 的結果', () => {
+    expect(normalizeSyncDavPath('/lifesync-sync')).toBe('/lifesync-sync/');
+    expect(normalizeSyncDavPath('/lifesync-sync/')).toBe('/lifesync-sync/');
+    expect(normalizeSyncDavPath('/lifesync-sync/a.lsync')).toBe('/lifesync-sync/a.lsync');
+    expect(normalizeSyncDavPath('/lifesync-sync/versions/')).toBe('/lifesync-sync/versions/');
+    for (const p of outside) expect([p, normalizeSyncDavPath(p)]).toEqual([p, null]);
+    for (const p of [undefined, null, 1, {}, ['/lifesync-sync/']]) expect(normalizeSyncDavPath(p)).toBeNull();
+    expect(normalizeSyncDavPath('/lifesync-sync/' + 'a'.repeat(2000))).toBeNull();
+  });
+
+  it('每一種動作都擋（PATH_NOT_ALLOWED），伺服器一個請求都沒收到，舊檔案原封不動', async () => {
+    const calls: Promise<unknown>[] = [];
+    for (const p of outside) {
+      calls.push(
+        transport.list(p),
+        transport.stat(p),
+        transport.mkcol(p),
+        transport.get(p),
+        transport.put(p, new Uint8Array([1])),
+        transport.delete(p),
+        transport.copy(p, '/lifesync-sync/x'),
+        transport.move(p, '/lifesync-sync/x'),
+        // 來源合法、目的地在外面也不行
+        transport.copy('/lifesync-sync/x', p),
+        transport.move('/lifesync-sync/x', p, { overwrite: true }),
+      );
+    }
+    for (const call of calls) expect((await errorOf(call)).code).toBe('PATH_NOT_ALLOWED');
+    expect(requests).toEqual([]);
+    expect(fs.readFileSync(davFile('lifesync_backup_e2ee.dat'), 'utf8')).toBe('old backup');
+    expect(fs.readdirSync(davFile('gallery'))).toEqual(['cat.jpg']);
+  });
+
+  it('/lifesync-sync/ 資料夾本身不准刪除、複製、搬移，也不准被蓋掉', async () => {
+    for (const call of [
+      transport.delete('/lifesync-sync/'),
+      transport.delete('/lifesync-sync'),
+      transport.move('/lifesync-sync/', '/lifesync-sync/old/'),
+      transport.copy('/lifesync-sync/', '/lifesync-sync/x/'),
+      transport.move('/lifesync-sync/a', '/lifesync-sync/', { overwrite: true }),
+    ]) {
+      expect((await errorOf(call)).code).toBe('PATH_NOT_ALLOWED');
+    }
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('連線對象', () => {
+  it('網址不是本機：HOST_NOT_ALLOWED，沒有送出', async () => {
+    for (const url of ['https://app.koofr.net/dav/Koofr', 'http://10.0.2.2:8765/', 'http://127.1:8765/']) {
+      const t = createElectronSyncTransport({ ...connection, url }, invoker);
+      expect([url, (await errorOf(t.list('/lifesync-sync/'))).code]).toEqual([url, 'HOST_NOT_ALLOWED']);
+    }
+  });
+
+  it('網址帶帳號密碼、查詢字串、#：INVALID_ARGUMENT', async () => {
+    const host = server.url.replace('http://', '');
+    for (const url of [`http://u:p@${host}`, `${server.url}?a=1`, `${server.url}#x`]) {
+      const t = createElectronSyncTransport({ ...connection, url }, invoker);
+      expect([url, (await errorOf(t.list('/lifesync-sync/'))).code]).toEqual([url, 'INVALID_ARGUMENT']);
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it('伺服器要求轉到外部主機：HOST_NOT_ALLOWED，外部主機沒收到連線', async () => {
+    let externalConnections = 0;
+    const external = net.createServer((socket) => {
+      externalConnections++;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => external.listen(0, '127.0.0.2', resolve));
+    const location = `http://127.0.0.2:${(external.address() as net.AddressInfo).port}/stolen`;
+    try {
+      await transport.mkcol('/lifesync-sync/');
+      server.faults.add({ path: /^\/lifesync-sync(\/|$)/, action: { type: 'redirect', location, status: 307 } });
+      for (const call of [
+        transport.list('/lifesync-sync/'),
+        transport.get('/lifesync-sync/a'),
+        transport.put('/lifesync-sync/a', new Uint8Array([1, 2, 3])),
+        transport.move('/lifesync-sync/a', '/lifesync-sync/b'),
+        transport.delete('/lifesync-sync/a'),
+      ]) {
+        expect((await errorOf(call)).code).toBe('HOST_NOT_ALLOWED');
+      }
+      expect(externalConnections).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => external.close(() => resolve()));
+    }
+  });
+
+  it('轉到外部時伺服器沒給 Location（不會跟著轉）：REDIRECT', async () => {
+    await transport.mkcol('/lifesync-sync/');
+    server.faults.add({ path: '/lifesync-sync/a', action: { type: 'status', status: 302 } });
+    expect((await errorOf(transport.get('/lifesync-sync/a'))).code).toBe('REDIRECT');
+  });
+});
+
+describe('新同步沒開', () => {
+  it('什麼都不做，回 NEW_SYNC_DISABLED（伺服器沒收到請求）', async () => {
+    const off = createElectronSyncTransport(connection, { syncDav: (r) => performSyncDav(r, { enabled: false }) });
+    for (const call of [off.list('/lifesync-sync/'), off.mkcol('/lifesync-sync/'), off.put('/lifesync-sync/a', new Uint8Array([1]))]) {
+      expect((await errorOf(call)).code).toBe('NEW_SYNC_DISABLED');
+    }
+    expect(requests).toEqual([]);
+    expect(fs.existsSync(davFile('lifesync-sync'))).toBe(false);
+  });
+
+  it('IPC 照樣註冊（畫面收到清楚的錯誤，而不是「沒有處理程序」）', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    setupSyncDavHandlers({ handle: (channel: string, fn: (...args: unknown[]) => unknown) => handlers.set(channel, fn) } as never, { enabled: false });
+    expect([...handlers.keys()]).toEqual(['sync-dav']);
+    const result = (await handlers.get('sync-dav')!({}, { op: 'list', path: '/lifesync-sync/', connection })) as SyncDavResponse;
+    expect(result).toMatchObject({ ok: false, error: { code: 'NEW_SYNC_DISABLED' } });
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('IPC 參數檢查（畫面傳來的東西不預設正確）', () => {
+  it('格式不對：INVALID_ARGUMENT', async () => {
+    const bad: unknown[] = [
+      null,
+      'list',
+      { op: 'propfind', path: '/lifesync-sync/', connection },
+      { op: 'list', path: '/lifesync-sync/' },
+      { op: 'list', path: '/lifesync-sync/', connection: { url: 1 } },
+      { op: 'list', path: '/lifesync-sync/', connection: { ...connection, password: 1 } },
+      { op: 'put', path: '/lifesync-sync/a', connection, data: 'text' },
+      { op: 'put', path: '/lifesync-sync/a', connection, data: [1, 2] },
+      { op: 'get', path: '/lifesync-sync/a', connection, maxBytes: -1 },
+      { op: 'copy', path: '/lifesync-sync/a', destination: '/lifesync-sync/b', connection, overwrite: 'yes' },
+    ];
+    for (const request of bad) {
+      const result = await performSyncDav(request, enabled);
+      expect([request, result.ok ? null : result.error.code]).toEqual([request, 'INVALID_ARGUMENT']);
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it('錯誤訊息不含密碼', async () => {
+    const wrong = await performSyncDav({ op: 'list', path: '/lifesync-sync/', connection: { ...connection, password: 'very-secret-pw' } }, enabled);
+    expect(JSON.stringify(wrong)).not.toContain('very-secret-pw');
+  });
+});
+
+describe('PROPFIND 回應的解析（測試伺服器不會產生的格式）', () => {
+  const meta = { status: 207, serverDate: null, serverTime: null };
+  const requestUrl = new URL('https://dav.example/dav/Koofr/lifesync-sync/');
+
+  it('有 200 和 404 兩個 propstat 時只採用 200 的；href 是完整網址也可以；ETag 原樣保留', async () => {
+    const xml = `<?xml version="1.0"?>
+<D:multistatus xmlns:D="DAV:">
+  <D:response><D:href>https://dav.example/dav/Koofr/lifesync-sync/</D:href>
+    <D:propstat><D:prop><D:getetag/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+    <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+  <D:response><D:href>/dav/Koofr/lifesync-sync/0123456789ab.lsync</D:href>
+    <D:propstat><D:prop><D:resourcetype/><D:getcontenttype/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>
+    <D:propstat><D:prop><D:getcontentlength>42</D:getcontentlength><D:getetag>"0x1f"</D:getetag>
+      <D:getlastmodified>Tue, 24 Nov 2026 08:00:00 GMT</D:getlastmodified></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>
+  </D:response>
+</D:multistatus>`;
+    const items = await parsePropfind(xml, requestUrl, meta);
+    expect(items).toEqual([
+      { segments: ['dav', 'Koofr', 'lifesync-sync'], isDir: true, size: null, lastModified: null, etag: null, contentType: null },
+      {
+        segments: ['dav', 'Koofr', 'lifesync-sync', '0123456789ab.lsync'],
+        isDir: false,
+        size: 42,
+        lastModified: Date.parse('Tue, 24 Nov 2026 08:00:00 GMT'),
+        etag: '"0x1f"',
+        contentType: null,
+      },
+    ]);
+  });
+
+  it('有 DOCTYPE、不是 multistatus：BAD_RESPONSE', async () => {
+    const doctype = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><d:multistatus xmlns:d="DAV:"></d:multistatus>';
+    await expect(parsePropfind(doctype, requestUrl, meta)).rejects.toMatchObject({ info: { code: 'BAD_RESPONSE' } });
+    await expect(parsePropfind('<html>nope</html>', requestUrl, meta)).rejects.toMatchObject({ info: { code: 'BAD_RESPONSE' } });
+  });
+});

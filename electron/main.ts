@@ -5,6 +5,8 @@ import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import type { IpcMainEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import { setupCloudHandlers, setAbortFlag } from './cloudManager.ts';
+import { setupSyncDavHandlers } from './syncDavHandlers.ts';
+import { createSyncIdentityStore, isNewSyncEnabled, setupSyncIdentityHandlers } from './syncIdentity.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -285,6 +287,12 @@ app.on('window-all-closed', () => {
 
 // 註冊雲端處理程序
 setupCloudHandlers(ipcMain, { GALLERY_DIR });
+
+// 新同步（階段 1 只在沙盒加 --new-sync 時開；沒開時這兩個處理程序只回 NEW_SYNC_DISABLED，身分檔不會被建立）
+const NEW_SYNC_ENABLED = isNewSyncEnabled(process.env);
+const syncIdentity = createSyncIdentityStore({ dir: app.getPath('userData'), enabled: NEW_SYNC_ENABLED });
+setupSyncIdentityHandlers(ipcMain, syncIdentity);
+setupSyncDavHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED });
 
 // 讀取數據：回傳 { status: 'ok' | 'new' | 'error', ... }
 ipcMain.handle('get-data', async (): Promise<LoadResult> => {
