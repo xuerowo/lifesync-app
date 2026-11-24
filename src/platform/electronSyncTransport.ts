@@ -1,5 +1,5 @@
 // 電腦版的 SyncTransport：每個動作經過 IPC sync-dav 交給主程序（electron/syncDavHandlers.ts），
-// 主程序檢查路徑（只准 /lifesync-sync/ 底下）和連線對象後才送出。失敗時丟 SyncTransportError。
+// 主程序檢查路徑（只准 /LifeSync/ 底下）和連線對象後才送出。失敗時丟 SyncTransportError。
 // 新同步沒開時主程序回 NEW_SYNC_DISABLED，什麼都不做。
 import type { SyncDavConnection, SyncDavOp, SyncDavRequest, SyncDavResponse, SyncDavResults } from '../shared/syncDav.ts';
 import { SyncTransportError } from './syncTransport.ts';

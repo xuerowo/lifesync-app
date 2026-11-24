@@ -1,4 +1,4 @@
-// 同步核心：雲端檔 /lifesync-sync/<deviceId>.lsync 的格式（加密、解密、讀明文檔頭）。
+// 同步核心：雲端檔 /LifeSync/sync/<deviceId>.lsync 的格式（加密、解密、讀明文檔頭）。
 //
 // 檔案 = 明文檔頭 + 加密內容。加密內容沿用 src/utils/crypto.ts 的格式（PBKDF2-SHA256 十萬次、AES-256-GCM）：
 //   salt(16) | iv(12) | 密文 + 驗證碼(16)

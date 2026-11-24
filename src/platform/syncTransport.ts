@@ -5,7 +5,7 @@
 // 和 Android 外掛（webdavPlugin.ts）對應：list/stat/mkcol/get/put/copy/move/delete，每個成功的結果都有
 // status、serverDate、serverTime（伺服器的 Date 標頭，用來提醒時間差）；失敗時丟 SyncTransportError，
 // code 和外掛的錯誤代號相同（另外有 PATH_NOT_ALLOWED、NEW_SYNC_DISABLED，見 src/shared/syncDav.ts）。
-// 路徑一律是相對於用戶填的 WebDAV 網址、在 /lifesync-sync/ 底下的路徑，例如 /lifesync-sync/0123456789ab.lsync。
+// 路徑一律是相對於用戶填的 WebDAV 網址、在 /LifeSync/ 底下的路徑，例如 /LifeSync/sync/0123456789ab.lsync。
 import type { SyncDavEntry, SyncDavErrorCode, SyncDavErrorInfo, SyncDavMeta } from '../shared/syncDav.ts';
 
 export type { SyncDavEntry as SyncEntry, SyncDavErrorCode as SyncTransportErrorCode, SyncDavMeta as SyncMeta };

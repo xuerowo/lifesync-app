@@ -293,7 +293,7 @@ export interface ElectronAPI {
   /** 回傳焦點狀態；result 會原樣寫進診斷檔 */
   sendFocusDiagnostics(requestId: number, result: unknown): void;
   /**
-   * 新同步的 WebDAV 動作（electron/syncDavHandlers.ts）；路徑只准 /lifesync-sync/ 底下。
+   * 新同步的 WebDAV 動作（electron/syncDavHandlers.ts）；路徑只准 /LifeSync/ 底下。
    * 新同步沒開時（階段 1 只在沙盒加 --new-sync 時開）回 NEW_SYNC_DISABLED。畫面用 src/platform/electronSyncTransport.ts，不直接呼叫
    */
   syncDav(request: SyncDavRequest): Promise<SyncDavResponse>;

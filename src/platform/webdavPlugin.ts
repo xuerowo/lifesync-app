@@ -51,7 +51,7 @@ export interface WebDavErrorData {
 }
 
 export interface WebDavRequest {
-  /** 完整網址，例如 http://10.0.2.2:8765/lifesync-sync/；不能帶帳號密碼 */
+  /** 完整網址，例如 http://10.0.2.2:8765/LifeSync/sync/；不能帶帳號密碼 */
   url: string;
   username?: string;
   password?: string;
