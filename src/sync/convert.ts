@@ -34,7 +34,7 @@ import type { CollectionDef, CollectionName } from './schema.ts';
  * - FORMAT_TOO_NEW：雲端的檔案格式比這版程式新
  * - INVALID_CLOUD_DOC：雲端檔的 _sync 樣子不對
  * - DEVICE_ID_IN_USE：雲端上已經有這個裝置代號的檔案（新裝置要換一個代號）
- * - JOIN_REQUIRED：有好幾個雲端檔，要給合併函式（第 4 部分的 joinDocs）
+ * - JOIN_REQUIRED：有好幾個雲端檔，要給合併函式（merge.ts 的 joinCloudDocs）
  */
 export type ConversionErrorCode =
   | 'ALREADY_CONVERTED'
@@ -286,7 +286,11 @@ export function convertLegacy(
 }
 
 export interface BootstrapOptions {
-  /** 合併好幾個雲端檔（第 4 部分的 joinDocs）；只有一個檔時不用 */
+  /**
+   * 合併好幾個雲端檔：傳 merge.ts 的 joinCloudDocs；只有一個檔時不用。
+   * 合併結果沒有經過 fixups.ts 的整理（被刪掉、底下還有新紀錄的上層紀錄這時還不在），
+   * 第一次同步（applySync）時會照常算出來、救回來
+   */
   join?: (docs: readonly CloudDoc[]) => CloudDoc;
   /** 讀實際時間（毫秒）；預設 Date.now */
   now?: () => number;

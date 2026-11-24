@@ -103,40 +103,8 @@ export interface SyncMetaLocal extends SyncMetaShared {
 /** 雲端檔解密後的內容：資料（已去掉密碼與只屬於這台的欄位）加 _sync（不含 base） */
 export type CloudDoc = Record<string, unknown> & { _sync: SyncMetaShared };
 
-/**
- * 同步後要給用戶看的提示（骨架；第 4 部分 fixups/notices、第 8 部分 engine 會補齊內容）。
- * 每種都有固定的 kind，畫面照 kind 決定說法。
- *
- * 第 4 部分（fixups.ts）必做、不產生提示的整理（在這裡記下，免得漏掉）：
- * - 已歸檔的任務一定不是優先任務：archivedSubTasks 裡的任務 isPriority = false、priorityOrder = 0。
- *   原因：archivePlan（src/domain/plans.ts）和停止任務（src/domain/tasks.ts）除了狀態組的欄位，
- *   還會把 isPriority、priorityOrder 改掉，但這兩個欄位不在狀態組裡（放進去的話，另一台重新編優先順位
- *   就會把歸檔整組蓋掉），所以合併後可能出現「已歸檔、但還標著優先」，要在整理時改回來
- *   （計畫歸檔時原本的順位已經記在狀態組的 priorityOrderBeforeArchive，不受影響）。只在不符合時才寫（A6）。
- */
-export type SyncNotice =
-  /** 另一台刪了這筆，但這台之後還有新的變動（例如新的完成紀錄），所以先留著 */
-  | { kind: 'keptAfterRemoteDelete'; record: RecordKey; deletedBy: DeviceId[] }
-  /** 同一個任務有來自不同裝置、不該同時存在的完成紀錄 */
-  | { kind: 'duplicateCompletion'; task: RecordKey; records: RecordKey[] }
-  /** 兩台各加了目標，某個維度超過 3 個 */
-  | { kind: 'goalsOverLimit'; indicatorId: string; count: number }
-  /** 兩台都刪了同一筆（同一個撤銷完成、刪除任務做了兩次，券可能扣了兩次，A8） */
-  | { kind: 'deletedOnSeveralDevices'; record: RecordKey; devices: DeviceId[] }
-  /** 本機時間和雲端伺服器的時間差太多（A3：只提醒，不修正時鐘） */
-  | { kind: 'clockSkew'; offsetMs: number }
-  /** 某台裝置的雲端檔時鐘超前一年以上，整個檔案沒有合併（A3） */
-  | { kind: 'absurdClockFile'; file: string; deviceId: DeviceId; clock: Hlc }
-  /** 解不開的雲端檔（主密碼不對、上傳到一半、損壞），這次跳過 */
-  | { kind: 'undecryptableFile'; file: string; code: string }
-  /** 比這個版本新的格式寫的雲端檔，跳過；要更新程式 */
-  | { kind: 'formatTooNewFile'; file: string; formatVersion: number }
-  /** 雲端上有另一組資料（dataSetId 不同），沒有合併，要用戶選 */
-  | { kind: 'differentDataSet'; file: string; dataSetId: DataSetId }
-  /** 偵測到資料檔被複製或退回舊版，這台換了新的裝置代號 */
-  | { kind: 'regressionRotated'; oldDeviceId: DeviceId; newDeviceId: DeviceId; reason: string };
-
-export type SyncNoticeKind = SyncNotice['kind'];
+/** 同步後要給用戶看的提示：型別和判斷都在 notices.ts（這裡只轉出型別，舊的 import 照樣能用） */
+export type { SyncNotice, SyncNoticeKind } from './notices.ts';
 
 // ---------------------------------------------------------------------------
 // 紀錄鍵、計數器鍵

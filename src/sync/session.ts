@@ -25,6 +25,8 @@
 
 import { normalizeData } from '../shared/defaultData.ts';
 import type { LifeSyncData } from '../types/data.ts';
+import { applySync } from './applySync.ts';
+import type { ApplySyncResult } from './applySync.ts';
 import { stampChanges } from './diff.ts';
 import type { ChangeSummary } from './diff.ts';
 import { SYNC_META_KEY, readSyncFormat, stripSyncMeta } from './format.ts';
@@ -33,7 +35,8 @@ import type { HlcClock } from './hlc.ts';
 import { syncContentOf } from './index.ts';
 import { SyncMetaError, parseLocalMeta } from './metaIo.ts';
 import { isDeviceId, newDeviceId } from './model.ts';
-import type { DeviceId, SyncMetaLocal } from './model.ts';
+import type { CloudDoc, DeviceId, SyncMetaLocal } from './model.ts';
+import type { DuplicateOptions } from './notices.ts';
 
 /** 本機身分檔裡和開檔判斷有關的部分（檔案本身由電腦版主程序、手機版各自讀寫） */
 export interface SyncIdentity {
@@ -258,12 +261,7 @@ export class SyncSession {
    */
   prepareSave(data: object, saveNo: number): PreparedSave {
     if (!Number.isSafeInteger(saveNo) || saveNo < 0) throw new RangeError(`存檔序號不合法：${saveNo}`);
-    const tag = this.lineage.get(data);
-    if (!tag) throw new SyncSessionError('DATA_NOT_TRACKED', '要存的資料不是從同步狀態裡的資料改出來的，不能存');
-    if (tag.generation !== this.generation) {
-      throw new SyncSessionError('DATA_FROM_OLD_BASE', '要存的資料是同步合併之前的舊資料，不能存');
-    }
-    if (tag.order < this.baseOrder) throw new SyncSessionError('DATA_OLDER_THAN_BASE', '要存的資料比已經存過的舊，不能存');
+    const tag = this.checkCurrent(data);
     const r = stampChanges(this.headMeta, data, this.clock);
     const meta: SyncMetaLocal = { ...r.meta, saveNo };
     this.headMeta = meta;
@@ -272,6 +270,31 @@ export class SyncSession {
     this.pending.set(this.seq, meta);
     const payload = { ...stripSyncMeta(data), [SYNC_META_KEY]: meta } as PreparedSave['payload'];
     return { payload, seq: this.seq, changed: r.changed, summary: r.summary };
+  }
+
+  /** data 要是這一代、而且不比目前 base 舊的資料物件（A1），否則丟 SyncSessionError；回傳它的家譜 */
+  private checkCurrent(data: object): Lineage {
+    const tag = this.lineage.get(data);
+    if (!tag) throw new SyncSessionError('DATA_NOT_TRACKED', '要存的資料不是從同步狀態裡的資料改出來的，不能存');
+    if (tag.generation !== this.generation) {
+      throw new SyncSessionError('DATA_FROM_OLD_BASE', '要存的資料是同步合併之前的舊資料，不能存');
+    }
+    if (tag.order < this.baseOrder) throw new SyncSessionError('DATA_OLDER_THAN_BASE', '要存的資料比已經存過的舊，不能存');
+    return tag;
+  }
+
+  /**
+   * 同步的計算（applySync.ts；A1、A32）：用目前的 head 和時鐘，合併 data（畫面目前的資料）和雲端檔。
+   * 只讓時鐘前進，不改 head、不登記任何資料物件。呼叫端（第 9 部分）接著：
+   * - result.changed 是 false：什麼都不用做
+   * - 否則只在畫面的資料還是 data 本身時（setData(prev => prev === data ? … : prev)）裝進去：
+   *   next = install(withLocalOnly(result.content, data), result.meta)，再照常存檔、上傳；
+   *   畫面已經換了（用戶在同步途中又改了資料）就丟掉這次結果、重新同步
+   * @throws SyncSessionError data 不是這一代、或比已經存過的舊（和 prepareSave 相同的檢查）
+   */
+  sync(data: object, remotes: readonly CloudDoc[], duplicateOptions?: DuplicateOptions): ApplySyncResult {
+    this.checkCurrent(data);
+    return applySync({ meta: this.headMeta, data, remotes, clock: this.clock, duplicateOptions });
   }
 
   /**
