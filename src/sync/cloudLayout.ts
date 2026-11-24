@@ -1,21 +1,36 @@
 // 同步核心：雲端上新同步的資料夾與檔名（手機同步設計第 7 節）。
+// 新同步寫的東西全部放在一個最上層資料夾 /LifeSync/ 裡（2026-11-24 決定）：
 //
-//   /lifesync-sync/<deviceId>.lsync           每台裝置一個，只有那台會寫
-//   /lifesync-sync/<deviceId>.lsync.tmp       上傳中的暫存檔，傳完用 MOVE 換成正式檔名
-//   /lifesync-sync/<deviceId>.probe           第一次連上時試 MKCOL、PUT、MOVE… 用的探測檔
-//   /lifesync-sync/versions/<deviceId>.prev-20261120-014112Z.lsync   舊版（時間是 UTC；同一秒第二份加 -2、-3…）
+//   /LifeSync/sync/<deviceId>.lsync           每台裝置一個，只有那台會寫
+//   /LifeSync/sync/<deviceId>.lsync.tmp       上傳中的暫存檔，傳完用 MOVE 換成正式檔名
+//   /LifeSync/sync/<deviceId>.probe           第一次連上時試 MKCOL、PUT、MOVE… 用的探測檔
+//   /LifeSync/sync/versions/<deviceId>.prev-20261120-014112Z.lsync   自動保留的舊版（時間是 UTC；同一秒第二份加 -2、-3…）
+//   /LifeSync/savepoints/20261124-153000Z-<deviceId>.lsync           手動存檔點（同一秒第二份加 -2、-3…）
+//   /LifeSync/savepoints/20261124-153000Z-<deviceId>.auto.lsync      自動存檔點（還原前自動存的）
+//   /LifeSync/gallery/                        新同步的圖庫（還沒用到，先保留路徑）
+//
+// 舊的 /lifesync_backup_e2ee.dat、它的舊版和 /gallery/ 不在這裡面，新同步的程式碰不到
+// （src/shared/syncDav.ts 的路徑檢查只准 /LifeSync/ 底下）。
 //
 // 舊版保留規則（取代 electron/cloudVersions.ts 依份數的 selectVersionsToPrune）：每台裝置各自保留
 // 最新 5 份，加上最近 14 天（UTC 日期，含今天）每天最後一份。不符合命名規則的檔案一律不碰。
+// 存檔點：手動的最多 20 個、永遠不自動刪；自動的（還原前）全部裝置合計保留最新 5 個。
+// 用戶取的存檔點名稱只存在加密的檔案內容裡，檔名不含名稱（列出時不用解密就分得出手動、自動和時間）。
 // 不用 Node 的 path，手機和電腦共用。
 
 import { isDeviceId } from './model.ts';
 import type { DeviceId } from './model.ts';
 
-/** 新同步的資料夾（WebDAV 資料夾路徑以 / 結尾） */
-export const SYNC_DIR = '/lifesync-sync/';
-/** 舊版的資料夾 */
+/** 新同步全部東西的最上層資料夾（WebDAV 資料夾路徑以 / 結尾） */
+export const LIFESYNC_DIR = '/LifeSync/';
+/** 每台裝置的同步檔、暫存檔、探測檔所在的資料夾 */
+export const SYNC_DIR = `${LIFESYNC_DIR}sync/`;
+/** 自動保留的舊版所在的資料夾 */
 export const VERSIONS_DIR = `${SYNC_DIR}versions/`;
+/** 存檔點（手動和還原前自動存的）所在的資料夾 */
+export const SAVEPOINTS_DIR = `${LIFESYNC_DIR}savepoints/`;
+/** 新同步的圖庫（還沒用到） */
+export const GALLERY_DIR = `${LIFESYNC_DIR}gallery/`;
 
 export const LSYNC_EXT = '.lsync';
 export const TEMP_SUFFIX = '.tmp';
@@ -40,13 +55,13 @@ export function deviceFileName(deviceId: DeviceId): string {
   return `${deviceId}${LSYNC_EXT}`;
 }
 
-/** '/lifesync-sync/<deviceId>.lsync' */
+/** '/LifeSync/sync/<deviceId>.lsync' */
 export const deviceFilePath = (deviceId: DeviceId): string => SYNC_DIR + deviceFileName(deviceId);
 
-/** '/lifesync-sync/<deviceId>.lsync.tmp' */
+/** '/LifeSync/sync/<deviceId>.lsync.tmp' */
 export const tempFilePath = (deviceId: DeviceId): string => SYNC_DIR + deviceFileName(deviceId) + TEMP_SUFFIX;
 
-/** '/lifesync-sync/<deviceId>.probe' */
+/** '/LifeSync/sync/<deviceId>.probe' */
 export function probeFilePath(deviceId: DeviceId): string {
   assertDeviceId(deviceId);
   return `${SYNC_DIR}${deviceId}${PROBE_EXT}`;
@@ -73,10 +88,10 @@ export function versionFileName(deviceId: DeviceId, date: Date, n = 1): string {
   return `${deviceId}.prev-${utcStamp(date)}Z${n > 1 ? `-${n}` : ''}${LSYNC_EXT}`;
 }
 
-/** '/lifesync-sync/versions/<舊版檔名>' */
+/** '/LifeSync/sync/versions/<舊版檔名>' */
 export const versionFilePath = (name: string): string => VERSIONS_DIR + name;
 
-/** 新同步資料夾（/lifesync-sync/）裡認得的檔名 */
+/** 同步資料夾（/LifeSync/sync/）裡認得的檔名 */
 export type SyncDirEntry =
   | { kind: 'device'; deviceId: DeviceId }
   | { kind: 'temp'; deviceId: DeviceId }
@@ -84,7 +99,7 @@ export type SyncDirEntry =
 
 const SYNC_DIR_RE = /^([0-9a-f]{12})(\.lsync|\.lsync\.tmp|\.probe)$/;
 
-/** 認得 /lifesync-sync/ 裡的檔名；不是我們的檔案時回傳 null（例如別的程式放的、大小寫不同的） */
+/** 認得 /LifeSync/sync/ 裡的檔名；不是我們的檔案時回傳 null（例如別的程式放的、大小寫不同的） */
 export function parseSyncDirName(name: string): SyncDirEntry | null {
   const m = SYNC_DIR_RE.exec(name);
   if (!m) return null;
@@ -106,11 +121,9 @@ export interface ParsedVersionFile {
 
 const VERSION_RE = /^([0-9a-f]{12})\.prev-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})Z(?:-([1-9]\d{0,5}))?\.lsync$/;
 
-/** 認得舊版檔名；不符合命名規則（或日期不存在，例如 13 月）時回傳 null */
-export function parseVersionFileName(name: string): ParsedVersionFile | null {
-  const m = VERSION_RE.exec(name);
-  if (!m) return null;
-  const [y, mo, d, h, mi, s] = m.slice(2, 8).map(Number);
+/** 年、月、日、時、分、秒（字串）→ UTC 毫秒數；日期不存在（例如 13 月、11 月 31 日）時回傳 null */
+function utcTimeOf(parts: readonly string[]): number | null {
+  const [y, mo, d, h, mi, s] = parts.map(Number);
   const time = Date.UTC(y, mo - 1, d, h, mi, s);
   const check = new Date(time);
   if (
@@ -123,8 +136,23 @@ export function parseVersionFileName(name: string): ParsedVersionFile | null {
   ) {
     return null;
   }
-  const n = m[8] ? Number(m[8]) : 1;
-  if (n === 1 && m[8]) return null; // '-1' 不是我們會產生的檔名
+  return time;
+}
+
+/** 檔名裡的序號（-2、-3…）；沒有時是 1，'-1' 不是我們會產生的檔名，回傳 null */
+function sequenceOf(raw: string | undefined): number | null {
+  if (!raw) return 1;
+  const n = Number(raw);
+  return n === 1 ? null : n;
+}
+
+/** 認得舊版檔名；不符合命名規則（或日期不存在，例如 13 月）時回傳 null */
+export function parseVersionFileName(name: string): ParsedVersionFile | null {
+  const m = VERSION_RE.exec(name);
+  if (!m) return null;
+  const time = utcTimeOf(m.slice(2, 8));
+  const n = sequenceOf(m[8]);
+  if (time === null || n === null) return null;
   return { name, deviceId: m[1], stamp: `${m[2]}${m[3]}${m[4]}-${m[5]}${m[6]}${m[7]}`, n, time };
 }
 
@@ -188,4 +216,106 @@ export function nextVersionFileName(deviceId: DeviceId, date: Date, existing: re
     const name = versionFileName(deviceId, date, n);
     if (!taken.has(name)) return name;
   }
+}
+
+// ── 存檔點（/LifeSync/savepoints/）────────────────────────────────────────────
+
+/** 手動存檔點最多幾個（到了就要用戶先刪掉舊的；手動的永遠不自動刪） */
+export const MAX_MANUAL_SAVEPOINTS = 20;
+/** 自動存檔點（還原前自動存的）保留最新幾個（全部裝置合計） */
+export const MAX_AUTO_SAVEPOINTS = 5;
+/** 自動存檔點檔名在 .lsync 前面多的一段 */
+export const AUTO_SAVEPOINT_SUFFIX = '.auto';
+
+/** manual：用戶自己存的；auto：還原前自動存的 */
+export type SavepointKind = 'manual' | 'auto';
+
+/**
+ * 存檔點的檔名：時間（UTC）在最前面，照檔名排序就是時間順序。
+ * - 手動：'20261124-153000Z-<deviceId>.lsync'
+ * - 自動：'20261124-153000Z-<deviceId>.auto.lsync'
+ * 用戶取的名稱不放在檔名裡（只存在加密的內容裡）。
+ * @param n 同一秒、同一台裝置、同一種的第幾份（1 不加尾碼，2 起是 '-<deviceId>-2.lsync'）
+ */
+export function savepointFileName(deviceId: DeviceId, date: Date, kind: SavepointKind, n = 1): string {
+  assertDeviceId(deviceId);
+  if (!Number.isInteger(n) || n < 1) throw new RangeError(`序號不正確：${n}`);
+  if (kind !== 'manual' && kind !== 'auto') throw new RangeError(`存檔點種類不正確：${String(kind)}`);
+  return `${utcStamp(date)}Z-${deviceId}${n > 1 ? `-${n}` : ''}${kind === 'auto' ? AUTO_SAVEPOINT_SUFFIX : ''}${LSYNC_EXT}`;
+}
+
+/** '/LifeSync/savepoints/<存檔點檔名>' */
+export const savepointFilePath = (name: string): string => SAVEPOINTS_DIR + name;
+
+/** 存檔點檔名解析的結果 */
+export interface ParsedSavepointFile {
+  name: string;
+  kind: SavepointKind;
+  /** 存的那台裝置 */
+  deviceId: DeviceId;
+  /** '20261124-153000'（UTC） */
+  stamp: string;
+  /** 同一秒、同一台、同一種的第幾份 */
+  n: number;
+  /** 同一個時間的毫秒數 */
+  time: number;
+}
+
+const SAVEPOINT_RE = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})Z-([0-9a-f]{12})(?:-([1-9]\d{0,5}))?(\.auto)?\.lsync$/;
+
+/** 認得存檔點檔名；不符合命名規則（或日期不存在）時回傳 null，這種檔案存檔點的功能一律不碰 */
+export function parseSavepointFileName(name: string): ParsedSavepointFile | null {
+  const m = SAVEPOINT_RE.exec(name);
+  if (!m) return null;
+  const time = utcTimeOf(m.slice(1, 7));
+  const n = sequenceOf(m[8]);
+  if (time === null || n === null) return null;
+  return {
+    name,
+    kind: m[9] ? 'auto' : 'manual',
+    deviceId: m[7],
+    stamp: `${m[1]}${m[2]}${m[3]}-${m[4]}${m[5]}${m[6]}`,
+    n,
+    time,
+  };
+}
+
+/** 新的在前；同一秒時照序號、再照檔名，結果固定 */
+const savepointNewestFirst = (a: ParsedSavepointFile, b: ParsedSavepointFile): number =>
+  a.stamp !== b.stamp ? (a.stamp < b.stamp ? 1 : -1) : a.n !== b.n ? b.n - a.n : a.name < b.name ? 1 : a.name > b.name ? -1 : 0;
+
+/** 認得的存檔點（新的在前，重複的只留一個）；不符合命名規則的檔名略過 */
+export function listSavepoints(names: readonly string[]): ParsedSavepointFile[] {
+  return [...new Set(names)]
+    .map(parseSavepointFileName)
+    .filter((s): s is ParsedSavepointFile => s !== null)
+    .sort(savepointNewestFirst);
+}
+
+/** 還能再存幾個手動存檔點（0 表示已經 20 個，要先刪掉舊的） */
+export function manualSavepointsLeft(names: readonly string[]): number {
+  const manual = listSavepoints(names).filter((s) => s.kind === 'manual').length;
+  return Math.max(0, MAX_MANUAL_SAVEPOINTS - manual);
+}
+
+/** 這一刻要存的存檔點檔名：同一秒、同一台、同一種已經有了就加 -2、-3…，不會和 existing 撞名 */
+export function nextSavepointFileName(deviceId: DeviceId, date: Date, kind: SavepointKind, existing: readonly string[]): string {
+  const taken = new Set(existing);
+  for (let n = 1; ; n++) {
+    const name = savepointFileName(deviceId, date, kind, n);
+    if (!taken.has(name)) return name;
+  }
+}
+
+/**
+ * 要刪掉的自動存檔點（照 names 原本的順序）：全部裝置合計保留最新 5 個（MAX_AUTO_SAVEPOINTS），其餘的刪。
+ * 手動存檔點和不符合命名規則的檔名永遠不在結果裡。
+ * 每台裝置都只刪「至少有 5 個比它新」的，所以幾台裝置同時整理也不會刪到全部最新的 5 個。
+ * @param alsoKeep 一定要留的檔名（例如剛存好的那個：這台電腦的時間如果慢了，它可能排不進最新 5 個）
+ */
+export function selectAutoSavepointsToPrune(names: readonly string[], alsoKeep: readonly string[] = []): string[] {
+  const auto = listSavepoints(names).filter((s) => s.kind === 'auto');
+  const prune = new Set(auto.slice(MAX_AUTO_SAVEPOINTS).map((s) => s.name));
+  for (const name of alsoKeep) prune.delete(name);
+  return names.filter((name, i) => prune.has(name) && names.indexOf(name) === i);
 }

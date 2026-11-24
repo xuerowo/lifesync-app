@@ -1,17 +1,30 @@
 // 新同步的 WebDAV 動作：主程序（electron/syncDavHandlers.ts）和畫面（src/platform/electronSyncTransport.ts）共用的
 // 路徑規則、錯誤代號和 IPC 格式。不 import 任何 Node 或瀏覽器專用的東西。
 //
-// 新同步只准碰雲端的 /lifesync-sync/ 資料夾（手機同步設計第 7 節、第 1 階段計畫修訂 A10）：
-// 舊的 /lifesync_backup_e2ee.dat、它的舊版和 /gallery/ 一律不碰，路徑不在 /lifesync-sync/ 底下的請求送出前就擋掉。
+// 新同步只准碰雲端的 /LifeSync/ 資料夾（手機同步設計第 7 節、第 1 階段計畫修訂 A10）：
+// 舊的 /lifesync_backup_e2ee.dat、它的舊版和 /gallery/ 一律不碰，路徑不在 /LifeSync/ 底下的請求送出前就擋掉。
+// 資料夾的分工見 src/sync/cloudLayout.ts：/LifeSync/sync/（含 versions/）、/LifeSync/savepoints/、/LifeSync/gallery/。
 
 /** 新同步的雲端資料夾（相對於用戶填的 WebDAV 網址） */
-export const SYNC_DAV_ROOT = '/lifesync-sync/';
-const ROOT_SEGMENT = 'lifesync-sync';
+export const SYNC_DAV_ROOT = '/LifeSync/';
+const ROOT_SEGMENT = 'LifeSync';
 const MAX_PATH_LENGTH = 1024;
 
 /**
+ * 不准刪除、複製、搬移，也不准被 COPY/MOVE 蓋掉的資料夾（裡面的檔案可以刪；MKCOL 建立它們可以）：
+ * 免得一個請求就弄掉所有裝置的同步檔、舊版、存檔點或圖庫。
+ */
+export const PROTECTED_SYNC_DAV_FOLDERS: readonly string[] = [
+  SYNC_DAV_ROOT,
+  `${SYNC_DAV_ROOT}sync/`,
+  `${SYNC_DAV_ROOT}sync/versions/`,
+  `${SYNC_DAV_ROOT}savepoints/`,
+  `${SYNC_DAV_ROOT}gallery/`,
+];
+
+/**
  * 錯誤代號：和 Android WebDAV 外掛（src/platform/webdavPlugin.ts 的 WebDavErrorCode）相同，另外加上
- * - PATH_NOT_ALLOWED：路徑不在 /lifesync-sync/ 底下（或格式不對），請求沒有送出
+ * - PATH_NOT_ALLOWED：路徑不在 /LifeSync/ 底下（或格式不對、或要刪除／複製／搬移／蓋掉受保護的資料夾），請求沒有送出
  * - NEW_SYNC_DISABLED：新同步沒有開（階段 1 只在沙盒加 --new-sync 時開），什麼都沒做
  */
 export type SyncDavErrorCode =
@@ -73,12 +86,13 @@ export function codeForStatus(status: number, op: SyncDavOp): SyncDavErrorCode {
 const FORBIDDEN_CHARS = /[\\%?#\u0000-\u001f\u007f]/;
 
 /**
- * 新同步的路徑 → 標準寫法；不在 /lifesync-sync/ 底下或格式不對時回傳 null。
- * - 一定要以 / 開頭，第一層一定是 lifesync-sync（大小寫要完全相同）。
- * - 不准 . 或 .. 這種片段、連續的斜線、反斜線、% ? #、控制字元；不做任何解碼或合併，有疑問就拒絕。
+ * 新同步的路徑 → 標準寫法；不在 /LifeSync/ 底下或格式不對時回傳 null。
+ * - 一定要以 / 開頭，第一層一定是 LifeSync（大小寫要完全相同）。
+ * - 不准空的片段（連續的斜線）、前後有空白的片段、以 . 結尾的片段（含 . 和 ..；Windows 的伺服器會把 'sync.' 當成 'sync'）、
+ *   反斜線、% ? #、控制字元；不做任何解碼或合併，有疑問就拒絕。
  * - 結尾的斜線保留（代表資料夾）。
- * 例：'/lifesync-sync/a.lsync' → 同樣的字串；'/lifesync-sync' → '/lifesync-sync/'；
- *     '/lifesync_backup_e2ee.dat'、'/gallery/x.jpg'、'/lifesync-sync/../x' → null
+ * 例：'/LifeSync/sync/a.lsync' → 同樣的字串；'/LifeSync' → '/LifeSync/'；
+ *     '/lifesync_backup_e2ee.dat'、'/gallery/x.jpg'、'/LifeSync/../gallery'、'/lifesync/a' → null
  */
 export function normalizeSyncDavPath(input: unknown): string | null {
   if (typeof input !== 'string' || input.length === 0 || input.length > MAX_PATH_LENGTH) return null;
@@ -86,13 +100,20 @@ export function normalizeSyncDavPath(input: unknown): string | null {
   const trailingSlash = input.endsWith('/');
   const segments = input.slice(1, trailingSlash ? -1 : undefined).split('/');
   if (segments[0] !== ROOT_SEGMENT) return null;
-  if (segments.some((s) => s === '' || s === '.' || s === '..' || s.trim() !== s)) return null;
+  if (segments.some((s) => s === '' || s.endsWith('.') || s.trim() !== s)) return null;
   if (segments.length === 1) return SYNC_DAV_ROOT;
   return '/' + segments.join('/') + (trailingSlash ? '/' : '');
 }
 
-/** 是不是 /lifesync-sync/ 資料夾本身（刪除、複製、搬移不准動它，免得一次弄掉所有裝置的檔案） */
-export const isSyncDavRoot = (normalized: string): boolean => normalized === SYNC_DAV_ROOT;
+const PROTECTED_KEYS = new Set(PROTECTED_SYNC_DAV_FOLDERS.map((p) => p.slice(0, -1).toLowerCase()));
+
+/**
+ * 是不是受保護的資料夾（PROTECTED_SYNC_DAV_FOLDERS；有沒有結尾斜線都算）：刪除、複製、搬移不准動它們，
+ * COPY/MOVE 的目的地也不准是它們。比對不分大小寫：有些伺服器不分大小寫，'/LifeSync/SYNC' 可能就是 '/LifeSync/sync/'。
+ * @param normalized normalizeSyncDavPath 的結果
+ */
+export const isProtectedSyncDavFolder = (normalized: string): boolean =>
+  PROTECTED_KEYS.has((normalized.endsWith('/') ? normalized.slice(0, -1) : normalized).toLowerCase());
 
 /** 每個成功的回應都有（同 Android 的 WebDavMeta） */
 export interface SyncDavMeta {
@@ -108,7 +129,7 @@ export interface SyncDavMeta {
 export interface SyncDavEntry {
   /** 檔名或資料夾名稱（已解碼） */
   name: string;
-  /** 新同步的路徑（例如 /lifesync-sync/versions/），可以直接拿去做下一個動作；資料夾結尾有斜線 */
+  /** 新同步的路徑（例如 /LifeSync/sync/versions/），可以直接拿去做下一個動作；資料夾結尾有斜線 */
   path: string;
   isDir: boolean;
   /** 位元組數；資料夾或伺服器沒給時是 null */

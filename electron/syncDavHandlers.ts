@@ -2,8 +2,10 @@
 //
 // 規則（手機同步設計第 7、8 節，第 1 階段計畫修訂 A10）：
 // - 新同步沒有開（electron/syncIdentity.ts 的 isNewSyncEnabled）時什麼都不做，回 NEW_SYNC_DISABLED。
-// - 路徑一律先用 normalizeSyncDavPath 檢查，不在 /lifesync-sync/ 底下就回 PATH_NOT_ALLOWED，請求不會送出
-//   （舊的 /lifesync_backup_e2ee.dat、/gallery/ 都碰不到）。刪除、複製、搬移不准動 /lifesync-sync/ 本身。
+// - 路徑一律先用 normalizeSyncDavPath 檢查，不在 /LifeSync/ 底下就回 PATH_NOT_ALLOWED，請求不會送出
+//   （舊的 /lifesync_backup_e2ee.dat、/gallery/ 都碰不到）。刪除、複製、搬移不准動 /LifeSync/ 本身和
+//   /LifeSync/sync/、/LifeSync/sync/versions/、/LifeSync/savepoints/、/LifeSync/gallery/ 這幾個資料夾，
+//   COPY/MOVE 也不准拿它們當目的地（PROTECTED_SYNC_DAV_FOLDERS）；裡面的檔案可以刪，MKCOL 建立它們可以。
 // - 連線一律經過 guardedWebdav.ts（沙盒只准連本機，每一站重新導向都檢查）；COPY、MOVE 的目的地也檢查，
 //   而且一定和來源在同一個伺服器。
 // - 每個成功的結果都帶伺服器的 Date 標頭（serverDate、serverTime）；錯誤代號同 Android 外掛。
@@ -16,7 +18,7 @@ import { checkConnection, HostNotAllowedError, isLoopbackHost, parseHttpUrl } fr
 import {
   codeForStatus,
   DEFAULT_MAX_GET_BYTES,
-  isSyncDavRoot,
+  isProtectedSyncDavFolder,
   normalizeSyncDavPath,
 } from '../src/shared/syncDav.ts';
 import type {
@@ -258,15 +260,15 @@ function prepare(request: unknown, mode: GuardMode) {
 
   // 1. 路徑：送出前先擋
   const path = normalizeSyncDavPath(request.path);
-  if (!path) return fail('PATH_NOT_ALLOWED', 'Path must be inside /lifesync-sync/');
+  if (!path) return fail('PATH_NOT_ALLOWED', 'Path must be inside /LifeSync/');
   let destination: string | null = null;
   if (op === 'copy' || op === 'move') {
     destination = normalizeSyncDavPath(request.destination);
-    if (!destination) return fail('PATH_NOT_ALLOWED', 'Destination must be inside /lifesync-sync/');
-    if (isSyncDavRoot(destination)) return fail('PATH_NOT_ALLOWED', 'Cannot replace the /lifesync-sync/ folder itself');
+    if (!destination) return fail('PATH_NOT_ALLOWED', 'Destination must be inside /LifeSync/');
+    if (isProtectedSyncDavFolder(destination)) return fail('PATH_NOT_ALLOWED', `Cannot replace the protected folder ${destination}`);
   }
-  if ((op === 'delete' || op === 'copy' || op === 'move') && isSyncDavRoot(path)) {
-    return fail('PATH_NOT_ALLOWED', 'Cannot delete, copy or move the /lifesync-sync/ folder itself');
+  if ((op === 'delete' || op === 'copy' || op === 'move') && isProtectedSyncDavFolder(path)) {
+    return fail('PATH_NOT_ALLOWED', `Cannot delete, copy or move the protected folder ${path}`);
   }
 
   // 2. 主機（沙盒只准本機），再檢查其他格式問題（同 Android 的 WebDavClient.parseUrl）
