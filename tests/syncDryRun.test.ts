@@ -194,7 +194,7 @@ describe('sync-dry-run：第一次同步時 fixups 會改多少（A47）', () =>
     expect(archivedPlan && activePlan).toBeTruthy()
 
     // 一筆搬到已完成的計畫底下（Q13 收起來）、三筆優先順位 2、2、5（重新編號改兩筆）
-    const underActive = data.subTasks.filter((t) => activePlans.has(t.majorTaskId))
+    const underActive = data.subTasks.filter((t) => t.majorTaskId !== undefined && activePlans.has(t.majorTaskId))
     expect(underActive.length).toBeGreaterThanOrEqual(4)
     const [moved, p1, p2, p3] = underActive
     // 一筆跟著計畫收起來、計畫卻在進行中（Q13 放回）；一筆已完成的歸檔任務還標成優先（A21）
