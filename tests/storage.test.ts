@@ -814,6 +814,29 @@ describe('_sync：格式版本保護與原封不動帶過去', () => {
     expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X0 })
   })
 
+  it('同一台、存檔號碼比資料檔上小的存檔（重新載入前送出、晚到的舊存檔）：不寫，當作被取代', async () => {
+    const S = (saveNo: number, deviceId = 'disk') => ({ formatVersion: 1, deviceId, saveNo, clock: `c${saveNo}` })
+    writeJson(dataFile, { lotteryTickets: 1, _sync: S(5) })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    // 關窗前的同步存檔先用 7 寫了
+    expect(storage.saveSync({ ...data, lotteryTickets: 7, _sync: S(7) }).superseded).toBeUndefined()
+    // 晚到的非同步存檔帶 6（編號 gen 比較大，光看 gen 擋不住）
+    expect((await storage.save({ ...data, lotteryTickets: 6, _sync: S(6) })).superseded).toBe(true)
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 7, _sync: S(7) })
+    expect(storage.saveSync({ ...data, lotteryTickets: 6, _sync: S(6) }).superseded).toBe(true)
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 7, _sync: S(7) })
+    // 號碼一樣、比較大、換了裝置代號（換代號後的第一次寫入）、沒帶 _sync 的都照常寫
+    await storage.save({ ...data, lotteryTickets: 8, _sync: S(7) })
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 8 })
+    await storage.save({ ...data, lotteryTickets: 9, _sync: S(3, 'other') })
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 9, _sync: S(3, 'other') })
+    await storage.save(withoutSync(data, { lotteryTickets: 10 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 10, _sync: S(3, 'other') })
+    await storage.save({ ...data, lotteryTickets: 11, _sync: S(4, 'other') })
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 11, _sync: S(4, 'other') })
+  })
+
   it('重新讀檔後，帶過去的是新讀到的那份；讀到沒有 _sync 的檔案就不再補', async () => {
     writeJson(dataFile, { _sync: X0 })
     const storage = makeStorage()

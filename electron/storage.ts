@@ -292,8 +292,23 @@ export function createStorage({
     }
   };
 
+  // 新同步：同一台裝置、存檔號碼比資料檔上目前的小，就是排在後面才到的舊存檔
+  // （例如畫面重新載入、關窗前，非同步存檔已經拿到號碼但還沒送到，同步存檔就用較大的號碼先寫了）。
+  // 它的內容不會比已經寫進去的新，寫了反而讓資料檔的號碼倒退、下次開檔時誤以為檔案被退回而換裝置代號，
+  // 所以不寫，當作被較新的存檔取代。沒有 _sync 的資料（新同步沒開）永遠不會走到這裡。
+  const saveStampOf = (sync: unknown): { deviceId: string; saveNo: number } | null => {
+    if (!isPlainObject(sync)) return null;
+    const { deviceId, saveNo } = sync;
+    return typeof deviceId === 'string' && typeof saveNo === 'number' && Number.isSafeInteger(saveNo) ? { deviceId, saveNo } : null;
+  };
+  const isStaleSave = (sync: unknown): boolean => {
+    const next = saveStampOf(sync);
+    const current = saveStampOf(committedSync);
+    return next !== null && current !== null && next.deviceId === current.deviceId && next.saveNo < current.saveNo;
+  };
+
   const writeAtomicSync = ({ json, sync }: PreparedWrite, gen: number): WriteResult => {
-    if (committedGeneration > gen) return { success: true, superseded: true };
+    if (committedGeneration > gen || isStaleSave(sync)) return { success: true, superseded: true };
     fs.mkdirSync(dataDir, { recursive: true });
     ensureDailyBackupSync();
     const tmp = tmpPathFor(dataFile);
@@ -326,7 +341,7 @@ export function createStorage({
   };
 
   const writeAtomic = async (prepared: PreparedWrite, gen: number): Promise<WriteResult> => {
-    if (committedGeneration > gen) return { success: true, superseded: true };
+    if (committedGeneration > gen || isStaleSave(prepared.sync)) return { success: true, superseded: true };
     await fsp.mkdir(dataDir, { recursive: true });
     ensureDailyBackupSync();
     const tmp = tmpPathFor(dataFile);
@@ -334,7 +349,7 @@ export function createStorage({
       await writeFileDurable(tmp, prepared.json);
       for (let attempt = 0; ; attempt++) {
         // 改名前再檢查一次：期間若已有較新的寫入（例如關窗前的同步存檔）完成，就放棄這次
-        if (committedGeneration > gen) {
+        if (committedGeneration > gen || isStaleSave(prepared.sync)) {
           await fsp.rm(tmp, { force: true });
           return { success: true, superseded: true };
         }
