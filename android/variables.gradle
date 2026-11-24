@@ -17,4 +17,6 @@ ext {
     kotlin_version = '2.2.20'
     // 5.5 起的 Android 版要求 compileSdk 37；Capacitor 8 是 36，換 Capacitor 9 時再升
     okhttpVersion = '5.4.0'
+    // 只給電腦上的單元測試用（app/build.gradle 的 testImplementation）
+    orgJsonVersion = '20240303'
 }
