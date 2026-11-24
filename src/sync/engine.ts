@@ -90,6 +90,7 @@ import {
 } from './savepoints.ts';
 import type {
   LegacyRestorePointSource,
+  LocalSavepointEntry,
   RestorePoint,
   SavepointInfo,
   SavepointLocalStore,
@@ -1182,10 +1183,28 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   const store = options.savepoints ?? null;
 
+  /**
+   * 最後一次看到的雲端存檔點檔名（記憶體裡；重開 App 後要等看過一次雲端的存檔點清單才有，例如打開還原清單、連線時存檔點）。
+   * 沒網路時用它來算 20 個手動存檔點的上限，避免離線時一直存、連上後超過上限。
+   */
+  const knownCloudSavepoints = new Set<string>();
+  const rememberCloudSavepoints = (names: readonly string[]) => {
+    knownCloudSavepoints.clear();
+    for (const name of names) knownCloudSavepoints.add(name);
+  };
+
+  /** 本機的存檔點：live 是看得到的，deleting 是「等待刪除雲端那份」的檔名（見 LocalSavepointEntry.deleting） */
+  async function localSavepoints(): Promise<{ live: LocalSavepointEntry[]; deleting: Set<string> }> {
+    const entries = store ? await store.list() : [];
+    return { live: entries.filter((e) => !e.deleting), deleting: new Set(entries.filter((e) => e.deleting).map((e) => e.name)) };
+  }
+
   /** 雲端的存檔點檔名；連不上時回 null */
   async function cloudSavepointNames(): Promise<string[] | null> {
     try {
-      return (await listOrCreate(SAVEPOINTS_DIR)).filter((e) => !e.isDir).map((e) => e.name);
+      const names = (await listOrCreate(SAVEPOINTS_DIR)).filter((e) => !e.isDir).map((e) => e.name);
+      rememberCloudSavepoints(names);
+      return names;
     } catch {
       return null;
     }
@@ -1236,12 +1255,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     } catch (error) {
       if (codeOf(error) !== 'NOT_FOUND') throw error;
     }
+    knownCloudSavepoints.delete(name);
   }
 
   /** 自動存檔點超過 5 個（本機＋雲端合計）的刪掉；cloudNames 是 null（連不上）時只刪本機的 */
   async function pruneAutoSavepoints(cloudNames: string[] | null, keep: readonly string[]): Promise<void> {
     if (!store) return;
-    const localNames = (await store.list()).map((e) => e.name);
+    const localNames = (await localSavepoints()).live.map((e) => e.name);
     const all = [...new Set([...localNames, ...(cloudNames ?? [])])];
     for (const name of selectAutoSavepointsToPrune(all, keep)) {
       if (cloudNames?.includes(name)) {
@@ -1259,10 +1279,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   /** 同步成功後：沒網路時建立的存檔點補傳，再整理自動存檔點 */
   async function uploadPendingSavepoints(stats: SyncStats): Promise<void> {
     if (!store) return;
-    const pending = (await store.list()).filter((e) => e.pending && parseSavepointFileName(e.name));
+    const entries = await store.list();
+    // 離線時覆蓋掉的存檔點：雲端那份現在刪（刪不掉就留著記號，下次再刪）
+    for (const entry of entries.filter((e) => e.deleting && parseSavepointFileName(e.name))) {
+      try {
+        await deleteCloudSavepoint(entry.name);
+        await store.delete(entry.name);
+        savepointInfo.delete(entry.name);
+      } catch {
+        // 下次同步再刪
+      }
+    }
+    const pending = entries.filter((e) => e.pending && !e.deleting && parseSavepointFileName(e.name));
     if (pending.length === 0) return;
     try {
       const cloudNames = (await listOrCreate(SAVEPOINTS_DIR)).map((e) => e.name);
+      rememberCloudSavepoints(cloudNames);
       for (const entry of pending) {
         const bytes = await store.read(entry.name);
         if (!bytes) continue;
@@ -1293,22 +1325,29 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       if (local.kind !== 'active') return { status: 'unavailable', reason: 'syncNotActive' } as const;
       const online = synced.status === 'synced';
       const cloudNames = online ? await cloudSavepointNames() : null;
-      const localEntries = await store.list();
-      const all = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])];
-      const replacing = opts.replace && all.includes(opts.replace) ? opts.replace : null;
+      // 連不上時用最後一次看到的雲端清單：離線也照樣算 20 個的上限
+      const cloudKnown = cloudNames ?? [...knownCloudSavepoints];
+      const { live: localEntries, deleting } = await localSavepoints();
+      const visible = [...new Set([...localEntries.map((e) => e.name), ...cloudKnown])].filter((name) => !deleting.has(name));
+      // 只能覆蓋手動存檔點（自動的，例如「還原前」那個，不准拿來覆蓋）
+      const replacing =
+        kind === 'manual' && opts.replace && parseSavepointFileName(opts.replace)?.kind === 'manual' && visible.includes(opts.replace)
+          ? opts.replace
+          : null;
       if (kind === 'manual' && !replacing) {
-        const manual = listSavepoints(all).filter((s) => s.kind === 'manual');
+        const manual = listSavepoints(visible).filter((s) => s.kind === 'manual');
         if (manual.length >= MAX_MANUAL_SAVEPOINTS) {
           const password = await options.password();
           const points: SavepointRestorePoint[] = [];
           for (const s of manual) {
             const isLocal = localEntries.find((e) => e.name === s.name);
-            const p = await describeSavepoint(s.name, { local: !!isLocal, cloud: !!cloudNames?.includes(s.name), pending: !!isLocal?.pending }, false, password);
+            const p = await describeSavepoint(s.name, { local: !!isLocal, cloud: cloudKnown.includes(s.name), pending: !!isLocal?.pending }, false, password);
             if (p) points.push(p);
           }
           return { status: 'full', manual: points, sync: synced } as const;
         }
       }
+      const all = [...visible, ...deleting];
 
       const session = local.session;
       const nowMs = now();
@@ -1338,15 +1377,26 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           await store.setPending(fileName, false);
           uploaded = true;
           cloudNames.push(fileName);
+          knownCloudSavepoints.add(fileName);
         } catch {
           // 留在本機、等待上傳
         }
       }
       if (replacing) {
+        const target = localEntries.find((e) => e.name === replacing);
         try {
+          // 只在本機、還沒上傳的：直接刪；其他的連得上就連雲端一起刪
+          if (!online && !target?.pending) throw Object.assign(new Error('offline'), { code: 'NETWORK' });
           await deleteSavepointInner(replacing);
         } catch {
-          // 覆蓋的舊存檔點沒刪掉：清單上會多一個，用戶可以再刪
+          // 雲端那份刪不掉（沒網路等）：本機那份先刪、記下來，下次同步成功再刪雲端那份。
+          // 不然新的已經存了、舊的還在，清單上會超過 20 個。
+          try {
+            await store.markDeleting(replacing);
+            savepointInfo.delete(replacing);
+          } catch {
+            // 記號寫不進去：清單上會多一個，用戶可以再刪
+          }
         }
       }
       if (kind === 'auto') await pruneAutoSavepoints(cloudNames, [fileName]);
@@ -1358,7 +1408,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   async function listRestorePoints(opts: { fetchRemoteNames?: boolean } = {}): Promise<RestorePointList> {
     return lock(async () => {
       const password = await options.password();
-      const localEntries = store ? await store.list() : [];
+      const { live: localEntries, deleting } = await localSavepoints();
       const cloudNames = await cloudSavepointNames();
       let versionNames: string[] = [];
       let cloudAvailable = cloudNames !== null;
@@ -1369,7 +1419,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           if (!isMissing(error)) cloudAvailable = false;
         }
       }
-      const names = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])];
+      // 等待刪除的（離線時被覆蓋掉的）不列出來
+      const names = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])].filter((name) => !deleting.has(name));
       const savepoints: SavepointRestorePoint[] = [];
       for (const name of names) {
         const entry = localEntries.find((e) => e.name === name);

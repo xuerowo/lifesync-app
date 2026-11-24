@@ -269,6 +269,9 @@ function ipcSavepointStore(api: DesktopSyncApi): SavepointLocalStore {
     delete: async (name) => {
       await call({ op: 'delete', name });
     },
+    markDeleting: async (name) => {
+      await call({ op: 'markDeleting', name });
+    },
   };
 }
 

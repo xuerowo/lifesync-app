@@ -8,7 +8,7 @@ import path from 'path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
-import { MAX_MANUAL_SAVEPOINTS, parseSavepointFileName } from '../src/sync/cloudLayout.ts';
+import { MAX_MANUAL_SAVEPOINTS, parseSavepointFileName, savepointFileName } from '../src/sync/cloudLayout.ts';
 import type { SyncOutcome } from '../src/sync/engine.ts';
 import { syncContentOf } from '../src/sync/index.ts';
 import { PRE_RESTORE_SAVEPOINT_NAME, decodeSavepoint } from '../src/sync/savepoints.ts';
@@ -127,6 +127,106 @@ describe('creating save points', () => {
     expect(manual).not.toContain(ids[0]);
     expect(a.store.files.has(ids[0])).toBe(false);
   }, 120_000);
+
+  describe('offline: the 20 limit counts the known cloud list, and replacing deletes the old one later', () => {
+    const OTHER = 'abcdef012345';
+    /** 雲端放 n 個另一台的手動存檔點（只看檔名算上限；內容不必解得開） */
+    const seedCloudManual = (n: number): string[] => {
+      const dir = path.join(server.davDir, 'LifeSync', 'savepoints');
+      fs.mkdirSync(dir, { recursive: true });
+      const names = Array.from({ length: n }, (_, i) => savepointFileName(OTHER, new Date(Date.UTC(2026, 0, 1, 0, 0, i)), 'manual'));
+      for (const name of names) fs.writeFileSync(path.join(dir, name), 'x');
+      return names;
+    };
+    const manualIn = (names: string[]) => names.filter((n) => parseSavepointFileName(n)?.kind === 'manual');
+
+    it('offline after seeing 20 in the cloud: full instead of a 21st', async () => {
+      const a = await convertedDevice();
+      seedCloudManual(MAX_MANUAL_SAVEPOINTS - 1);
+      const own = (await created(a.engine.createSavepoint({ name: '第 20 個' }))).savepoint;
+      a.transport.offline = true;
+      const full = await a.engine.createSavepoint({ name: '離線第 21 個' });
+      expect(full.status).toBe('full');
+      if (full.status !== 'full') return;
+      expect(full.manual).toHaveLength(MAX_MANUAL_SAVEPOINTS);
+      expect(full.manual.find((s) => s.id === own.id)).toMatchObject({ local: true, cloud: true });
+      expect([...a.store.files.keys()]).toEqual([own.id]);
+    }, T);
+
+    it('offline replace: the old one disappears now and its cloud copy is deleted on the next sync', async () => {
+      const a = await convertedDevice();
+      const others = seedCloudManual(MAX_MANUAL_SAVEPOINTS - 2);
+      const own = (await created(a.engine.createSavepoint({ name: '自己的' }))).savepoint;
+      const own2 = (await created(a.engine.createSavepoint({ name: '自己的 2' }))).savepoint;
+      a.transport.offline = true;
+
+      // 換掉另一台的（只在雲端）和自己已上傳的各一個
+      const r1 = await created(a.engine.createSavepoint({ name: '換掉另一台的', replace: others[0] }));
+      const r2 = await created(a.engine.createSavepoint({ name: '換掉自己的', replace: own.id }));
+      expect([r1.uploaded, r2.uploaded]).toEqual([false, false]);
+      expect(a.store.files.has(own.id)).toBe(false);
+      const offlineList = (await a.engine.listRestorePoints()).points.map((p) => p.id);
+      expect(offlineList).not.toContain(own.id);
+      expect(offlineList).toContain(own2.id);
+      // 還是滿的：不會因為離線而超過 20 個
+      expect((await a.engine.createSavepoint({ name: '再一個' })).status).toBe('full');
+      // 雲端那兩份還在（連不上）
+      expect(cloudSavepoints()).toEqual(expect.arrayContaining([others[0], own.id]));
+
+      a.transport.offline = false;
+      expectSynced(await a.engine.sync());
+      const cloud = cloudSavepoints();
+      expect(cloud).not.toContain(others[0]);
+      expect(cloud).not.toContain(own.id);
+      expect(cloud).toEqual(expect.arrayContaining([r1.savepoint.id, r2.savepoint.id, own2.id]));
+      expect(manualIn(cloud)).toHaveLength(MAX_MANUAL_SAVEPOINTS);
+      // 記號清掉了
+      expect((await a.store.list()).filter((e) => e.deleting)).toEqual([]);
+    }, T);
+
+    it('cloud delete still failing at the next sync: the mark stays and is retried', async () => {
+      const a = await convertedDevice();
+      const own = (await created(a.engine.createSavepoint({ name: '舊的' }))).savepoint;
+      a.transport.offline = true;
+      await created(a.engine.createSavepoint({ name: '新的', replace: own.id }));
+      a.transport.offline = false;
+      server.faults.add({ method: 'DELETE', path: `/LifeSync/savepoints/${own.id}`, times: 1, action: { type: 'status', status: 503 } });
+      expectSynced(await a.engine.sync());
+      expect(cloudSavepoints()).toContain(own.id);
+      expect((await a.store.list()).filter((e) => e.deleting).map((e) => e.name)).toEqual([own.id]);
+      expect((await a.engine.listRestorePoints()).points.map((p) => p.id)).not.toContain(own.id);
+      expectSynced(await a.engine.sync());
+      expect(cloudSavepoints()).not.toContain(own.id);
+      expect(await a.store.list()).not.toContainEqual(expect.objectContaining({ name: own.id }));
+    }, T);
+  });
+
+  it('replace only takes a manual save point: naming an auto one never deletes it', async () => {
+    const a = await convertedDevice();
+    const auto = (await created(a.engine.createSavepoint({ kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME }))).savepoint;
+    // 沒滿：照常建立新的，自動的那個還在
+    const made = await created(a.engine.createSavepoint({ name: '新的', replace: auto.id }));
+    expect(cloudSavepoints()).toEqual([auto.id, made.savepoint.id].sort());
+    // 自動存檔點也不能拿 replace 去刪別的
+    const manual = made.savepoint.id;
+    await created(a.engine.createSavepoint({ kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME, replace: manual }));
+    expect(cloudSavepoints()).toContain(manual);
+    expect(a.store.files.has(manual)).toBe(true);
+    expect(cloudSavepoints()).toContain(auto.id);
+  }, T);
+
+  it('replace only takes a manual save point: when full, naming an auto one still returns full', async () => {
+    const a = await convertedDevice();
+    const dir = path.join(server.davDir, 'LifeSync', 'savepoints');
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < MAX_MANUAL_SAVEPOINTS; i++) {
+      fs.writeFileSync(path.join(dir, savepointFileName('abcdef012345', new Date(Date.UTC(2026, 0, 1, 0, 0, i)), 'manual')), 'x');
+    }
+    const auto = (await created(a.engine.createSavepoint({ kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME }))).savepoint;
+    expect((await a.engine.createSavepoint({ name: '第 21 個', replace: auto.id })).status).toBe('full');
+    expect(cloudSavepoints()).toContain(auto.id);
+    expect(a.store.files.has(auto.id)).toBe(true);
+  }, T);
 
   it('auto save points keep only the newest 5 (local and cloud); manual ones are never pruned', async () => {
     const a = await convertedDevice();

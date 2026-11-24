@@ -219,11 +219,33 @@ describe('本機存檔點資料夾', () => {
     expect(fs.readdirSync(store.dir)).toEqual([name2]);
   });
 
+  it('等待刪除：本機那份刪掉、留記號（list 標 deleting），delete 再把記號清掉', () => {
+    const store = createSavepointFileStore(path.join(dir, SAVEPOINT_DIR_NAME));
+    store.write(name1, new Uint8Array([1]), true);
+    store.write(name2, new Uint8Array([2]), false);
+    expect(handleSavepointRequest(store, { op: 'markDeleting', name: name1 })).toEqual({ ok: true });
+    // 只在雲端的（本機沒有那份）也可以記
+    const cloudOnly = savepointFileName('0f0f0f0f0f0f', new Date('2026-11-22T01:02:03Z'), 'manual');
+    store.markDeleting(cloudOnly);
+    expect(store.read(name1)).toBeNull();
+    expect(store.list().sort((a, b) => a.name.localeCompare(b.name))).toEqual(
+      [
+        { name: name1, pending: false, deleting: true },
+        { name: name2, pending: false },
+        { name: cloudOnly, pending: false, deleting: true },
+      ].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+    store.delete(name1);
+    store.delete(cloudOnly);
+    expect(fs.readdirSync(store.dir)).toEqual([name2]);
+  });
+
   it('不是存檔點檔名（例如想跳出資料夾）一律拒絕', () => {
     const store = createSavepointFileStore(path.join(dir, SAVEPOINT_DIR_NAME));
     for (const bad of ['..\\lifesync-data.json', '../x.lsync', 'lifesync-data.json', '', 42]) {
       expect(handleSavepointRequest(store, { op: 'write', name: bad, bytes: new Uint8Array([1]), pending: false })).toMatchObject({ ok: false, code: 'BAD_NAME' });
       expect(handleSavepointRequest(store, { op: 'delete', name: bad })).toMatchObject({ ok: false });
+      expect(handleSavepointRequest(store, { op: 'markDeleting', name: bad })).toMatchObject({ ok: false, code: 'BAD_NAME' });
     }
     expect(handleSavepointRequest(store, { op: 'write', name: name1, bytes: 'not bytes', pending: false })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect(handleSavepointRequest(store, { op: 'nope' })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });

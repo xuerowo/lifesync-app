@@ -148,11 +148,13 @@ export function setupCloseSync(
 /** 資料資料夾裡放本機存檔點的子資料夾 */
 export const SAVEPOINT_DIR_NAME = 'sync-savepoints';
 const PENDING_SUFFIX = '.pending';
+const DELETING_SUFFIX = '.delete';
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 /**
  * 本機存檔點：<資料資料夾>/sync-savepoints/<存檔點檔名>，還沒上傳的另外放一個空的 <檔名>.pending 記號檔。
+ * 覆蓋時雲端那份刪不掉（沒網路）的，本機那份刪掉、改放一個空的 <檔名>.delete 記號檔（等下次同步刪雲端那份）。
  * 檔名一律先用 cloudLayout.ts 的 parseSavepointFileName 檢查，所以碰不到這個資料夾以外的檔案。
  * 寫入是完整的（暫存檔寫完再改名）。
  */
@@ -193,7 +195,15 @@ export function createSavepointFileStore(dir: string) {
         throw e;
       }
       const set = new Set(names);
-      return names.filter((n) => parseSavepointFileName(n)).map((name) => ({ name, pending: set.has(name + PENDING_SUFFIX) }));
+      const deleting = names
+        .filter((n) => n.endsWith(DELETING_SUFFIX))
+        .map((n) => n.slice(0, -DELETING_SUFFIX.length))
+        .filter((n) => parseSavepointFileName(n));
+      const deletingSet = new Set(deleting);
+      return [
+        ...names.filter((n) => parseSavepointFileName(n) && !deletingSet.has(n)).map((name) => ({ name, pending: set.has(name + PENDING_SUFFIX) })),
+        ...deleting.map((name) => ({ name, pending: false, deleting: true })),
+      ];
     },
     read(name: unknown): Uint8Array | null {
       try {
@@ -233,6 +243,15 @@ export function createSavepointFileStore(dir: string) {
       const n = check(name);
       fs.rmSync(full(n), { force: true });
       fs.rmSync(full(n) + PENDING_SUFFIX, { force: true });
+      fs.rmSync(full(n) + DELETING_SUFFIX, { force: true });
+    },
+    markDeleting(name: unknown): void {
+      const n = check(name);
+      fs.mkdirSync(dir, { recursive: true });
+      // 記號先放：刪到一半當掉時，下次仍會去刪雲端那份
+      fs.writeFileSync(full(n) + DELETING_SUFFIX, '');
+      fs.rmSync(full(n), { force: true });
+      fs.rmSync(full(n) + PENDING_SUFFIX, { force: true });
     },
   };
 }
@@ -258,6 +277,9 @@ export function handleSavepointRequest(store: SavepointFileStore, request: unkno
         return { ok: true };
       case 'delete':
         store.delete(r.name);
+        return { ok: true };
+      case 'markDeleting':
+        store.markDeleting(r.name);
         return { ok: true };
       default:
         return { ok: false, code: 'BAD_REQUEST', error: `Unknown op: ${String(r.op)}` };
