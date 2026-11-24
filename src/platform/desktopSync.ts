@@ -11,7 +11,8 @@
 // - 存檔排隊（一次一個）：身分檔存檔號碼先加一（A4）→ prepareSave → 寫資料檔 → 成功而且沒被取代才 commit
 // - 同步引擎（src/sync/engine.ts）要的 host、身分檔、雲端（測試用設定，只准本機假雲端）、本機存檔點
 // - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒）
-// - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步 → 快照 → 換上 → 存檔 → 同步
+// - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步（沒成功就不還原）→ 快照 →
+//   換上並整筆重新蓋戳記（SyncSession.restoreWhole）→ 存檔 → 同步
 // - 讀檔失敗後「載入最近備份」：一定換代號；備份裡有舊版程式改過、還沒蓋戳記的地方時先看雲端，免得重複算（A56）；
 //   沒有 _sync 的舊備份加入雲端那組後再整份還原（S2-11）。詳見 src/sync/backupRestore.ts
 // 控制器不放在 React 裡面（整個 App 只有一個），StrictMode 重跑 effect 也不會多建一份。
@@ -25,7 +26,7 @@ import { FORMAT_TOO_NEW_LOAD_WARNING, INVALID_SYNC_META_WARNING } from '../domai
 import { isImportableData, mergeIncomingData } from '../shared/cloudSecrets.ts';
 import type { SyncDavConnection } from '../shared/syncDav.ts';
 import type { SyncDeviceIdentity, SyncIdentityFailure } from '../shared/syncIdentity.ts';
-import { createSyncEngine } from '../sync/engine.ts';
+import { RESTORE_NEEDS_SYNC, RESTORE_NEEDS_SYNC_MESSAGE, createSyncEngine } from '../sync/engine.ts';
 import type {
   AdoptRequest,
   CreateSavepointResult,
@@ -719,13 +720,16 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   };
 
   const beginWholeRestore = async (reason: string, alreadySynced = false): Promise<WholeRestoreBegin> => {
-    // 先同步一次，另一台的修改先收進來（失敗也繼續：快照一樣會拍）
+    // 先同步一次，另一台的修改先收進來。沒同步成功就不還原：沒看到的修改之後會贏過還原，
+    // 兩台都會有一部分跑回來，卻顯示還原成功（第 6 節）
     if (!alreadySynced) {
+      let outcome: SyncOutcome | null = null;
       try {
-        await syncNow('beforeRestore');
+        outcome = await syncNow('beforeRestore');
       } catch {
-        // 照樣繼續
+        outcome = null;
       }
+      if (outcome?.status !== 'synced') return { ok: false, error: RESTORE_NEEDS_SYNC_MESSAGE, code: RESTORE_NEEDS_SYNC };
     }
     await flushSave();
     try {
@@ -753,8 +757,18 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
 
   const finishWholeRestore = async (content: unknown) => {
     if (!screen) throw codedError('SYNC_NOT_LOADED', '資料還沒讀完');
-    // 雲端設定保留這台的；_sync 一律不用外來的。之後照常存檔時會比出差異、蓋戳記
-    apply((prev) => mergeIncomingData(prev, content));
+    // 雲端設定保留這台的；_sync 一律不用外來的。
+    // 新同步進行中：整筆重新寫一次（每筆紀錄的每個欄位都蓋還原這一刻的戳記，不只有差異的），
+    // 另一台在還原前那次同步之後才上傳的修改也不會贏過還原
+    const prev = screen;
+    const next = mergeIncomingData(prev, content);
+    if (mode.kind === 'active') {
+      const tracked = mode.session.restoreWhole(prev, next);
+      screen = tracked;
+      view?.render(tracked);
+    } else {
+      apply(() => next);
+    }
     if (screen) await saveThroughView(screen);
     await syncNow('afterRestore');
   };

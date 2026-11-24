@@ -30,7 +30,8 @@
 //
 // 存檔點（A37）：createSavepoint 先同步（能連線時），再把目前的資料加密存到本機和 /LifeSync/savepoints/；
 // 沒網路時只存本機、標「等待上傳」。手動的最多 20 個，滿了回 'full' 讓畫面請用戶選一個覆蓋或刪掉（手動的永遠不自動刪）；
-// 自動的（還原前）全部裝置合計留最新 5 個。restoreFrom 讀出要還原的內容，回傳前先建一個「還原前」自動存檔點。
+// 自動的（還原前）全部裝置合計留最新 5 個。restoreFrom 讀出要還原的內容，先同步（沒同步成功就不還原，
+// RESTORE_NEEDS_SYNC），回傳前先建一個「還原前」自動存檔點。
 // 純 TypeScript，手機和電腦共用。
 
 import type { SyncEntry, SyncTransport } from '../platform/syncTransport.ts';
@@ -300,6 +301,10 @@ export interface SyncEngine {
 // ── 小工具 ──────────────────────────────────────────────────────────────────
 
 const NETWORK_CODES = new Set(['NETWORK', 'TIMEOUT']);
+
+/** 整份還原前的同步沒有成功：不還原（錯誤碼與給用戶看的說明） */
+export const RESTORE_NEEDS_SYNC = 'RESTORE_NEEDS_SYNC';
+export const RESTORE_NEEDS_SYNC_MESSAGE = '要先連上雲端同步成功才能還原，不然另一台的變動之後又會跑回來。請確認網路後再試。';
 
 /** 暫存檔在這段時間內改過，就當成另一台正在上傳（還沒轉換的這台先不轉換） */
 const UPLOAD_IN_PROGRESS_MS = 10 * 60 * 1000;
@@ -1152,11 +1157,16 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   }
 
   async function createSavepoint(opts: { name?: string | null; kind?: SavepointKind; replace?: string } = {}): Promise<CreateSavepointResult> {
-    const kind = opts.kind ?? 'manual';
     if (!store) return { status: 'unavailable', reason: 'noLocalStore' };
     if (host.getLocal().kind !== 'active') return { status: 'unavailable', reason: 'syncNotActive' };
     // 先同步（能連線時），存的才是合併後的內容
-    const synced = await sync();
+    return createSavepointAfter(await sync(), opts);
+  }
+
+  /** 已經同步過（synced 是那次的結果）之後建立存檔點 */
+  async function createSavepointAfter(synced: SyncOutcome, opts: { name?: string | null; kind?: SavepointKind; replace?: string }): Promise<CreateSavepointResult> {
+    const kind = opts.kind ?? 'manual';
+    if (!store) return { status: 'unavailable', reason: 'noLocalStore' };
     return lock(async () => {
       const local = host.getLocal();
       if (local.kind !== 'active') return { status: 'unavailable', reason: 'syncNotActive' } as const;
@@ -1280,7 +1290,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   async function restoreFrom(point: RestorePoint): Promise<RestoreResult> {
     // 先讀出要還原的內容（讀不到就不必建「還原前」存檔點）
     const content = await lock(() => loadRestoreContent(point));
-    const pre = await createSavepoint({ kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME });
+    if (host.getLocal().kind !== 'active') throw Object.assign(new Error('新同步還沒開始，先不還原'), { code: 'SYNC_NOT_ACTIVE' });
+    // 整份還原一定要先和雲端同步成功：沒看到另一台最新的修改就還原，那些修改之後會贏過還原（第 6 節）
+    const synced = await sync();
+    if (synced.status !== 'synced') throw Object.assign(new Error(RESTORE_NEEDS_SYNC_MESSAGE), { code: RESTORE_NEEDS_SYNC, sync: synced });
+    const pre = await createSavepointAfter(synced, { kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME });
     if (pre.status !== 'created') {
       throw Object.assign(new Error(`還原前的自動存檔點沒有建立（${pre.status}），先不還原`), { code: 'PRE_RESTORE_SAVEPOINT_FAILED' });
     }

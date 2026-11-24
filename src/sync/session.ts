@@ -283,6 +283,22 @@ export class SyncSession {
     return { payload, seq: this.seq, changed: r.changed, summary: r.summary };
   }
 
+  /**
+   * 整份還原（第 6 節）：畫面從 prev 換成還原的內容 next。立刻蓋好「整筆重新寫一次」的戳記
+   * （stampChanges 的 wholeRestore），head 的 base 換成 next，比 next 舊的資料物件都不能再存。
+   * 回傳登記好的 next；磁碟上還是舊的，呼叫端要照常存一次檔（那次存檔不會再蓋新的戳記）。
+   * 戳記立刻蓋好、不等存檔：中間要是先跑了一次同步，合併用的也已經是還原後的狀態。
+   * @throws SyncSessionError prev 不是這一代、或比已經存過的舊
+   */
+  restoreWhole<T extends object>(prev: object, next: T): T {
+    this.checkCurrent(prev);
+    const r = stampChanges(this.headMeta, next, this.clock, { wholeRestore: true });
+    this.headMeta = r.meta;
+    this.track(next);
+    this.baseOrder = this.order;
+    return next;
+  }
+
   /** data 要是這一代、而且不比目前 base 舊的資料物件（A1），否則丟 SyncSessionError；回傳它的家譜 */
   private checkCurrent(data: object): Lineage {
     const tag = this.lineage.get(data);
