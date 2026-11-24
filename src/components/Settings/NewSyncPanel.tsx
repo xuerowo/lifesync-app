@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
 import type { RestorePoint, SavepointRestorePoint } from '../../sync/savepoints.ts';
-import { snapshotSavedNote } from '../../domain/overwriteGuard.ts';
 import DuplicateCompletionList from './DuplicateCompletionList.tsx';
 import type { DuplicateCompletionNotice } from './DuplicateCompletionList.tsx';
 import {
   CONFIRM_USE_CLOUD_SET,
   CONFIRM_USE_LOCAL_SET,
+  KEPT_LOCAL_SET_TEXT,
+  RESTORE_GROUP_TEXT,
   SAVEPOINTS_FULL_TEXT,
   confirmDeleteSavepointMessage,
   confirmReplaceSavepointMessage,
@@ -17,8 +18,10 @@ import {
   describeSyncMode,
   describeSyncOutcome,
   formatSyncTime,
+  groupRestorePoints,
   noticeLines,
-  restorePointDetails,
+  restoredText,
+  restorePointRow,
   restorePointTitle,
 } from '../../domain/newSyncText.ts';
 
@@ -48,7 +51,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
   const [fullList, setFullList] = useState<SavepointRestorePoint[] | null>(null);
 
   const disabled = busy || status.mode === 'loading';
-  const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome) : null;
+  const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome, { joinBackupPath: status.joinBackupPath }) : null;
   // 重複完成另外列出那幾筆、各有「撤銷這一筆」（DuplicateCompletionList）；其他提醒只顯示一句話
   const duplicates = status.notices.filter((n): n is DuplicateCompletionNotice => n.kind === 'duplicateCompletion');
   const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'));
@@ -83,14 +86,23 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
   const handleSyncNow = () =>
     run(async () => {
       const outcome = await sync.syncNow('manual');
-      setMessage(outcome ? describeSyncOutcome(outcome) : notReady());
+      // 加入雲端那組時，備份的路徑在同步後才寫進 status，直接問控制器拿最新的
+      setMessage(outcome ? describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath }) : notReady());
     });
 
   const handleResolve = (choice: 'useCloud' | 'useLocal') =>
     run(async () => {
       if (!confirm(choice === 'useCloud' ? CONFIRM_USE_CLOUD_SET : CONFIRM_USE_LOCAL_SET)) return;
       const outcome = await sync.resolveConflict(choice);
-      setMessage(outcome ? describeSyncOutcome(outcome) : notReady());
+      if (!outcome) {
+        setMessage(notReady());
+        return;
+      }
+      setMessage(
+        choice === 'useLocal' && outcome.status === 'synced'
+          ? { tone: 'ok', text: KEPT_LOCAL_SET_TEXT }
+          : describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath }),
+      );
     });
 
   const createSavepoint = async (replace?: SavepointRestorePoint) => {
@@ -169,10 +181,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
         setMessage({ tone: 'error', text: `讀回失敗，資料沒有變動。原因：${result.error}` });
         return;
       }
-      setMessage({
-        tone: 'ok',
-        text: `已經讀回。另一台裝置下次同步時也會回到這份資料。${snapshotSavedNote({ ok: true, skipped: false, path: result.snapshotPath })}`,
-      });
+      setMessage({ tone: 'ok', text: restoredText(result.snapshotPath) });
       await refreshPoints();
     });
 
@@ -193,7 +202,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
         </p>
         <p>上次同步成功：{status.lastSuccessAt === null ? '還沒有成功同步過' : formatSyncTime(status.lastSuccessAt)}</p>
         {latest && status.lastOutcomeAt !== null && (
-          <p className={latest.tone === 'ok' ? 'text-emerald-700' : latest.tone === 'warning' ? 'text-amber-700' : 'text-rose-600'}>
+          <p className={`whitespace-pre-line break-all ${latest.tone === 'ok' ? 'text-emerald-700' : latest.tone === 'warning' ? 'text-amber-700' : 'text-rose-600'}`}>
             最近一次（{formatSyncTime(status.lastOutcomeAt)}）：{latest.text}
           </p>
         )}
@@ -209,7 +218,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
       </div>
 
       {message && (
-        <p role="status" className={`p-3 rounded-2xl border text-xs md:text-sm font-bold whitespace-pre-line ${TONE_CLASS[message.tone]}`}>
+        <p role="status" className={`p-3 rounded-2xl border text-xs md:text-sm font-bold whitespace-pre-line break-all ${TONE_CLASS[message.tone]}`}>
           {message.text}
         </p>
       )}
@@ -297,26 +306,41 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
               <p className="text-xs font-bold text-amber-700">現在連不上雲端，只列出這台的存檔點。</p>
             )}
             {points.length === 0 && <p className="text-xs md:text-sm font-bold text-sky-600">還沒有可以讀回的存檔點。</p>}
-            {points.map((point) => (
-              <div key={`${point.type}:${point.id}`} className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white/80 border border-sky-100">
-                <div className="flex-1 min-w-[12rem]">
-                  <p className="text-xs md:text-sm font-black text-sky-900">{restorePointTitle(point)}</p>
-                  <p className="text-[11px] md:text-xs font-bold text-sky-600">{restorePointDetails(point, status.deviceId).join('・')}</p>
+            {groupRestorePoints(points).map(({ group, points: inGroup }) => (
+              <section key={group} className="space-y-2 pt-2">
+                <div>
+                  <h4 className="text-sm md:text-base font-black text-sky-900">
+                    {RESTORE_GROUP_TEXT[group].heading}（{inGroup.length} 個）
+                  </h4>
+                  <p className="text-[11px] md:text-xs font-bold text-sky-600">{RESTORE_GROUP_TEXT[group].hint}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleRestore(point)}
-                  disabled={disabled || (point.type === 'savepoint' && Boolean(point.unreadable))}
-                  className={buttonClass}
-                >
-                  讀回
-                </button>
-                {point.type === 'savepoint' && (
-                  <button type="button" onClick={() => handleDelete(point)} disabled={disabled} className={buttonClass}>
-                    刪除
-                  </button>
-                )}
-              </div>
+                {inGroup.map((point) => {
+                  const row = restorePointRow(point, status.deviceId);
+                  return (
+                    <div key={`${point.type}:${point.id}`} className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white/80 border border-sky-100">
+                      <div className="flex-1 min-w-[12rem]">
+                        <p className="text-xs md:text-sm font-black text-sky-900">{row.title}</p>
+                        {row.details.length > 0 && (
+                          <p className="text-[11px] md:text-xs font-bold text-sky-600">{row.details.join('・')}</p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRestore(point)}
+                        disabled={disabled || (point.type === 'savepoint' && Boolean(point.unreadable))}
+                        className={buttonClass}
+                      >
+                        讀回
+                      </button>
+                      {point.type === 'savepoint' && (
+                        <button type="button" onClick={() => handleDelete(point)} disabled={disabled} className={buttonClass}>
+                          刪除
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
             ))}
           </div>
         )}

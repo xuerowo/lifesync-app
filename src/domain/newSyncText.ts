@@ -1,9 +1,10 @@
 // 新同步（第 9 部分，沙盒限定）畫面上的白話文字：同步結果、提醒、擋下的原因、存檔點、欠券。
 // 只在新同步打開時（沙盒加 --new-sync）才會用到；新同步沒開時畫面完全不變。
-// 純函式，不碰 React；tests/newSyncText.test.ts 有對照。
+// 純函式，不碰 React；tests/newSyncUi.test.tsx 有對照。
 
 import type { BlockReason, SyncOutcome } from '../sync/engine.ts';
 import type { SyncNotice } from '../sync/notices.ts';
+import { PRE_RESTORE_SAVEPOINT_NAME as PRE_RESTORE_NAME } from '../sync/savepoints.ts';
 import type { RestorePoint } from '../sync/savepoints.ts';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -77,13 +78,49 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
   }
 }
 
-/** 一次同步的結果，給畫面顯示的一句話和顏色 */
-export function describeSyncOutcome(outcome: SyncOutcome): { tone: 'ok' | 'warning' | 'error'; text: string } {
+/** 找回「加入前備份」的地方（設定頁「本機完整備份」區塊裡的連結文字，SettingsView.tsx） */
+const IMPORT_JSON_ENTRY = '設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」';
+
+/**
+ * 加入雲端那組資料之後的說明：這台原本的資料備份在哪、怎麼找回來。
+ * backupPath 是加入前拍的快照（backups 資料夾裡的檔）；不知道路徑時只說在 backups 資料夾。
+ */
+export function joinedText(backupPath: string | null | undefined): string {
+  const where = backupPath ? `這台原本的資料先備份到：\n${backupPath}` : '這台原本的資料先備份到程式資料夾裡的 backups 資料夾。';
+  return (
+    '已經加入雲端上的資料，這台現在和另一台用同一份資料。\n' +
+    `${where}\n` +
+    `要找回原本的資料：到${IMPORT_JSON_ENTRY}，選這個檔（注意：匯入後另一台同步時也會跟著換成那份資料）。` +
+    'backups 資料夾只保留最近 10 份這種備份，想長期留著請另外複製一份。'
+  );
+}
+
+/** 一般同步成功時說這次做了什麼：拿到另一台的變動（changed）、把這台的資料傳上雲端（stats.uploaded） */
+function syncedText(outcome: Extract<SyncOutcome, { status: 'synced' }>): string {
+  const uploaded = outcome.stats?.uploaded === true;
+  let text: string;
+  if (outcome.changed && uploaded) text = '同步完成：已拿到另一台的變動，這台目前的資料也傳上雲端了。';
+  else if (outcome.changed) text = '同步完成：已拿到另一台的變動。';
+  else if (uploaded) text = '同步完成：已把這台的變動傳上雲端。';
+  else text = '同步完成：沒有新的變動。';
+  const savepoints = outcome.stats?.savepointsUploaded ?? 0;
+  if (savepoints > 0) text += `之前沒傳上去的 ${savepoints} 個存檔點也補傳了。`;
+  return text;
+}
+
+/**
+ * 一次同步的結果，給畫面顯示的一句話和顏色。
+ * joinBackupPath：加入雲端那組資料前拍的快照路徑（DesktopSyncStatus.joinBackupPath），加入時用來說備份在哪
+ */
+export function describeSyncOutcome(
+  outcome: SyncOutcome,
+  { joinBackupPath = null }: { joinBackupPath?: string | null } = {},
+): { tone: 'ok' | 'warning' | 'error'; text: string } {
   switch (outcome.status) {
     case 'synced':
       if (outcome.started === 'convert') return { tone: 'ok', text: '已經開始新同步，這台的資料已經上傳到雲端。' };
-      if (outcome.started === 'join') return { tone: 'ok', text: '已經加入雲端上的資料。這台原本的資料有先備份一份。' };
-      return { tone: 'ok', text: outcome.changed ? '同步完成，已經換上另一台的修改。' : '同步完成，兩邊的資料一樣。' };
+      if (outcome.started === 'join') return { tone: 'ok', text: joinedText(joinBackupPath) };
+      return { tone: 'ok', text: syncedText(outcome) };
     case 'blocked':
       return { tone: 'warning', text: describeBlockReason(outcome.reason, outcome.conversionCode) };
     case 'offline':
@@ -177,52 +214,117 @@ export function confirmRevertDuplicateMessage(info: {
 
 // ── 存檔點 ──────────────────────────────────────────────────────────────────
 
-/** 還原清單上一項的名稱 */
-export function restorePointTitle(point: RestorePoint): string {
-  if (point.type === 'legacy') return point.label;
-  if (point.type === 'version') return '自動保留的舊版';
-  if (point.kind === 'auto') return point.name ? `自動存的（${point.name}）` : '自動存的';
-  if (!point.nameKnown) return '別台裝置建立的存檔點';
-  return point.name ? point.name : '（沒有取名的存檔點）';
+/** 還原清單的四種（清單照這個順序分組：手動 → 還原前自動存的 → 雲端舊版 → 舊的整份雲端備份） */
+export type RestorePointGroup = 'manual' | 'auto' | 'version' | 'legacy';
+
+export const RESTORE_GROUP_ORDER: readonly RestorePointGroup[] = ['manual', 'auto', 'version', 'legacy'];
+
+/** 每一種的名稱和一句說明（清單上每組的標題） */
+export const RESTORE_GROUP_TEXT: Record<RestorePointGroup, { heading: string; hint: string }> = {
+  manual: { heading: '你建立的存檔點', hint: '你按「建立存檔點」存下來的。' },
+  auto: { heading: '還原前自動存的', hint: '每次讀回之前自動存的，讀回錯了可以用它回到讀回前的樣子。只留最新 5 個。' },
+  version: { heading: '雲端自動保留的舊版', hint: '同步時雲端自動留下的較早資料，太舊的會自動清掉。' },
+  legacy: { heading: '舊的整份雲端備份', hint: '以前在設定頁按「上傳到雲端」存的那一份。' },
+};
+
+/** 清單上的一項屬於哪一種 */
+export function restorePointGroup(point: RestorePoint): RestorePointGroup {
+  if (point.type === 'savepoint') return point.kind === 'auto' ? 'auto' : 'manual';
+  return point.type;
 }
 
-/** 還原清單上一項的補充說明（時間、哪台建立、有沒有上傳…） */
-export function restorePointDetails(point: RestorePoint, thisDeviceId: string | null): string[] {
-  const lines: string[] = [];
-  if (point.type === 'legacy') {
-    lines.push('舊的整份雲端備份');
-    if (point.time !== null) lines.push(formatSyncTime(point.time));
-    return lines;
+/** 毫秒 → 「2026/11/24 14:03:27」（這台電腦的時間，帶秒；雲端舊版同一分鐘可能有好幾份） */
+function formatSyncTimeWithSeconds(ms: number): string {
+  const d = new Date(ms);
+  return `${formatSyncTime(ms)}:${pad2(d.getSeconds())}`;
+}
+
+/** 清單上一項的時間（這台電腦的時間）；舊的整份雲端備份不知道時間時是 null */
+export function restorePointTimeText(point: RestorePoint): string | null {
+  if (point.type === 'legacy') return point.time === null ? null : formatSyncTime(point.time);
+  if (point.type === 'version') return formatSyncTimeWithSeconds(point.time);
+  return formatSyncTime(point.time);
+}
+
+/** 存檔點的名稱（你建立的存檔點用；沒取名、讀不到名稱時有說明） */
+export function restorePointTitle(point: RestorePoint): string {
+  if (point.type === 'legacy') return point.label;
+  if (point.type === 'version') return RESTORE_GROUP_TEXT.version.heading;
+  if (point.kind === 'auto') return point.name && point.name !== PRE_RESTORE_NAME ? `${RESTORE_GROUP_TEXT.auto.heading}（${point.name}）` : RESTORE_GROUP_TEXT.auto.heading;
+  if (!point.nameKnown) return '（讀不到名稱）';
+  return point.name ? point.name : '（沒有取名）';
+}
+
+/**
+ * 清單上一列：主要的一行（你建立的存檔點是名稱、其他是時間）和補充說明。
+ * 「這台建立的／另一台建立的」只在你建立的存檔點上標（自動存的、雲端舊版不是誰「建立」的）。
+ */
+export function restorePointRow(point: RestorePoint, thisDeviceId: string | null): { title: string; details: string[] } {
+  const time = restorePointTimeText(point);
+  if (point.type === 'legacy') return { title: point.label, details: time ? [time] : [] };
+  if (point.type === 'version') return { title: time as string, details: [] };
+  const details: string[] = [];
+  let title: string;
+  if (point.kind === 'manual') {
+    title = restorePointTitle(point);
+    details.push(time as string);
+    details.push(thisDeviceId && point.deviceId === thisDeviceId ? '這台建立的' : '另一台建立的');
+  } else {
+    title = time as string;
+    if (point.name && point.name !== PRE_RESTORE_NAME) details.push(point.name);
   }
-  lines.push(formatSyncTime(point.time));
-  lines.push(thisDeviceId && point.deviceId === thisDeviceId ? '這台建立' : '別台裝置建立');
-  if (point.type === 'savepoint') {
-    if (point.pending) lines.push('還沒上傳到雲端');
-    if (point.onlyThisDevice) lines.push('建立時沒連上雲端，只有那台的資料');
-    if (point.unreadable) lines.push(point.unreadable === 'LSYNC_WRONG_PASSWORD' ? '主密碼不對，打不開' : '打不開');
-  }
-  return lines;
+  if (point.pending) details.push('還沒上傳到雲端');
+  if (point.onlyThisDevice) details.push('建立時沒連上雲端，只有建立那台的資料');
+  if (point.unreadable) details.push(point.unreadable === 'LSYNC_WRONG_PASSWORD' ? '主密碼不對，打不開' : '打不開');
+  return { title, details };
+}
+
+/** 把還原清單照種類分組（每組裡保持原本的順序：新的在前） */
+export function groupRestorePoints(points: readonly RestorePoint[]): { group: RestorePointGroup; points: RestorePoint[] }[] {
+  return RESTORE_GROUP_ORDER.map((group) => ({ group, points: points.filter((p) => restorePointGroup(p) === group) })).filter(
+    (g) => g.points.length > 0,
+  );
+}
+
+/** 確認文字裡怎麼稱呼這一項，例如「你建立的存檔點「整理前」（2026/11/24 14:03）」 */
+export function describeRestorePoint(point: RestorePoint): string {
+  const time = restorePointTimeText(point);
+  const group = RESTORE_GROUP_TEXT[restorePointGroup(point)].heading;
+  if (point.type === 'legacy') return `${group}（${point.label}${time ? `，${time}` : ''}）`;
+  if (point.type === 'version') return `${group}（${time}）`;
+  if (point.kind === 'auto') return `${group}存檔點（${time}）`;
+  if (!point.nameKnown) return `${group}（${time}，讀不到名稱）`;
+  return point.name ? `${group}「${point.name}」（${time}）` : `${group}（${time}，沒有取名）`;
 }
 
 /** 讀回存檔點（或舊版、舊的雲端備份）前的確認 */
 export function confirmRestorePointMessage(point: RestorePoint): string {
   return (
-    `確定要讀回「${restorePointTitle(point)}」（${point.type === 'legacy' && point.time === null ? '舊的整份雲端備份' : formatSyncTime(point.time)}）嗎？\n\n` +
+    `確定要讀回${describeRestorePoint(point)}嗎？\n\n` +
     '兩台裝置都會回到那個時候的資料：在那之後兩邊做的修改都會被復原。\n' +
     '另一台還沒同步上來的新紀錄會保留。\n\n' +
-    '讀回前會自動先存一個「還原前」存檔點，萬一按錯可以再讀回來。'
+    '讀回前會自動先存一個「還原前自動存的」存檔點，萬一按錯可以再讀回來。'
+  );
+}
+
+/** 讀回成功後的說明：萬一讀錯了怎麼回去；snapshotPath 是讀回前拍的快照（backups 資料夾裡的檔） */
+export function restoredText(snapshotPath: string | null): string {
+  return (
+    '已經讀回。另一台裝置下次同步時也會回到這份資料。\n' +
+    `萬一讀錯了：在下面清單的「${RESTORE_GROUP_TEXT.auto.heading}」讀回最新的那一個，就會回到讀回前的樣子。` +
+    (snapshotPath ? `\n讀回前的資料也另外備份到：\n${snapshotPath}` : '')
   );
 }
 
 /** 刪除存檔點前的確認 */
 export function confirmDeleteSavepointMessage(point: RestorePoint): string {
-  return `確定要刪除存檔點「${restorePointTitle(point)}」（${formatSyncTime(point.time)}）嗎？\n\n這台和雲端上的這個存檔點都會刪掉，刪除後無法復原。`;
+  return `確定要刪除${describeRestorePoint(point)}嗎？\n\n這台和雲端上的這個存檔點都會刪掉，刪除後無法復原。`;
 }
 
 /** 手動存檔點滿了，選一個覆蓋 */
 export function confirmReplaceSavepointMessage(point: RestorePoint, newName: string | null): string {
   return (
-    `確定要用新的存檔點${newName ? `「${newName}」` : ''}取代「${restorePointTitle(point)}」（${formatSyncTime(point.time)}）嗎？\n\n` +
+    `確定要用新的存檔點${newName ? `「${newName}」` : ''}取代${describeRestorePoint(point)}嗎？\n\n` +
     '被取代的那個存檔點會刪掉，無法復原。'
   );
 }
@@ -235,6 +337,9 @@ export const CONFIRM_USE_CLOUD_SET =
   '確定要改用雲端上的那組資料嗎？\n\n' +
   '這台目前的資料會先備份一份（程式資料夾裡的 backups 資料夾），然後整個換成雲端那組。\n' +
   '這台原本那組在雲端上的檔案會移到舊版區保留，不會直接刪掉。';
+
+/** 選了「用這台的」之後 */
+export const KEPT_LOCAL_SET_TEXT = '已保留這台的資料。雲端上另一組資料已經移到舊版區保留，之後雲端只用這台這組。';
 
 export const CONFIRM_USE_LOCAL_SET =
   '確定要保留這台的資料嗎？\n\n' +

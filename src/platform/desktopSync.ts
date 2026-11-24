@@ -147,6 +147,8 @@ export interface DesktopSyncStatus {
   deviceId: string | null;
   /** 開檔時的提醒（格式太新等） */
   loadWarning: string | null;
+  /** 最近一次加入雲端那組資料前，這台原本的資料備份到哪（快照檔的完整路徑；沒加入過、或不知道時是 null） */
+  joinBackupPath: string | null;
 }
 
 /** 讀檔的結果：畫面照常處理 result；needsSave 時要馬上存一次（開檔時補蓋了戳記、或換了裝置代號） */
@@ -329,6 +331,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     configError: null,
     deviceId: null,
     loadWarning: null,
+    joinBackupPath: null,
   };
   const listeners = new Set<() => void>();
   const publish = (patch: Partial<DesktopSyncStatus> = {}) => {
@@ -550,8 +553,9 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     },
     adopt: async (request: AdoptRequest) => {
       if (!screen || screen !== request.basis) return 'stale';
+      let joinBackupPath: string | null = null;
       if (request.kind === 'join') {
-        // 這台的資料要整個換成雲端那組：先存好、拍快照，萬一要找回來
+        // 這台的資料要整個換成雲端那組：先存好、拍快照，萬一要找回來（路徑顯示在加入的訊息裡）
         await flushSave();
         let snap: SnapshotResult | null = null;
         try {
@@ -561,6 +565,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         }
         if (!snap || !snap.success) return 'declined';
         if (screen !== request.basis) return 'stale';
+        joinBackupPath = snap.path ?? null;
       }
       // 引擎要先做的事（換身分檔的代號等，A33）：失敗就不換上
       if (request.beforeStart) await request.beforeStart();
@@ -568,7 +573,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       const begun = SyncSession.start(request.content, request.meta, deps.sessionOptions);
       mode = { kind: 'active', session: begun.session };
       showQuietly(begun.data);
-      publish();
+      publish(request.kind === 'join' ? { joinBackupPath } : {});
       await saveThroughView(begun.data);
       return 'adopted';
     },
@@ -601,7 +606,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     return [
       {
         id: 'legacy-cloud-backup',
-        label: '舊的整份雲端備份（設定頁「上傳到雲端」存的那份）',
+        label: '設定頁「上傳到雲端」存的那份',
         time: null,
         load: async () => {
           const res = await api.cloudDownload({ config, fileName: LEGACY_BACKUP_FILE });

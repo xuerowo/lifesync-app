@@ -158,7 +158,7 @@ describe('設定頁的重複完成清單', () => {
   const notice: SyncNotice = { kind: 'duplicateCompletion', task: 'task:t1', records: ['taskHistory:ra', 'taskHistory:rb'], date: '2026-11-10' };
   const status = (notices: SyncNotice[]): DesktopSyncStatus => ({
     mode: 'active', unavailableReason: null, syncing: false, lastOutcome: null, lastOutcomeAt: null, lastSuccessAt: null,
-    notices, conflict: false, configError: null, deviceId: 'aaaaaaaaaaaa', loadWarning: null,
+    notices, conflict: false, configError: null, deviceId: 'aaaaaaaaaaaa', loadWarning: null, joinBackupPath: null,
   });
   const fakeSync = { recordOrigin: (key: string) => (key === 'taskHistory:ra' ? 'this' : 'other') } as unknown as DesktopSync;
   const dataWith = (history: TaskHistoryRecord[]): LifeSyncData => ({

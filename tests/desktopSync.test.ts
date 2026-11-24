@@ -11,6 +11,7 @@ import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { createDesktopSync, detectDesktopSync } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps, DesktopSyncView } from '../src/platform/desktopSync.ts';
 import type { AppLoadResult } from '../src/platform/appData.ts';
+import { describeSyncOutcome } from '../src/domain/newSyncText.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
@@ -342,11 +343,19 @@ describe('同步（本機假雲端）', () => {
     const joined = expectSynced(await b.sync.syncNow());
     expect(joined.started).toBe('join');
     expect(b.fake.calls).toContain('snapshot:before-sync-join');
+    // 加入前的快照路徑記在狀態裡，加入的訊息會說備份在哪；轉換的那台沒有
+    expect(b.sync.getStatus().joinBackupPath).toBe('C:\\fake\\backups\\before-sync-join.json');
+    expect(describeSyncOutcome(joined, { joinBackupPath: b.sync.getStatus().joinBackupPath }).text).toContain('C:\\fake\\backups\\before-sync-join.json');
+    expect(a.sync.getStatus().joinBackupPath).toBeNull();
     expect(hasNote(b.sync.currentData(), 'note-a')).toBe(true);
 
     await edit(b, addNote('note-b', 'B 的筆記'));
-    expectSynced(await b.sync.syncNow());
-    expectSynced(await a.sync.syncNow());
+    // 這台改了東西：訊息說「傳上雲端」；另一台收到：說「拿到另一台的變動」；都沒變：說「沒有新的變動」
+    expect(describeSyncOutcome(expectSynced(await b.sync.syncNow())).text).toBe('同步完成：已把這台的變動傳上雲端。');
+    const received = expectSynced(await a.sync.syncNow());
+    expect(received.changed).toBe(true);
+    expect(describeSyncOutcome(received).text).toContain('已拿到另一台的變動');
+    expect(describeSyncOutcome(expectSynced(await b.sync.syncNow())).text).toBe('同步完成：沒有新的變動。');
     expect(hasNote(a.sync.currentData(), 'note-b')).toBe(true);
     expect(hasNote(a.fake.disk as unknown as LifeSyncData, 'note-b')).toBe(true);
 

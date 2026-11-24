@@ -7,19 +7,25 @@ import NewSyncPanel from '../src/components/Settings/NewSyncPanel.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import {
+  RESTORE_GROUP_TEXT,
+  confirmDeleteSavepointMessage,
   confirmRestorePointMessage,
   describeBlockReason,
   describeNotice,
   describeSyncOutcome,
+  groupRestorePoints,
+  joinedText,
   owedTicketsText,
+  restoredText,
+  restorePointRow,
   restorePointTitle,
   withWholeRestoreSyncNote,
 } from '../src/domain/newSyncText.ts';
 import { countIndicatorProgress } from '../src/domain/plans.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
-import type { SyncOutcome } from '../src/sync/engine.ts';
-import type { RestorePoint } from '../src/sync/savepoints.ts';
+import type { SyncOutcome, SyncStats } from '../src/sync/engine.ts';
+import type { RestorePoint, SavepointRestorePoint } from '../src/sync/savepoints.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 
 const status = (patch: Partial<DesktopSyncStatus> = {}): DesktopSyncStatus => ({
@@ -34,6 +40,7 @@ const status = (patch: Partial<DesktopSyncStatus> = {}): DesktopSyncStatus => ({
   configError: null,
   deviceId: 'aaaaaaaaaaaa',
   loadWarning: null,
+  joinBackupPath: null,
   ...patch,
 });
 
@@ -125,8 +132,41 @@ describe('白話文字', () => {
   it('同步結果', () => {
     const base = { notices: [], stats: {} };
     expect(describeSyncOutcome({ status: 'synced', started: 'convert', changed: false, ...base } as unknown as SyncOutcome).text).toContain('開始新同步');
-    expect(describeSyncOutcome({ status: 'synced', started: 'join', changed: true, ...base } as unknown as SyncOutcome).text).toContain('備份');
     expect(describeSyncOutcome({ status: 'blocked', reason: 'wrongPassword', ...base } as unknown as SyncOutcome).tone).toBe('warning');
+  });
+
+  it('一般同步成功時說這次實際做了什麼（看 changed 和 stats.uploaded）', () => {
+    const synced = (changed: boolean, stats: Partial<SyncStats>) =>
+      describeSyncOutcome({ status: 'synced', changed, notices: [], stats: { uploaded: false, savepointsUploaded: 0, ...stats } } as unknown as SyncOutcome).text;
+    expect(synced(false, { uploaded: true })).toBe('同步完成：已把這台的變動傳上雲端。');
+    expect(synced(true, { uploaded: false })).toBe('同步完成：已拿到另一台的變動。');
+    expect(synced(true, { uploaded: true })).toBe('同步完成：已拿到另一台的變動，這台目前的資料也傳上雲端了。');
+    expect(synced(false, {})).toBe('同步完成：沒有新的變動。');
+    expect(synced(false, { savepointsUploaded: 2 })).toBe('同步完成：沒有新的變動。之前沒傳上去的 2 個存檔點也補傳了。');
+    // 舊的說法不再出現（有傳上去或拿到變動時也說「兩邊一樣」會誤導）
+    for (const text of [synced(false, { uploaded: true }), synced(true, {}), synced(false, {})]) expect(text).not.toContain('兩邊的資料一樣');
+  });
+
+  it('加入雲端那組：說備份在哪、怎麼找回來', () => {
+    const joined = { status: 'synced', started: 'join', changed: true, notices: [], stats: {} } as unknown as SyncOutcome;
+    const path = 'C:\\Temp\\sandbox\\backups\\snapshot-20261125-101500-before-sync-join.json';
+    const text = describeSyncOutcome(joined, { joinBackupPath: path }).text;
+    expect(text).toContain(`這台原本的資料先備份到：\n${path}`);
+    expect(text).toContain('「進階：只匯入資料檔（.json，不含圖片）」');
+    expect(text).toContain('另一台同步時也會跟著換成那份資料');
+    expect(joinedText(null)).toContain('backups 資料夾');
+    expect(joinedText(null)).not.toContain('null');
+  });
+
+  it('面板上「最近一次」的加入訊息帶備份路徑', () => {
+    const joined = { status: 'synced', started: 'join', changed: true, notices: [], stats: {} } as unknown as SyncOutcome;
+    const html = renderToStaticMarkup(
+      <NewSyncPanel
+        sync={fakeSync}
+        status={status({ lastOutcome: joined, lastOutcomeAt: Date.UTC(2026, 10, 25, 2, 15), joinBackupPath: 'C:\\x\\backups\\snap.json' })}
+      />,
+    );
+    expect(html).toContain('C:\\x\\backups\\snap.json');
   });
 
   it('每個擋下原因都有說明', () => {
@@ -154,5 +194,58 @@ describe('白話文字', () => {
     expect(text).toContain('兩台裝置都會回到');
     expect(text).toContain('還原前');
     expect(withWholeRestoreSyncNote('原本的文字')).toContain('另一台裝置同步時也會跟著回到');
+  });
+});
+
+describe('還原清單', () => {
+  // 這台電腦的時間（formatSyncTime 用這台的時區）
+  const at = (h: number, m: number, s = 0) => new Date(2026, 10, 24, h, m, s).getTime();
+  const me = 'aaaaaaaaaaaa';
+  const other = 'bbbbbbbbbbbb';
+  const savepoint = (patch: Partial<SavepointRestorePoint>): SavepointRestorePoint => ({
+    type: 'savepoint', id: `sp-${Math.random()}`, kind: 'manual', name: null, nameKnown: true, time: at(9, 0),
+    deviceId: me, local: true, cloud: true, pending: false, onlyThisDevice: false, ...patch,
+  });
+  const manualMine = savepoint({ id: 'm1', name: '整理前', time: at(14, 3) });
+  const manualOther = savepoint({ id: 'm2', name: null, deviceId: other, local: false, time: at(13, 0) });
+  const autoPoint = savepoint({ id: 'a1', kind: 'auto', name: '還原前', deviceId: other, time: at(12, 30) });
+  const version: RestorePoint = { type: 'version', id: 'v1', time: at(11, 45, 27), deviceId: me };
+  const legacy: RestorePoint = { type: 'legacy', legacy: true, id: 'legacy-cloud-backup', label: '設定頁「上傳到雲端」存的那份', time: null, load: async () => ({}) };
+
+  it('分成四組，照「你建立的 → 還原前自動存的 → 雲端舊版 → 舊的整份雲端備份」排', () => {
+    const groups = groupRestorePoints([manualMine, manualOther, autoPoint, version, legacy]);
+    expect(groups.map((g) => RESTORE_GROUP_TEXT[g.group].heading)).toEqual(['你建立的存檔點', '還原前自動存的', '雲端自動保留的舊版', '舊的整份雲端備份']);
+    expect(groups[0].points).toEqual([manualMine, manualOther]);
+    expect(groupRestorePoints([version])).toHaveLength(1);
+  });
+
+  it('你建立的存檔點：名稱、日期時間、這台／另一台', () => {
+    expect(restorePointRow(manualMine, me)).toEqual({ title: '整理前', details: ['2026/11/24 14:03', '這台建立的'] });
+    expect(restorePointRow(manualOther, me)).toEqual({ title: '（沒有取名）', details: ['2026/11/24 13:00', '另一台建立的'] });
+    expect(restorePointRow(savepoint({ nameKnown: false, deviceId: other, unreadable: 'LSYNC_WRONG_PASSWORD' }), me).details).toContain('主密碼不對，打不開');
+  });
+
+  it('自動存的和雲端舊版不標「這台／另一台建立」', () => {
+    expect(restorePointRow(autoPoint, me)).toEqual({ title: '2026/11/24 12:30', details: [] });
+    expect(restorePointRow(version, me)).toEqual({ title: '2026/11/24 11:45:27', details: [] });
+    expect(restorePointRow({ ...version, deviceId: other }, me)).toEqual({ title: '2026/11/24 11:45:27', details: [] });
+    expect(restorePointRow(savepoint({ kind: 'auto', name: '還原前', pending: true }), me).details).toEqual(['還沒上傳到雲端']);
+    expect(restorePointRow(legacy, me)).toEqual({ title: '設定頁「上傳到雲端」存的那份', details: [] });
+  });
+
+  it('確認文字說是哪一種、哪個時間', () => {
+    expect(confirmRestorePointMessage(manualMine)).toContain('確定要讀回你建立的存檔點「整理前」（2026/11/24 14:03）嗎？');
+    expect(confirmRestorePointMessage(manualOther)).toContain('確定要讀回你建立的存檔點（2026/11/24 13:00，沒有取名）嗎？');
+    expect(confirmRestorePointMessage(autoPoint)).toContain('確定要讀回還原前自動存的存檔點（2026/11/24 12:30）嗎？');
+    expect(confirmRestorePointMessage(version)).toContain('確定要讀回雲端自動保留的舊版（2026/11/24 11:45:27）嗎？');
+    expect(confirmRestorePointMessage(legacy)).toContain('確定要讀回舊的整份雲端備份（設定頁「上傳到雲端」存的那份）嗎？');
+    expect(confirmDeleteSavepointMessage(manualMine)).toContain('確定要刪除你建立的存檔點「整理前」（2026/11/24 14:03）嗎？');
+  });
+
+  it('讀回成功：說萬一讀錯怎麼回去，和讀回前的備份在哪', () => {
+    const text = restoredText('C:\\x\\backups\\snap.json');
+    expect(text).toContain('「還原前自動存的」');
+    expect(text).toContain('C:\\x\\backups\\snap.json');
+    expect(restoredText(null)).not.toContain('備份到');
   });
 });
