@@ -621,14 +621,22 @@ async function mainRestoresBackup(fake: FakeDesktop, backup: Record<string, unkn
 }
 
 /** 讀檔失敗的畫面上按「載入最近備份」：同一個控制器先讀檔失敗，再用主程序還原的結果開檔、存檔、同步 */
-async function restoreOnLoadErrorScreen(fake: FakeDesktop, backup: Record<string, unknown>) {
+async function restoreOnLoadErrorScreen(fake: FakeDesktop, backup: Record<string, unknown>, answer = true) {
   corrupt(fake);
   const dev = makeDevice(fake);
   expect((await dev.sync.load()).result.ok).toBe(false);
-  const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(fake, backup));
+  let asked = 0;
+  const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(fake, backup), {
+    confirmWholeRestore: () => {
+      asked += 1;
+      // 問的時候還沒開始同步
+      expect(dev.sync.getStatus().syncing).toBe(false);
+      return answer;
+    },
+  });
   expect(loaded.result.ok).toBe(true);
   if (loaded.needsSave) await dev.sync.save(dev.sync.currentData()!);
-  return { dev, loaded };
+  return { dev, loaded, asked };
 }
 
 const ticketsOf = (d: unknown) => (d as LifeSyncData).lotteryTickets;
@@ -730,7 +738,8 @@ describe('載入最近備份（A55、A56、S2-11）', () => {
     await edit(b, addNote('note-b-after-backup', '備份之後別台寫的'));
     expectSynced(await b.sync.syncNow());
 
-    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, backup);
+    const { dev, loaded, asked } = await restoreOnLoadErrorScreen(a.fake, backup);
+    expect(asked).toBe(0);
     expect(loaded.backupPlan).toBe('asIs');
     expect(dev.fake.calls.filter((c) => c.startsWith('rotate:')).length).toBeGreaterThanOrEqual(2);
     expectSynced(await dev.sync.syncNow());
@@ -752,7 +761,8 @@ describe('載入最近備份（A55、A56、S2-11）', () => {
     const oldBackup = { ...smallData(23), lotteryTickets: 42 } as unknown as Record<string, unknown>;
     oldBackup.notes = [...(oldBackup.notes as LifeSyncData['notes']), { id: 'note-only-in-old-backup', title: '舊備份裡的', content: '舊備份裡的內容', createdAt: '2026-01-01T00:00:00.000Z' }];
 
-    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, oldBackup);
+    const { dev, loaded, asked } = await restoreOnLoadErrorScreen(a.fake, oldBackup);
+    expect(asked).toBe(1);
     expect(loaded.backupPlan).toBe('joinThenRestore');
     expect(dev.sync.getStatus().mode).toBe('unconverted');
     expectSynced(await dev.sync.syncNow());
@@ -772,8 +782,33 @@ describe('載入最近備份（A55、A56、S2-11）', () => {
     expect(dev.fake.calls.filter((c) => c === 'snapshot:before-backup-restore').length).toBe(1);
   }, T);
 
-  it('看雲端等太久：當成連不上，照原樣開', async () => {
-    const a = makeDevice(fakeDesktop({ disk: smallData(25) as unknown as Record<string, unknown> }));
+  it('轉換前的舊備份，用戶按「取消」：不讓兩台回到備份，這台只加入雲端那組；另一台的修改都還在', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(26) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const b = makeDevice(fakeDesktop());
+    await b.sync.load();
+    expectSynced(await b.sync.syncNow());
+    await edit(b, addNote('note-b-cloud-only', '只在雲端的筆記'));
+    expectSynced(await b.sync.syncNow());
+    const bTickets = ticketsOf(b.sync.currentData());
+    const oldBackup = { ...smallData(26), lotteryTickets: 42 } as unknown as Record<string, unknown>;
+
+    const { dev, loaded, asked } = await restoreOnLoadErrorScreen(a.fake, oldBackup, false);
+    expect(asked).toBe(1);
+    expect(loaded.backupPlan).toBe('joinOnly');
+    expectSynced(await dev.sync.syncNow());
+    expect(dev.fake.calls).toContain('snapshot:before-sync-join');
+    expect(dev.fake.calls).not.toContain('snapshot:before-backup-restore');
+    expect(hasNote(dev.sync.currentData(), 'note-b-cloud-only')).toBe(true);
+    expect(ticketsOf(dev.sync.currentData())).toBe(bTickets);
+    expectSynced(await dev.sync.syncNow());
+    expectSynced(await b.sync.syncNow());
+    expect(hasNote(b.sync.currentData(), 'note-b-cloud-only')).toBe(true);
+    expect(ticketsOf(b.sync.currentData())).toBe(bTickets);
+  }, T);
+
+  it('看雲端等太久：當成連不上，照原樣開', async () => {    const a = makeDevice(fakeDesktop({ disk: smallData(25) as unknown as Record<string, unknown> }));
     await a.sync.load();
     expectSynced(await a.sync.syncNow());
     const backup = oldAppEdit(a.fake, (d) => ({ ...d, lotteryTickets: d.lotteryTickets - 3 }));
@@ -781,7 +816,7 @@ describe('載入最近備份（A55、A56、S2-11）', () => {
     const hanging: SyncTransport = new Proxy({} as SyncTransport, { get: () => () => new Promise(() => {}) });
     const dev = makeDevice(a.fake, { createTransport: () => hanging, backupCheckMs: 50 });
     await dev.sync.load();
-    const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(a.fake, backup));
+    const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(a.fake, backup), { confirmWholeRestore: () => true });
     expect(loaded.result.ok).toBe(true);
     expect(loaded.backupPlan).toBe('asIs');
   }, T);

@@ -24,7 +24,7 @@ interface AnyLoadResult {
 }
 type TestStorage = Omit<Storage, 'load' | 'restoreLatestBackup' | 'snapshot' | 'snapshotCurrent'> & {
   load(): Promise<AnyLoadResult>
-  restoreLatestBackup(): Promise<AnyLoadResult>
+  restoreLatestBackup(options?: { preferSyncMeta?: boolean }): Promise<AnyLoadResult>
   snapshot(reason?: unknown): Promise<string>
   snapshotCurrent(reason: unknown, data?: unknown): Promise<string>
 }
@@ -522,6 +522,36 @@ describe('restoreLatestBackup', () => {
     // 還原後可以正常存檔
     await storage.save({ ...res.data, lotteryTickets: 20 })
     expect(readJson(dataFile).lotteryTickets).toBe(20)
+  })
+
+  it('preferSyncMeta（新同步打開時）：有帶 _sync 的備份就挑其中最新的，不挑更新但沒有 _sync 的；都沒有時照舊挑最新的', async () => {
+    fs.mkdirSync(backupDir)
+    const withSync = path.join(backupDir, 'snapshot-20261118-080000-before-sync-join.json')
+    const preConversion = path.join(backupDir, 'lifesync-data-2026-11-19.json')
+    writeJson(withSync, { lotteryTickets: 18, _sync: { formatVersion: 1 } })
+    writeJson(preConversion, { lotteryTickets: 19 })
+    fs.utimesSync(withSync, new Date(2026, 10, 18), new Date(2026, 10, 18))
+    fs.utimesSync(preConversion, new Date(2026, 10, 19), new Date(2026, 10, 19))
+    fs.writeFileSync(dataFile, 'garbage', 'utf-8')
+
+    const preferring = makeStorage()
+    await preferring.load()
+    const res = await preferring.restoreLatestBackup({ preferSyncMeta: true })
+    expect(res.restoredFrom).toBe(withSync)
+    expect(readJson(dataFile).lotteryTickets).toBe(18)
+
+    // 沒給選項（新同步沒開）：和原本一樣挑最新的
+    fs.writeFileSync(dataFile, 'garbage', 'utf-8')
+    const plain = makeStorage()
+    await plain.load()
+    expect((await plain.restoreLatestBackup()).restoredFrom).toBe(preConversion)
+
+    // 只有沒有 _sync 的備份：preferSyncMeta 也照舊挑最新的
+    fs.rmSync(withSync)
+    fs.writeFileSync(dataFile, 'garbage', 'utf-8')
+    const onlyOld = makeStorage()
+    await onlyOld.load()
+    expect((await onlyOld.restoreLatestBackup({ preferSyncMeta: true })).restoredFrom).toBe(preConversion)
   })
 
   it('資料檔不見時也能還原', async () => {

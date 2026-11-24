@@ -156,9 +156,11 @@ export interface DesktopLoadResult {
  * - asIs：原樣開（換裝置代號），然後同步；比備份新的變動從雲端合併回來
  * - trackedOnly：備份裡有舊版程式改過、還沒蓋戳記的地方，而且雲端已經有這台之後寫的狀態：
  *   只用備份記得的內容開，那些修改由同步從雲端拿回來（不會重複算，A56）
- * - joinThenRestore：備份沒有 _sync（轉換前的舊備份）：第一次同步加入雲端那組資料後，整份還原成備份的內容（S2-11）
+ * - joinThenRestore：備份沒有 _sync（轉換前的舊備份），用戶同意兩台一起回到備份：
+ *   第一次同步加入雲端那組資料後，整份還原成備份的內容（S2-11）
+ * - joinOnly：備份沒有 _sync，用戶不要兩台一起回去：第一次同步照常加入雲端那組（雲端是空的時就轉換這份備份）
  */
-export type BackupRestorePlan = 'asIs' | 'trackedOnly' | 'joinThenRestore';
+export type BackupRestorePlan = 'asIs' | 'trackedOnly' | 'joinThenRestore' | 'joinOnly';
 
 interface LoadOptions {
   /** 一定要換裝置代號（載入最近備份，A4） */
@@ -177,9 +179,11 @@ export interface DesktopSync {
   load(): Promise<DesktopLoadResult>;
   /**
    * 讀檔失敗畫面上的「載入最近一次自動備份」：主程序已經把備份換成資料檔、換了裝置代號，result 是它讀到的內容。
-   * 一定換代號開檔；備份裡有還沒蓋戳記的修改時先看雲端決定怎麼開；沒有 _sync 時之後加入雲端那組再整份還原（見 BackupRestorePlan）
+   * 一定換代號開檔；備份裡有還沒蓋戳記的修改時先看雲端決定怎麼開；沒有 _sync 時先問用戶
+   * （confirmWholeRestore，見 OLD_BACKUP_WHOLE_RESTORE_CONFIRM）：同意就之後加入雲端那組再整份還原，
+   * 不同意就只加入雲端那組（這台改用雲端的資料，備份的內容在加入前的快照裡）。見 BackupRestorePlan
    */
-  restoreFromBackup(result: AppLoadResult): Promise<DesktopLoadResult>;
+  restoreFromBackup(result: AppLoadResult, options: { confirmWholeRestore: () => boolean | Promise<boolean> }): Promise<DesktopLoadResult>;
   /** 讀檔成功、畫面換上資料之後呼叫：裝上自動同步的時機，並同步第一次（只做一次） */
   start(): void;
   /** 目前畫面上的資料（還沒讀完是 null） */
@@ -788,7 +792,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       }
     },
     load: () => loadWith(() => backend.load()),
-    restoreFromBackup: async (result) => {
+    restoreFromBackup: async (result, { confirmWholeRestore }) => {
       let plan: BackupRestorePlan | undefined;
       const loaded = await loadWith(async () => {
         if (!result.ok) return result;
@@ -816,6 +820,19 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         return { ...result, data: untracked.trackedFile as unknown as LifeSyncData };
       }, { forceRotate: true });
       if (!loaded.result.ok && plan === 'joinThenRestore') restoreAfterJoin = null;
+      if (loaded.result.ok && plan === 'joinThenRestore') {
+        // 沒有 _sync 的舊備份會讓兩台一起回到那份（另一台的修改也會撤掉）：開始同步前先問用戶
+        let agreed = false;
+        try {
+          agreed = (await confirmWholeRestore()) === true;
+        } catch {
+          agreed = false;
+        }
+        if (!agreed) {
+          restoreAfterJoin = null;
+          plan = 'joinOnly';
+        }
+      }
       return plan && loaded.result.ok ? { ...loaded, backupPlan: plan } : loaded;
     },
     start() {

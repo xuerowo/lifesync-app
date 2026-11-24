@@ -320,7 +320,8 @@ ipcMain.handle('get-data', async (): Promise<LoadResult> => {
 // 回傳和 get-data 相同的格式，另外加上 restoredFrom、restoredFromTime、preservedAs。
 ipcMain.handle('restore-latest-backup', async (): Promise<RestoreBackupResult> => {
   try {
-    const result = await storage.restoreLatestBackup();
+    // 新同步打開時：優先用帶 _sync 的備份（沒有 _sync 的舊備份會讓兩台一起回到那份，畫面上要先問過）
+    const result = await storage.restoreLatestBackup(NEW_SYNC_ENABLED ? { preferSyncMeta: true } : undefined);
     if (result.status === 'error') {
       console.error('[storage] 從備份還原失敗:', result.code, result.error);
       return { ...result, dataFile: storage.dataFile, backupDir: storage.backupDir };

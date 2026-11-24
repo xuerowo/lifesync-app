@@ -476,8 +476,10 @@ export function createStorage({
     return snapshot(reason);
   };
 
-  // 只在上次讀檔失敗時才能用：資料檔好好的時候還原，會把一份健康的資料檔改名成 .corrupt、改用較舊的備份
-  const restoreLatestBackup = () =>
+  // 只在上次讀檔失敗時才能用：資料檔好好的時候還原，會把一份健康的資料檔改名成 .corrupt、改用較舊的備份。
+  // preferSyncMeta（只有新同步打開時才給）：有帶 _sync 的備份時，挑其中最新的一份，不挑比它新、但沒有 _sync 的
+  // （轉換當天的每日備份就是轉換前的檔案；那種備份要讓兩台一起回到備份，見 src/platform/desktopSync.ts）
+  const restoreLatestBackup = (options: { preferSyncMeta?: boolean } = {}) =>
     enqueue(async (): Promise<RestoreBackupResult> => {
       if (lastLoadStatus !== 'error') {
         return {
@@ -500,14 +502,23 @@ export function createStorage({
         // 新的在前；修改時間相同時依檔名排序
         .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
 
-      const usable = candidates.find(({ full }) => {
+      const parsesOk = ({ full }: { full: string }) => {
         try {
           const parsed = JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')));
           return isPlainObject(parsed);
         } catch {
           return false;
         }
-      });
+      };
+      const hasSyncMeta = ({ full }: { full: string }) => {
+        try {
+          return readSyncFormat(JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')))).present;
+        } catch {
+          return false;
+        }
+      };
+      const usable =
+        (options.preferSyncMeta ? candidates.find((c) => parsesOk(c) && hasSyncMeta(c)) : undefined) ?? candidates.find(parsesOk);
       if (!usable) {
         return { status: 'error', code: 'NO_BACKUP', error: '找不到可用的備份' };
       }
