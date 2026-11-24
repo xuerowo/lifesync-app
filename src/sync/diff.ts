@@ -12,7 +12,7 @@
 // - 兩邊都有的紀錄：每個變了的欄位蓋戳記；狀態組（在哪個清單＋statusFields）變了蓋 '@status'；
 //   換了清單時同一個 tick 也蓋 '@pos'（A20）；只調順序（位置鍵換了）只蓋 '@pos'
 // - base 裡有、這次沒有的紀錄：這台的刪除記號（A22：分裝置記），拿掉它的戳記和位置鍵（created 和計數器留著）
-// - 計數器：見 counters.ts（A2：差額一律跟目前的合計比；刪除時歸零）
+// - 計數器：見 counters.ts（A2：差額一律跟目前的合計比；刪除時歸零；原本有數字、這次欄位整個不見了也歸零）
 // - 位置鍵：每個有變的清單用 assignPositions 重新決定，盡量沿用原本的鍵
 // - 最後 base = 這次的內容（不含只屬於這台的欄位）
 // 純 TypeScript，手機和電腦共用。
@@ -256,6 +256,9 @@ export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock)
           for (const field of counterFieldsOf(def)) {
             const nv = counterValue(nr[field]);
             if (nv !== null) setCounterTo(counterKey(key, field), nv);
+            // 欄位整個不見了（整份還原、匯入帶回還沒有這個欄位的舊版本）：畫面當成 0，計數器也要歸零，
+            // 不然同步後舊的次數又跑回來
+            else if (nr[field] === undefined && counterValue(br[field]) !== null) setCounterTo(counterKey(key, field), 0);
           }
         }
       }

@@ -113,6 +113,22 @@ describe('SyncSession.fromLoaded：開檔', () => {
     const r = load(file, null, [DEV_A, DEV_C]);
     expect(r.rotation?.newDeviceId).toBe(DEV_C);
   });
+
+  it('時鐘從資料檔的 clock 和身分檔的 lastCommittedClock 比較大的接著走（載入舊備份後，新的修改不會輸給自己以前的修改；隨機收斂測試找到的）', () => {
+    const { file, identity } = convertedFile();
+    // 這台後來跟上一台時鐘超前 200 天的裝置，存過、上傳過；之後資料檔退回到這份舊備份
+    const later = createClock({ deviceId: DEV_A, now: fakeNow(Date.UTC(2027, 5, 1)), last: file._sync.clock }).tick();
+    const withFloor = load(file, { ...identity, forceRotate: true, lastCommittedClock: later });
+    const edited = withFloor.session.derive(withFloor.data, { ...withFloor.data, lotteryTickets: 1 });
+    expect(withFloor.session.prepareSave(edited, 2).payload._sync.clock > later).toBe(true);
+    // 沒有（或格式不對）時照舊從資料檔的 clock 接著走
+    for (const lastCommittedClock of [null, 'not-a-clock']) {
+      const r = load(file, { ...identity, forceRotate: true, lastCommittedClock });
+      const next = r.session.derive(r.data, { ...r.data, lotteryTickets: 1 });
+      const clock = r.session.prepareSave(next, 2).payload._sync.clock;
+      expect(clock > file._sync.clock && clock < later).toBe(true);
+    }
+  });
 });
 
 describe('SyncSession：存檔', () => {
