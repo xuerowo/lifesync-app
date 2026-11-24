@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { isTestBuild } from '../../platform/buildInfo.ts';
 import { encryptData, decryptData } from '../../utils/crypto.ts';
 import { mergeIncomingData, stripCloudSecrets, isImportableData } from '../../shared/cloudSecrets.ts';
 import {
@@ -20,10 +21,21 @@ import {
 // catch 到的錯誤（TypeScript 裡是 unknown）讀 message：只改型別、不改值，和原本直接寫 err.message 一樣
 const errMessage = (err: unknown): string | undefined => (err as { message?: string }).message;
 
+// 鬧鐘小測試只有 Android 測試版用得到，要打開時才載入
+const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
+
 const SettingsView = () => {
   const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered } = useAppData();
   const [testResult, setTestResult] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [testBuild, setTestBuild] = useState(false);
+  const [showAlarmTest, setShowAlarmTest] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void isTestBuild().then(value => { if (alive) setTestBuild(value); });
+    return () => { alive = false; };
+  }, []);
   
   // 密碼顯示開關狀態
   const [showAppPassword, setShowAppPassword] = useState(false);
@@ -716,6 +728,30 @@ const SettingsView = () => {
           </p>
         </div>
       </div>
+
+      {/* 鬧鐘小測試（只有 Android 測試版有） */}
+      {testBuild && (
+        <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
+              <AlarmClock className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 鬧鐘小測試
+            </h2>
+            <button
+              onClick={() => setShowAlarmTest(v => !v)}
+              className="px-4 py-2 rounded-2xl bg-white border-2 border-sky-400 text-sky-700 font-bold text-sm shrink-0"
+            >
+              {showAlarmTest ? '收起來' : '打開'}
+            </button>
+          </div>
+          {showAlarmTest && (
+            <div className="mt-4">
+              <Suspense fallback={<p className="text-sm text-sky-700">載入中…</p>}>
+                <AlarmTestPanel />
+              </Suspense>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只加在測試版（com.lifesync.app.test）的設定，建置時和 src/main/AndroidManifest.xml 合併。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 鬧鐘小測試的「電池最佳化」按鈕可以直接跳出系統的詢問視窗（不用自己在清單裡找 App）。
+         Google Play 只讓少數類型的 App 用；正式版要不要加，階段 4 再決定。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+</manifest>
