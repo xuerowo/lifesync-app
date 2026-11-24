@@ -202,7 +202,9 @@ export type BlockReason =
   /** 用戶一直在改資料，合併結果三次都沒裝進去，等一下再同步 */
   | 'busy'
   /** 合併結果寫進資料檔失敗 */
-  | 'commitFailed';
+  | 'commitFailed'
+  /** 還沒轉換，雲端還沒有裝置檔、但另一台正在上傳第一個檔（有最近的暫存檔）：等一下再試 */
+  | 'cloudBusy';
 
 export interface SyncStats {
   /** 下載了幾個裝置檔 */
@@ -299,6 +301,9 @@ export interface SyncEngine {
 
 const NETWORK_CODES = new Set(['NETWORK', 'TIMEOUT']);
 
+/** 暫存檔在這段時間內改過，就當成另一台正在上傳（還沒轉換的這台先不轉換） */
+const UPLOAD_IN_PROGRESS_MS = 10 * 60 * 1000;
+
 /** 雲端、加密、引擎自己的錯誤都轉成 { code, message } */
 function errorParts(error: unknown): { code: string; message: string } {
   const e = error as { code?: unknown; message?: unknown } | null;
@@ -394,6 +399,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   /** 存檔點檔名 → 說明（解密過的） */
   const savepointInfo = new Map<string, SavepointInfo | { error: string }>();
   let dirsReady = false;
+  /** 最後一次列 /LifeSync/sync/ 時伺服器的時間（沒有 Date 標頭時用本機時間） */
+  let lastListingTime = 0;
   let current: Promise<SyncOutcome> | null = null;
   let queued: Promise<SyncOutcome> | null = null;
 
@@ -493,6 +500,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         return transport.list(SYNC_DIR);
       }
     });
+    lastListingTime = listing.serverTime ?? now();
     if (listing.serverTime !== null) {
       const localNow = now();
       const skew = detectClockSkew(localNow, listing.serverTime);
@@ -661,6 +669,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     let request: AdoptRequest;
 
     if (files.length === 0) {
+      // 另一台正在上傳它的第一個檔（暫存檔還沒 MOVE 成正式檔）：這時轉換會變成兩組資料，等一下再試。
+      // 很久以前留下的暫存檔（那台上傳到一半就沒再回來）不算，免得永遠不能轉換
+      const uploading = items.some((e) => {
+        if (e.isDir || parseSyncDirName(e.name)?.kind !== 'temp') return false;
+        return e.lastModified === null || Math.abs(lastListingTime - e.lastModified) < UPLOAD_IN_PROGRESS_MS;
+      });
+      if (uploading) return { status: 'blocked', reason: 'cloudBusy', notices, stats };
       const idn = await identity.get();
       const clock = createClock({ deviceId: idn.deviceId, now });
       try {

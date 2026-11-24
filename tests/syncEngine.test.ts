@@ -171,6 +171,19 @@ describe('first device and joining', () => {
     expect(cloudFiles('LifeSync/sync')).toEqual(['0123456789ab.lsync', 'versions']);
   }, T);
 
+  it("another device's first upload in progress (recent temp file only) blocks conversion; an old leftover does not", async () => {
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
+    const tmp = path.join(dir, '0123456789ab.lsync.tmp');
+    fs.writeFileSync(tmp, 'partial');
+    const a = device(smallData(1));
+    expect(await a.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudBusy' });
+    expect(a.session).toBeNull();
+    const old = new Date(Date.now() - 60 * 60_000);
+    fs.utimesSync(tmp, old, old);
+    expect(expectSynced(await a.engine.sync()).started).toBe('convert');
+  }, T);
+
   it('a failed listing blocks conversion', async () => {
     server.faults.add({ method: 'PROPFIND', action: { type: 'status', status: 500 } });
     const a = device(smallData(1));
