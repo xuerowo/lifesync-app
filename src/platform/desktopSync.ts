@@ -17,9 +17,14 @@
 // - 讀檔失敗後「載入最近備份」：一定換代號；備份裡有舊版程式改過、還沒蓋戳記的地方時先看雲端，免得重複算（A56）；
 //   沒有 _sync 的舊備份加入雲端那組後再整份還原（S2-11）。詳見 src/sync/backupRestore.ts
 // 控制器不放在 React 裡面（整個 App 只有一個），StrictMode 重跑 effect 也不會多建一份。
+//
+// 手機版（第 2 階段計畫 D4）用同一個控制器：src/platform/phoneSync.ts 給一個照 DesktopSyncApi 做的手機版 api，
+// 加上 allowConvert: false（只加入）、legacyRestore: false（不碰舊的整份雲端備份）、closeTarget: null。
+// 這些選項不給時（電腦版）行為和以前完全一樣。
 
 import { createElectronBackend } from './appData.ts';
 import type { AppLoadResult } from './appData.ts';
+import { detectPlatform } from './detect.ts';
 import { createElectronSyncTransport } from './electronSyncTransport.ts';
 import type { SyncTransport } from './syncTransport.ts';
 import { routeWindowCloseThroughMain } from './windowCloseRoute.ts';
@@ -114,6 +119,16 @@ export interface DesktopSyncDeps {
   focusMinIntervalMs?: number;
   /** 載入最近備份時，看雲端最多等幾毫秒（預設 10 秒；等不到當成連不上） */
   backupCheckMs?: number;
+  /**
+   * 這台可不可以第一次轉換（交給引擎的 allowConvert；預設 true＝電腦版）。手機給 false：只加入雲端上已經有的那組，
+   * 雲端是空的時擋下 'cloudEmpty'、什麼都不寫（plan D5）
+   */
+  allowConvert?: boolean;
+  /**
+   * 還原清單要不要列「舊的整份雲端備份」（/lifesync_backup_e2ee.dat，經過 api.cloudDownload 下載；預設 true）。
+   * 手機給 false：永遠不會呼叫 cloudDownload
+   */
+  legacyRestore?: boolean;
 }
 
 /** 畫面（AppDataContext）提供給控制器的東西 */
@@ -221,9 +236,17 @@ export interface DesktopSync {
   beginWholeRestore(reason: string): Promise<WholeRestoreBegin>;
   /** 整份還原的第二步：換上內容（雲端設定保留這台的）、存檔、同步 */
   finishWholeRestore(content: unknown): Promise<void>;
+  /**
+   * 雲端設定改了（手機的雲端設定頁存檔後）：丟掉記住的同步引擎，下一個動作重新讀設定（api.syncTestConfigGet）、
+   * 建新的引擎和連線。已經在跑的動作照舊用原本的引擎跑完。之後通常接著 syncNow()
+   */
+  reconfigure(): void;
   /** 同步引擎的 host（測試直接呼叫用） */
   readonly engineHost: SyncEngineHost;
 }
+
+/** 同步控制器（電腦版和手機版共用同一個，手機版經過 src/platform/phoneSync.ts 建立） */
+export type SyncController = DesktopSync;
 
 const DEFAULT_IDLE_SYNC_MS = 30_000;
 const DEFAULT_CLOSE_WAIT_MS = 3_500;
@@ -294,6 +317,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   const closeWaitMs = deps.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS;
   const focusMinIntervalMs = deps.focusMinIntervalMs ?? DEFAULT_FOCUS_MIN_INTERVAL_MS;
   const backupCheckMs = deps.backupCheckMs ?? DEFAULT_BACKUP_CHECK_MS;
+  const allowConvert = deps.allowConvert !== false;
+  const legacyRestore = deps.legacyRestore !== false;
   const windowTarget = deps.windowTarget !== undefined ? deps.windowTarget : typeof window !== 'undefined' ? window : null;
   const documentTarget = deps.documentTarget !== undefined ? deps.documentTarget : typeof document !== 'undefined' ? document : null;
   const closeTarget = deps.closeTarget !== undefined ? deps.closeTarget : typeof window !== 'undefined' ? window : null;
@@ -649,7 +674,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         password: () => masterPassword,
         now,
         savepoints: ipcSavepointStore(api),
-        legacyRestorePoints,
+        ...(legacyRestore ? { legacyRestorePoints } : {}),
+        ...(allowConvert ? {} : { allowConvert: false }),
       });
     })();
     engine = made;
@@ -722,6 +748,12 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     if (documentTarget?.visibilityState === 'visible') onFocus();
   };
 
+  /**
+   * 關窗前（api.onSyncBeforeClose 叫的）：存好、同步，最多等 closeWaitMs，然後 api.syncCloseReady()。
+   * 控制器自己不關、不縮小任何東西：「做完了」只經過 api.syncCloseReady() 告訴對方（電腦版是主程序，收到才關窗）。
+   * 手機把 App 進背景（Capacitor App 'pause'）接到 onSyncBeforeClose、syncCloseReady 什麼都不做，
+   * 就是「進背景時存好並同步」，App 不會被關掉（plan D4）。超過 closeWaitMs 後同步也不會被取消，只是先回報
+   */
   const closeFlow = async () => {
     let timer: unknown = null;
     const cap = new Promise<void>((resolve) => {
@@ -924,6 +956,9 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     },
     beginWholeRestore: (reason) => beginWholeRestore(reason),
     finishWholeRestore,
+    reconfigure() {
+      engine = null;
+    },
   };
 }
 
@@ -947,8 +982,15 @@ export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined
   return createDesktopSync({ ...deps, api: api as DesktopSyncApi });
 }
 
-/** 新同步的控制器（沒開時是 null）；第一次呼叫時判斷，之後都回同一個 */
-export function getDesktopSync(): Promise<DesktopSync | null> {
-  shared ??= detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined);
+/**
+ * 新同步的控制器（沒開時是 null）；第一次呼叫時判斷，之後都回同一個。
+ * Android App（detectPlatform() === 'capacitor'）：手機版的控制器在 phoneSync.ts，用動態載入，
+ * 電腦版和瀏覽器永遠不會載入那個檔（tests/desktopSync.test.ts 有測）。
+ */
+export function getDesktopSync(): Promise<SyncController | null> {
+  shared ??=
+    detectPlatform() === 'capacitor'
+      ? import('./phoneSync.ts').then((m) => m.createPhoneSync())
+      : detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined);
   return shared;
 }

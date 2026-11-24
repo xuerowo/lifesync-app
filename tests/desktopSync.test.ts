@@ -5,13 +5,14 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { createDesktopSync, detectDesktopSync } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps, DesktopSyncView } from '../src/platform/desktopSync.ts';
 import type { AppLoadResult } from '../src/platform/appData.ts';
-import { describeSyncOutcome } from '../src/domain/newSyncText.ts';
+import { CLOUD_EMPTY_TEXT, describeSyncOutcome } from '../src/domain/newSyncText.ts';
+import { createPhoneSync } from '../src/platform/phoneSync.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
@@ -881,4 +882,243 @@ describe('載入最近備份（A55、A56、S2-11）', () => {
     expect(loaded.result.ok).toBe(true);
     expect(loaded.backupPlan).toBe('asIs');
   }, T);
+});
+
+// ── 手機用的選項（第 2 階段計畫 D4、D5）：不給時和上面一樣是電腦版的行為 ──
+
+/** 寫雲端的請求（建資料夾、上傳、複製、搬移、刪除） */
+const cloudWrites = (t: NodeSyncTransport | null) => (t?.log ?? []).filter((r) => r.op !== 'list' && r.op !== 'stat' && r.op !== 'get');
+
+/** 像手機那樣設定的控制器：只加入、不碰舊的整份雲端備份、不改 window.close；記下建立的雲端連線 */
+function phoneLikeDevice(fake: FakeDesktop, deps: Partial<DesktopSyncDeps> = {}) {
+  const transports: NodeSyncTransport[] = [];
+  const dev = makeDevice(fake, {
+    allowConvert: false,
+    legacyRestore: false,
+    closeTarget: null,
+    createTransport: (connection) => {
+      const t = createNodeSyncTransport(connection);
+      transports.push(t);
+      return t;
+    },
+    ...deps,
+  });
+  return { ...dev, transports, transport: () => transports.at(-1) ?? null };
+}
+
+const waitFor = async (check: () => boolean, ms = 10_000) => {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+describe('手機用的選項：allowConvert、legacyRestore、reconfigure、進背景時的同步', () => {
+  it('allowConvert: false：雲端是空的時擋下 cloudEmpty、雲端什麼都不寫；電腦開始新同步後，手機加入（先拍快照）、兩邊互相看得到', async () => {
+    const phone = phoneLikeDevice(fakeDesktop({ disk: smallData(40) as unknown as Record<string, unknown> }));
+    await phone.sync.load();
+    const blocked = await phone.sync.syncNow();
+    expect(blocked).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+    expect(describeSyncOutcome(blocked!)).toEqual({ tone: 'warning', text: CLOUD_EMPTY_TEXT });
+    expect(CLOUD_EMPTY_TEXT).toContain('立即同步');
+    expect(cloudWrites(phone.transport())).toEqual([]);
+    expect(fs.existsSync(path.join(server.davDir, 'LifeSync'))).toBe(false);
+    expect(phone.sync.getStatus().mode).toBe('unconverted');
+    expect(phone.fake.disk?.[SYNC_META_KEY]).toBeUndefined();
+    expect(phone.fake.calls.some((c) => c.startsWith('snapshot:'))).toBe(false);
+    // 30 秒沒動、還原清單也一樣不寫雲端
+    expect(await phone.sync.listRestorePoints()).toMatchObject({ points: [] });
+    expect(cloudWrites(phone.transport())).toEqual([]);
+
+    const desktop = makeDevice(fakeDesktop({ disk: smallData(41) as unknown as Record<string, unknown> }));
+    await desktop.sync.load();
+    expect(expectSynced(await desktop.sync.syncNow()).started).toBe('convert');
+
+    const joined = expectSynced(await phone.sync.syncNow());
+    expect(joined.started).toBe('join');
+    expect(phone.fake.calls).toContain('snapshot:before-sync-join');
+    expect(phone.sync.getStatus().mode).toBe('active');
+    expect(syncContentOf(phone.sync.currentData()!)).toEqual(syncContentOf(desktop.sync.currentData()!));
+
+    await edit(phone, addNote('note-phone', '手機的筆記'));
+    expectSynced(await phone.sync.syncNow());
+    expectSynced(await desktop.sync.syncNow());
+    expect(hasNote(desktop.sync.currentData(), 'note-phone')).toBe(true);
+  }, T);
+
+  it('allowConvert: false，載入轉換前的舊備份（沒有 _sync）、雲端是空的：擋下 cloudEmpty；電腦開始新同步後才加入、再整份還原成備份', async () => {
+    const fake = fakeDesktop({ disk: smallData(42) as unknown as Record<string, unknown> });
+    corrupt(fake);
+    const phone = phoneLikeDevice(fake);
+    expect((await phone.sync.load()).result.ok).toBe(false);
+    const oldBackup = { ...smallData(42), lotteryTickets: 42 } as unknown as Record<string, unknown>;
+    const loaded = await phone.sync.restoreFromBackup(await mainRestoresBackup(fake, oldBackup), { confirmWholeRestore: () => true });
+    expect(loaded.backupPlan).toBe('joinThenRestore');
+    expect(await phone.sync.syncNow()).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+    expect(cloudWrites(phone.transport())).toEqual([]);
+    expect(fake.calls.some((c) => c.startsWith('snapshot:'))).toBe(false);
+
+    const desktop = makeDevice(fakeDesktop({ disk: smallData(43) as unknown as Record<string, unknown> }));
+    await desktop.sync.load();
+    expectSynced(await desktop.sync.syncNow());
+    expectSynced(await phone.sync.syncNow());
+    expect(fake.calls.indexOf('snapshot:before-backup-restore')).toBeGreaterThan(fake.calls.indexOf('snapshot:before-sync-join'));
+    expect(ticketsOf(phone.sync.currentData())).toBe(42);
+    expectSynced(await desktop.sync.syncNow());
+    expect(ticketsOf(desktop.sync.currentData())).toBe(42);
+  }, T);
+
+  it('legacyRestore: false：還原清單不列舊的整份雲端備份，也從來不呼叫 cloudDownload；預設照樣列出', async () => {
+    const withLegacyConfig = {
+      ...smallData(44),
+      cloudConfig: { type: 'webdav', url: 'https://example.invalid/dav', username: 'someone', password: 'fake-password', masterPassword: 'fake-master' },
+    } as unknown as Record<string, unknown>;
+    let downloads = 0;
+    const desktopFake = fakeDesktop({ disk: withLegacyConfig });
+    const desktop = makeDevice(desktopFake);
+    await desktop.sync.load();
+    expectSynced(await desktop.sync.syncNow());
+    expect((await desktop.sync.listRestorePoints())!.points.some((p) => p.type === 'legacy')).toBe(true);
+
+    const phoneFake = fakeDesktop({ disk: withLegacyConfig });
+    phoneFake.api.cloudDownload = async () => {
+      downloads += 1;
+      return { success: false, error: 'must not be called' };
+    };
+    const phone = phoneLikeDevice(phoneFake);
+    await phone.sync.load();
+    expectSynced(await phone.sync.syncNow());
+    const list = await phone.sync.listRestorePoints();
+    expect(list?.cloudAvailable).toBe(true);
+    expect(list!.points.some((p) => p.type === 'legacy')).toBe(false);
+    expect(downloads).toBe(0);
+  }, T);
+
+  it('reconfigure()：丟掉記住的引擎，下一次同步重新讀雲端設定、建新的連線', async () => {
+    const fake = fakeDesktop({ disk: smallData(45) as unknown as Record<string, unknown> });
+    let configReads = 0;
+    const original = fake.api.syncTestConfigGet;
+    fake.api.syncTestConfigGet = async () => {
+      configReads += 1;
+      return original();
+    };
+    const dev = phoneLikeDevice(fake, { allowConvert: true });
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    expectSynced(await dev.sync.syncNow());
+    expect(configReads).toBe(1);
+    expect(dev.transports).toHaveLength(1);
+
+    dev.sync.reconfigure();
+    expectSynced(await dev.sync.syncNow());
+    expect(configReads).toBe(2);
+    expect(dev.transports).toHaveLength(2);
+    expect(dev.transports[1].counts.list).toBeGreaterThan(0);
+    // 設定讀不到時：照樣回 null 並顯示原因，設定好了再 reconfigure 就能同步
+    dev.sync.reconfigure();
+    fake.api.syncTestConfigGet = async () => ({ ok: false, code: 'BAD_TEST_CONFIG', error: '還沒填雲端設定（測試）' });
+    expect(await dev.sync.syncNow()).toBeNull();
+    expect(dev.sync.getStatus().configError).toBe('還沒填雲端設定（測試）');
+    fake.api.syncTestConfigGet = original;
+    dev.sync.reconfigure();
+    expectSynced(await dev.sync.syncNow());
+    expect(dev.sync.getStatus().configError).toBeNull();
+  }, T);
+
+  it('進背景時（手機把 App 的 pause 接到 onSyncBeforeClose）：存好、同步，只回報 syncCloseReady，不會關掉或改道任何東西', async () => {
+    const desktop = makeDevice(fakeDesktop({ disk: smallData(46) as unknown as Record<string, unknown> }));
+    await desktop.sync.load();
+    expectSynced(await desktop.sync.syncNow());
+
+    const fake = fakeDesktop({ disk: smallData(47) as unknown as Record<string, unknown> });
+    fake.api.syncRequestClose = async () => {
+      throw new Error('the phone never asks to close');
+    };
+    const phone = phoneLikeDevice(fake);
+    await phone.sync.load();
+    phone.sync.start();
+    await waitFor(() => phone.sync.getStatus().mode === 'active' && !phone.sync.getStatus().syncing);
+
+    // 改了還沒存（0.5 秒的延遲還沒到）就切到背景，之後又切到背景一次
+    phone.sync.apply(addNote('note-before-background', '切到背景前寫的'));
+    fake.close!();
+    await waitFor(() => fake.calls.filter((c) => c === 'closeReady').length === 1);
+    expect(hasNote(fake.disk as unknown as LifeSyncData, 'note-before-background')).toBe(true);
+    phone.sync.apply(addNote('note-second-background', '第二次切到背景前寫的'));
+    fake.close!();
+    await waitFor(() => fake.calls.filter((c) => c === 'closeReady').length === 2);
+    await waitFor(() => !phone.sync.getStatus().syncing);
+    expect(fake.calls).not.toContain('requestClose');
+    expect(phone.sync.getStatus().lastOutcome?.status).toBe('synced');
+
+    expectSynced(await desktop.sync.syncNow());
+    expect(hasNote(desktop.sync.currentData(), 'note-before-background')).toBe(true);
+    expect(hasNote(desktop.sync.currentData(), 'note-second-background')).toBe(true);
+  }, T);
+});
+
+// ── getDesktopSync：電腦版永遠不載入手機版的檔 ──
+
+describe('getDesktopSync：Android App 才載入 phoneSync.ts', () => {
+  afterEach(() => {
+    vi.doUnmock('../src/platform/phoneSync.ts');
+    vi.doUnmock('../src/platform/detect.ts');
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  /** 換一份全新的 desktopSync.ts（getDesktopSync 記住的結果清掉）；記下 phoneSync.ts 有沒有被載入 */
+  async function freshModule(phoneResult: unknown = null) {
+    vi.resetModules();
+    const loaded = { phoneModule: false, created: 0 };
+    vi.doMock('../src/platform/phoneSync.ts', () => {
+      loaded.phoneModule = true;
+      return {
+        createPhoneSync: async () => {
+          loaded.created += 1;
+          return phoneResult;
+        },
+      };
+    });
+    const mod = await import('../src/platform/desktopSync.ts');
+    return { mod, loaded };
+  }
+
+  it('電腦版、新同步沒開（NEW_SYNC_DISABLED）：null，而且從來不載入 phoneSync.ts', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('window', {
+      electronAPI: {
+        syncIdentityGet: async () => {
+          calls.push('syncIdentityGet');
+          return { ok: false, code: 'NEW_SYNC_DISABLED', error: '新同步沒有打開' };
+        },
+      },
+    });
+    const { mod, loaded } = await freshModule();
+    expect(await mod.getDesktopSync()).toBeNull();
+    expect(await mod.getDesktopSync()).toBeNull();
+    expect(calls).toEqual(['syncIdentityGet']);
+    expect(loaded.phoneModule).toBe(false);
+  });
+
+  it('瀏覽器模式（沒有 electronAPI、不是 App）：null，也不載入 phoneSync.ts', async () => {
+    const { mod, loaded } = await freshModule();
+    expect(await mod.getDesktopSync()).toBeNull();
+    expect(loaded.phoneModule).toBe(false);
+  });
+
+  it('Android App：載入 phoneSync.ts、用 createPhoneSync() 建（只建一次）', async () => {
+    vi.doMock('../src/platform/detect.ts', () => ({ detectPlatform: () => 'capacitor' }));
+    const controller = { fake: 'phone controller' };
+    const { mod, loaded } = await freshModule(controller);
+    expect(await mod.getDesktopSync()).toBe(controller);
+    expect(await mod.getDesktopSync()).toBe(controller);
+    expect(loaded.phoneModule).toBe(true);
+    expect(loaded.created).toBe(1);
+  });
+
+  it('phoneSync.ts 現在還沒做（WP7）：createPhoneSync() 回 null，手機照原本的方式讀檔、存檔', async () => {
+    expect(await createPhoneSync()).toBeNull();
+  });
 });
