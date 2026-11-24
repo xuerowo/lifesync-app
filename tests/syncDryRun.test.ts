@@ -168,3 +168,82 @@ describe('sync-dry-run：只讀不寫、只回報數字', () => {
     expect(JSON.stringify(report)).not.toContain(dupId)
   })
 })
+
+describe('sync-dry-run：第一次同步時 fixups 會改多少（A47）', () => {
+  it('合乎規則的資料：直接數都是 0，fixups 什麼都不改', () => {
+    const report = runDryRun(sandboxWith(generateData({ seed: 6, plans: 5, tasksPerPlan: 3, history: 20 })), { tmpRoot, timingRuns: 1 })
+    expect(report.invariants).toMatchObject({
+      activeTasksUnderArchivedPlan: 0,
+      archivedTasksWithActivePlan: 0,
+      archivedStillPriority: 0,
+      priority: { activePriorityTasks: 0, outOfPlace: 0, duplicateValues: 0, missingNumbers: 0 },
+      dimensionsOverGoalLimit: 0,
+      duplicateCompletions: 0,
+    })
+    const zero = { revive: 0, oneCopyPerId: 0, oneTimeCompletion: 0, q13Archive: 0, q13Restore: 0, a21PriorityClear: 0, priorityRenumber: 0, other: 0 }
+    expect(report.fixups?.contentOnly).toMatchObject({ changed: false, byKind: zero, notices: {}, idempotent: true })
+    expect(report.fixups?.firstSyncAlone).toMatchObject({ byKind: zero, notices: {}, contentEqualsContentOnly: true })
+    expect(report.fixups?.firstSyncSecondDevice).toMatchObject({ byKind: zero, notices: {}, contentEqualsContentOnly: true })
+  })
+
+  it('原本就違反規則的資料：直接數和 fixups 各種整理的筆數對得上，報告不帶 id', () => {
+    const data = generateData({ seed: 5, plans: 8, tasksPerPlan: 4, history: 20 })
+    const activePlans = new Set(data.majorTasks.map((p) => p.id))
+    const archivedPlan = data.archivedTasks[0]
+    const activePlan = data.majorTasks[0]
+    expect(archivedPlan && activePlan).toBeTruthy()
+
+    // 一筆搬到已完成的計畫底下（Q13 收起來）、三筆優先順位 2、2、5（重新編號改兩筆）
+    const underActive = data.subTasks.filter((t) => activePlans.has(t.majorTaskId))
+    expect(underActive.length).toBeGreaterThanOrEqual(4)
+    const [moved, p1, p2, p3] = underActive
+    // 一筆跟著計畫收起來、計畫卻在進行中（Q13 放回）；一筆已完成的歸檔任務還標成優先（A21）
+    const restoreIdx = data.archivedSubTasks.findIndex((t) => !!t.archivedWithPlanId)
+    const a21Idx = data.archivedSubTasks.findIndex((t) => t.completed && !t.archivedWithPlanId)
+    expect(restoreIdx).toBeGreaterThanOrEqual(0)
+    expect(a21Idx).toBeGreaterThanOrEqual(0)
+
+    const prio: Record<string, number> = { [p1.id]: 2, [p2.id]: 2, [p3.id]: 5 }
+    const subTasks = data.subTasks.map((t) => {
+      if (t.id === moved.id) return { ...t, majorTaskId: archivedPlan.id }
+      if (t.id in prio) return { ...t, isPriority: true, priorityOrder: prio[t.id] }
+      return t
+    })
+    const archivedSubTasks = data.archivedSubTasks.map((t, i) => {
+      if (i === restoreIdx) return { ...t, majorTaskId: activePlan.id, archivedWithPlanId: activePlan.id }
+      if (i === a21Idx) return { ...t, isPriority: true, priorityOrder: 0 }
+      return t
+    })
+    const goals = { ...data.goals, health: [...data.goals.health, { id: 'extra-goal-id', title: '第四個目標', order: 4 }] }
+    const report = runDryRun(sandboxWith({ ...data, subTasks, archivedSubTasks, goals }), { tmpRoot, timingRuns: 1 })
+
+    expect(report.conversion.ok).toBe(true)
+    expect(report.invariants).toMatchObject({
+      activeTasksUnderArchivedPlan: 1,
+      archivedTasksWithActivePlan: 1,
+      archivedStillPriority: 1,
+      priority: { activePriorityTasks: 3, outOfPlace: 2, duplicateValues: 1, missingNumbers: 2, notPositiveInteger: 0 },
+      dimensionsOverGoalLimit: 1,
+      duplicateCompletions: 0,
+    })
+    const expected = { revive: 0, oneCopyPerId: 0, oneTimeCompletion: 0, q13Archive: 1, q13Restore: 1, a21PriorityClear: 1, priorityRenumber: 2, other: 0 }
+    expect(report.fixups?.contentOnly).toMatchObject({
+      changed: true,
+      byKind: expected,
+      notices: { goalsOverLimit: 1 },
+      idempotent: true,
+      completionCountsUnchanged: true,
+      lotteryTicketsUnchanged: true,
+    })
+    for (const sync of [report.fixups?.firstSyncAlone, report.fixups?.firstSyncSecondDevice]) {
+      expect(sync).toMatchObject({ changed: true, byKind: expected, notices: { goalsOverLimit: 1 }, contentEqualsContentOnly: true })
+    }
+
+    const text = JSON.stringify(report)
+    for (const t of [moved, p1, p2, p3, archivedPlan, activePlan, archivedSubTasks[restoreIdx], archivedSubTasks[a21Idx]]) {
+      expect(text).not.toContain(t.id)
+      expect(text).not.toContain(t.title)
+    }
+    expect(text).not.toContain('extra-goal-id')
+  })
+})

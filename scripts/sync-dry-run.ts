@@ -1,5 +1,6 @@
 // 新同步的「試轉換」：在沙盒裡的資料檔複本上跑一次舊資料 → 新格式的轉換，只印數字、不寫任何東西。
 // 設計見第 1 階段計畫草稿 P3.5、第 1 階段計畫修訂 A9、A18、A31、A34。
+// 另外量 A47：轉換後的資料本來就違反哪些規則，第一次同步時合併後的整理（postMergeFixups）會改掉幾筆。
 //
 // 用法（在專案資料夾執行）：
 //   node scripts/dev-sandbox.ts --copy-installed --no-launch     先複製一份資料進沙盒（印出沙盒資料夾）
@@ -18,19 +19,26 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { isSandboxDir } from './dev-sandbox.ts';
 import { countIndicatorProgress } from '../src/domain/plans.ts';
+import { isOneTimeTask } from '../src/domain/tasks.ts';
 import { normalizeData } from '../src/shared/defaultData.ts';
+import { applySync } from '../src/sync/applySync.ts';
 import { deepEqual } from '../src/sync/canonical.ts';
 import { ConversionError, convertLegacy, fixLegacyIdentity } from '../src/sync/convert.ts';
 import { stampChanges } from '../src/sync/diff.ts';
+import { postMergeFixups } from '../src/sync/fixups.ts';
 import { SYNC_META_KEY, stripSyncMeta } from '../src/sync/format.ts';
 import { createClock } from '../src/sync/hlc.ts';
-import { EXTRAS_GROUP, indexRecords, listAt, materialize, syncContentOf, withLocalOnly } from '../src/sync/index.ts';
+import { EXTRAS_GROUP, hasRecordId, indexRecords, listAt, materialize, syncContentOf, withLocalOnly } from '../src/sync/index.ts';
 import type { RecordIndex } from '../src/sync/index.ts';
+import { toSharedMeta } from '../src/sync/metaIo.ts';
 import { newDeviceId } from '../src/sync/model.ts';
-import { COLLECTION_LIST, LOCAL_ONLY_TOP, SETTINGS_KEY } from '../src/sync/schema.ts';
+import type { CloudDoc, SyncMetaLocal } from '../src/sync/model.ts';
+import { detectDuplicateCompletions, detectGoalsOverLimit, originResolver } from '../src/sync/notices.ts';
+import type { SyncNotice } from '../src/sync/notices.ts';
+import { COLLECTION_LIST, LOCAL_ONLY_TOP, SETTINGS_KEY, listPathsOf } from '../src/sync/schema.ts';
 import { SyncSession } from '../src/sync/session.ts';
 import { measureSyncSize, stringifyDataFile } from '../src/sync/size.ts';
-import type { AchievementCategory, LifeSyncData } from '../src/types/data.ts';
+import type { AchievementCategory, LifeSyncData, SubTask } from '../src/types/data.ts';
 
 const DATA_FILE_NAME = 'lifesync-data.json';
 const DIMENSIONS: readonly AchievementCategory[] = ['growth', 'health', 'happiness', 'total'];
@@ -181,6 +189,85 @@ export interface DryRunReport {
     /** 兩種「沒有變動」的存檔都沒有蓋任何戳記 */
     noChangeStampedNothing: boolean;
   };
+  /** 轉換後的資料本來就違反的規則（A47；直接數，不經過 fixups） */
+  invariants?: InvariantReport;
+  /** 第一次同步時，合併後的整理（postMergeFixups）會改掉這台多少原有的資料（A47） */
+  fixups?: {
+    /** (a) 只對轉換後的內容跑 postMergeFixups（沒有要救回的紀錄） */
+    contentOnly: FixupImpact;
+    /** (b1) 轉換的這台第一次同步、雲端上還沒有別台的檔案：applySync(remotes = []) */
+    firstSyncAlone: SyncImpact;
+    /** (b2) 第二台加入：它的資料是從雲端這份開始的，第一次同步時雲端只有轉換那台的檔案 */
+    firstSyncSecondDevice: SyncImpact;
+  };
+}
+
+export interface InvariantReport {
+  /** 進行中的任務，所屬計畫在已完成的計畫裡（Q13：fixups 會照 archivePlan 把它收起來） */
+  activeTasksUnderArchivedPlan: number;
+  /** 進行中的任務，所屬計畫哪裡都找不到（fixups 不處理，只供參考） */
+  activeTasksWithMissingPlan: number;
+  /** 跟著計畫收起來的任務，計畫卻在進行中（Q13 反向：fixups 會照 restorePlan 放回進行中） */
+  archivedTasksWithActivePlan: number;
+  /** 已歸檔的任務還是優先任務（isPriority 為真或 priorityOrder 不是 0；A21） */
+  archivedStillPriority: number;
+  priority: {
+    /** 進行中的優先任務數 */
+    activePriorityTasks: number;
+    /** 順位不等於重新編號後的名次（fixups 會改的筆數） */
+    outOfPlace: number;
+    /** 重複的順位（多出來的筆數） */
+    duplicateValues: number;
+    /** 1..n 裡沒有出現的號碼數 */
+    missingNumbers: number;
+    /** 順位不是正整數（沒有、小數、0、負數） */
+    notPositiveInteger: number;
+    /** 進行中、不是優先任務，priorityOrder 卻不是 0（fixups 不處理，只供參考） */
+    nonPriorityWithOrder: number;
+  };
+  /** 目標超過上限的維度數（goalsOverLimit 提示；不刪） */
+  dimensionsOverGoalLimit: number;
+  /** 照現有規則算的重複完成（只有一個來源，應該是 0） */
+  duplicateCompletions: number;
+  /** 一次性任務有完成紀錄卻不是「已完成」（轉換前就有的紀錄，A44 刻意不處理，只供參考） */
+  oneTimeTasksWithHistoryNotCompleted: number;
+}
+
+/** 各種整理改了幾筆紀錄（比較整理前後的內容算出來的，不是重新實作 fixups） */
+export interface FixupCounts {
+  revive: number;
+  oneCopyPerId: number;
+  oneTimeCompletion: number;
+  q13Archive: number;
+  q13Restore: number;
+  a21PriorityClear: number;
+  priorityRenumber: number;
+  /** 不屬於上面任何一種的改動（應該是 0） */
+  other: number;
+}
+
+export interface FixupImpact {
+  /** 內容有沒有被改 */
+  changed: boolean;
+  byKind: FixupCounts;
+  /** 提示的種類 → 則數 */
+  notices: Record<string, number>;
+  /** 整理後的內容再整理一次不會再變 */
+  idempotent: boolean;
+  /** 整理前後各維度累計完成次數都一樣 */
+  completionCountsUnchanged: boolean;
+  lotteryTicketsUnchanged: boolean;
+}
+
+export interface SyncImpact {
+  /** applySync 認為有沒有變動（false：什麼都不用做） */
+  changed: boolean;
+  byKind: FixupCounts;
+  notices: Record<string, number>;
+  /** 同步結果的內容和 (a) 整理後的內容一樣 */
+  contentEqualsContentOnly: boolean;
+  completionCountsUnchanged: boolean;
+  lotteryTicketsUnchanged: boolean;
 }
 
 const utf8Bytes = (s: string) => Buffer.byteLength(s, 'utf-8');
@@ -259,6 +346,235 @@ export function summarizeDiff(before: Record<string, unknown>, after: Record<str
     if (group && seqA.some((k, i) => k !== seqB[i])) entry(group).orderDiffers = true;
   }
   return { topKeys, groups };
+}
+
+// ---------------------------------------------------------------------------
+// A47：第一次同步時 fixups 會不會改到原有的資料
+// ---------------------------------------------------------------------------
+
+type Rec = Record<string, unknown>;
+
+const listOf = (content: Readonly<Rec>, top: string): unknown[] => {
+  const v = content[top];
+  return Array.isArray(v) ? v : [];
+};
+const idsOf = (list: readonly unknown[]) => new Set(list.filter(hasRecordId).map((x) => x.id));
+const hasPriorityMark = (t: Rec) => !!t.isPriority || (typeof t.priorityOrder === 'number' && t.priorityOrder !== 0);
+
+/** 直接數轉換後的內容違反了哪些規則（和 fixups.ts 的判斷條件相同，但不經過它） */
+export function checkInvariants(content: Readonly<Rec>, meta: SyncMetaLocal): InvariantReport {
+  const activePlans = idsOf(listOf(content, 'majorTasks'));
+  const archivedPlans = new Set([...idsOf(listOf(content, 'archivedTasks'))].filter((id) => !activePlans.has(id)));
+  const sub = listOf(content, 'subTasks').filter(isPlainObject);
+  const arch = listOf(content, 'archivedSubTasks').filter(isPlainObject);
+
+  const planOf = (t: Rec) => (typeof t.majorTaskId === 'string' ? t.majorTaskId : null);
+  const priority = sub.filter((t) => !!t.isPriority);
+  const orders = priority.map((t) => t.priorityOrder);
+  const n = priority.length;
+  const ranked = priority
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => {
+      const oa = a.t.priorityOrder;
+      const ob = b.t.priorityOrder;
+      const ha = typeof oa === 'number' && Number.isFinite(oa);
+      const hb = typeof ob === 'number' && Number.isFinite(ob);
+      if (ha && hb) return (oa as number) - (ob as number) || a.i - b.i;
+      if (ha) return -1;
+      if (hb) return 1;
+      return a.i - b.i;
+    });
+  const seen = new Map<unknown, number>();
+  for (const o of orders) seen.set(o, (seen.get(o) ?? 0) + 1);
+  let missingNumbers = 0;
+  for (let k = 1; k <= n; k++) if (!seen.has(k)) missingNumbers += 1;
+
+  // 一次性任務有完成紀錄卻不是「已完成」：不看紀錄是不是轉換後建立的（A44 的條件之外的全部）
+  const withHistory = new Set<string>();
+  for (const h of listOf(content, 'taskHistory')) {
+    if (isPlainObject(h) && typeof h.taskId === 'string' && h.taskId !== '' && !['daily', 'weekly', 'infinite'].includes(h.type as string)) {
+      withHistory.add(h.taskId);
+    }
+  }
+  const oneTimeNotDone = (t: Rec, archived: boolean) =>
+    hasRecordId(t) &&
+    withHistory.has(t.id) &&
+    isOneTimeTask(t as unknown as Pick<SubTask, 'type'>) &&
+    !(archived && t.completed === true && !t.archivedWithPlanId);
+
+  return {
+    activeTasksUnderArchivedPlan: sub.filter((t) => planOf(t) !== null && archivedPlans.has(planOf(t) as string)).length,
+    activeTasksWithMissingPlan: sub.filter((t) => planOf(t) !== null && !activePlans.has(planOf(t) as string) && !archivedPlans.has(planOf(t) as string))
+      .length,
+    archivedTasksWithActivePlan: arch.filter((t) => typeof t.archivedWithPlanId === 'string' && t.archivedWithPlanId !== '' && activePlans.has(t.archivedWithPlanId))
+      .length,
+    archivedStillPriority: arch.filter(hasPriorityMark).length,
+    priority: {
+      activePriorityTasks: n,
+      outOfPlace: ranked.filter(({ t }, rank) => t.priorityOrder !== rank + 1).length,
+      duplicateValues: [...seen.values()].reduce((sum, c) => sum + (c > 1 ? c - 1 : 0), 0),
+      missingNumbers,
+      notPositiveInteger: orders.filter((o) => !(typeof o === 'number' && Number.isInteger(o) && o > 0)).length,
+      nonPriorityWithOrder: sub.filter((t) => !t.isPriority && typeof t.priorityOrder === 'number' && t.priorityOrder !== 0).length,
+    },
+    dimensionsOverGoalLimit: detectGoalsOverLimit(content).length,
+    duplicateCompletions: detectDuplicateCompletions(content, meta, originResolver([meta])).length,
+    oneTimeTasksWithHistoryNotCompleted: sub.filter((t) => oneTimeNotDone(t, false)).length + arch.filter((t) => oneTimeNotDone(t, true)).length,
+  };
+}
+
+/** 每個 id 第一次出現的任務（和 fixups 的「同一個 id 只留一份」同一個規則：進行中的清單優先） */
+function taskPlaces(content: Readonly<Rec>): Map<string, { archived: boolean; rec: Rec }> {
+  const out = new Map<string, { archived: boolean; rec: Rec }>();
+  for (const [top, archived] of [['subTasks', false], ['archivedSubTasks', true]] as const) {
+    for (const t of listOf(content, top)) if (hasRecordId(t) && !out.has(t.id)) out.set(t.id, { archived, rec: t });
+  }
+  return out;
+}
+
+/** 各集合裡「同一個 id 多出來的份數」 */
+function extraCopies(content: Readonly<Rec>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const def of COLLECTION_LIST) {
+    let total = 0;
+    const ids = new Set<string>();
+    for (const p of listPathsOf(def, content)) {
+      const list = listAt(content, p);
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!hasRecordId(item)) continue;
+        total += 1;
+        ids.add(item.id);
+      }
+    }
+    out.set(def.name, total - ids.size);
+  }
+  return out;
+}
+
+/**
+ * 比較整理前後的內容，把每一筆改動歸到 fixups 的某一種整理（fixups.ts 不回報各種的筆數，也不能改它，
+ * 所以從結果反推）。同一筆被好幾種整理改到時只算最主要的那一種（例如放回進行中後又重新編號，算 q13Restore）。
+ */
+export function attributeFixups(before: Readonly<Rec>, after: Readonly<Rec>, revivedKeys: readonly string[]): FixupCounts {
+  const extraBefore = extraCopies(before);
+  const extraAfter = extraCopies(after);
+  const removedCopies = (group: string) => Math.max(0, (extraBefore.get(group) ?? 0) - (extraAfter.get(group) ?? 0));
+  const counts: FixupCounts = {
+    revive: revivedKeys.length,
+    oneCopyPerId: COLLECTION_LIST.reduce((n, def) => n + removedCopies(def.name), 0),
+    oneTimeCompletion: 0,
+    q13Archive: 0,
+    q13Restore: 0,
+    a21PriorityClear: 0,
+    priorityRenumber: 0,
+    other: 0,
+  };
+  const b = taskPlaces(before);
+  const a = taskPlaces(after);
+  for (const [id, x] of b) {
+    const y = a.get(id);
+    if (!y) {
+      counts.other += 1;
+      continue;
+    }
+    if (!x.archived && y.archived) {
+      if (typeof y.rec.archivedWithPlanId === 'string' && y.rec.archivedWithPlanId !== '') counts.q13Archive += 1;
+      else counts.oneTimeCompletion += 1;
+    } else if (x.archived && !y.archived) {
+      counts.q13Restore += 1;
+    } else if (!deepEqual(x.rec, y.rec)) {
+      const keys = new Set([...Object.keys(x.rec), ...Object.keys(y.rec)]);
+      const changedKeys = [...keys].filter((k) => !deepEqual(x.rec[k], y.rec[k]));
+      const onlyPriority = changedKeys.every((k) => k === 'isPriority' || k === 'priorityOrder');
+      if (onlyPriority) {
+        if (x.archived) counts.a21PriorityClear += 1;
+        else counts.priorityRenumber += 1;
+      } else if (x.archived) {
+        counts.oneTimeCompletion += 1;
+      } else {
+        counts.other += 1;
+      }
+    }
+  }
+  // 任務以外的集合：救回的紀錄、去掉的重複份數另外算過，剩下的改動都算 other
+  const revivedSet = new Set(revivedKeys);
+  const ia = indexRecords(before);
+  const ib = indexRecords(after);
+  const onlyBefore = new Map<string, number>();
+  for (const [key, rec] of ia) {
+    if (rec.group === 'task') continue;
+    const o = ib.get(key);
+    if (!o) onlyBefore.set(rec.group, (onlyBefore.get(rec.group) ?? 0) + 1);
+    else if (!deepEqual(rec.record, o.record) || rec.listPath !== o.listPath) counts.other += 1;
+  }
+  for (const [group, n] of onlyBefore) counts.other += Math.max(0, n - removedCopies(group));
+  for (const [key, rec] of ib) if (rec.group !== 'task' && !ia.has(key) && !revivedSet.has(key)) counts.other += 1;
+  return counts;
+}
+
+function noticeCounts(notices: readonly SyncNotice[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const n of notices) out[n.kind] = (out[n.kind] ?? 0) + 1;
+  return out;
+}
+
+function sameUserCounts(before: Readonly<Rec>, after: Readonly<Rec>): { completion: boolean; tickets: boolean } {
+  const b = before as unknown as LifeSyncData;
+  const a = after as unknown as LifeSyncData;
+  return {
+    completion: DIMENSIONS.every((dim) => countIndicatorProgress(b, dim) === countIndicatorProgress(a, dim)),
+    tickets: b.lotteryTickets === a.lotteryTickets,
+  };
+}
+
+/**
+ * A47：轉換後的資料在第一次同步時，fixups 會改掉多少筆。都在記憶體裡算，傳入的物件不改。
+ * @param content 轉換後的內容（convertLegacy 的 content）
+ * @param meta 轉換後的同步資訊
+ */
+export function measureFirstSync(content: Readonly<Rec>, meta: SyncMetaLocal): NonNullable<DryRunReport['fixups']> {
+  const before = syncContentOf(content);
+  const full = (c: Readonly<Rec>) => withLocalOnly(c, content);
+
+  // (a) 只對內容跑
+  const f = postMergeFixups(before, [], meta);
+  const fCounts = sameUserCounts(full(before), full(f.content));
+  const contentOnly: FixupImpact = {
+    changed: f.changed,
+    byKind: attributeFixups(before, f.content, f.revived.map((r) => r.key)),
+    notices: noticeCounts(f.notices),
+    idempotent: !postMergeFixups(f.content, [], meta).changed,
+    completionCountsUnchanged: fCounts.completion,
+    lotteryTicketsUnchanged: fCounts.tickets,
+  };
+
+  const impact = (localMeta: SyncMetaLocal, remotes: CloudDoc[]): SyncImpact => {
+    const clock = createClock({ deviceId: localMeta.deviceId, last: localMeta.clock });
+    const r = applySync({ meta: localMeta, data: content, remotes, clock });
+    const c = sameUserCounts(full(before), full(r.content));
+    return {
+      changed: r.changed,
+      byKind: attributeFixups(before, r.content, r.steps.fixups.revived.map((x) => x.key)),
+      notices: noticeCounts(r.notices),
+      contentEqualsContentOnly: deepEqual(r.content, f.content),
+      completionCountsUnchanged: c.completion,
+      lotteryTicketsUnchanged: c.tickets,
+    };
+  };
+
+  // (b2) 第二台：從雲端這份開始（同一份資料、同一份同步資訊），換成自己的裝置代號、存檔序號從 0 開始
+  let second = newDeviceId();
+  while (second === meta.deviceId) second = newDeviceId();
+  const cloudDoc = { ...meta.base, [SYNC_META_KEY]: toSharedMeta(meta) } as CloudDoc;
+  const secondMeta: SyncMetaLocal = { ...meta, deviceId: second, saveNo: 0 };
+  delete secondMeta.retired;
+
+  return {
+    contentOnly,
+    firstSyncAlone: impact(meta, []),
+    firstSyncSecondDevice: impact(secondMeta, [cloudDoc]),
+  };
 }
 
 function errorCode(err: unknown): string {
@@ -425,6 +741,10 @@ export function runDryRun(sandboxDir: string, options: DryRunOptions = {}): DryR
     smallChangeStamped,
     noChangeStampedNothing: !stampChanges(meta, content, clock).changed && !stampChanges(meta, fullCopy, clock).changed,
   };
+
+  // A47：原有資料違反的規則、第一次同步時 fixups 會改多少筆
+  report.invariants = checkInvariants(syncContentOf(content), meta);
+  report.fixups = measureFirstSync(content, meta);
   return report;
 }
 
