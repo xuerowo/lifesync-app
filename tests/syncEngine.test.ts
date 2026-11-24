@@ -12,6 +12,7 @@ import { canonicalJson } from '../src/sync/canonical.ts';
 import { decodeLsync } from '../src/sync/cloudFile.ts';
 import { parseVersionFileName, selectVersionsToKeep } from '../src/sync/cloudLayout.ts';
 import { convertLegacy } from '../src/sync/convert.ts';
+import { LARGE_UPLOAD_WARN_BYTES, MAX_DEVICE_FILE_BYTES } from '../src/sync/engine.ts';
 import type { SyncOutcome } from '../src/sync/engine.ts';
 import { SYNC_META_KEY } from '../src/sync/format.ts';
 import { createClock } from '../src/sync/hlc.ts';
@@ -304,6 +305,47 @@ describe('different data sets', () => {
     const outcome = await c.engine.resolveDataSetConflict('useLocal');
     expect(outcome).toMatchObject({ status: 'error', step: 'archive', code: 'ARCHIVE_UNVERIFIED' });
     expect(cloudFiles('LifeSync/sync')).toContain(`${a.deviceId}.lsync`);
+  }, T);
+});
+
+describe('file size limits', () => {
+  const placeOversizeFile = (deviceId: string) => {
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
+    fs.writeFileSync(path.join(dir, `${deviceId}.lsync`), Buffer.alloc(MAX_DEVICE_FILE_BYTES + 1));
+  };
+
+  it('an oversize device file is skipped with a notice (not downloaded); everything else still syncs', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2));
+    expectSynced(await b.engine.sync());
+    placeOversizeFile('0123456789ab');
+    b.edit(addNote('note-b', 'B 的筆記'));
+    a.transport.resetCounts();
+    expectSynced(await b.engine.sync());
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.notices).toContainEqual({ kind: 'fileTooLarge', file: '/LifeSync/sync/0123456789ab.lsync', size: MAX_DEVICE_FILE_BYTES + 1, limit: MAX_DEVICE_FILE_BYTES });
+    expect(a.transport.log.some((r) => r.op === 'get' && r.path.includes('0123456789ab'))).toBe(false);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'note-b')).toBe(true);
+  }, T);
+
+  it('a device that has not converted yet does not convert or join while a cloud file is too large to read', async () => {
+    placeOversizeFile('0123456789ab');
+    const a = device(smallData(1));
+    const outcome = await a.engine.sync();
+    expect(outcome).toMatchObject({ status: 'blocked', reason: 'cloudUnreadable' });
+    expect(outcome.notices.some((n) => n.kind === 'fileTooLarge')).toBe(true);
+    expect(a.session).toBeNull();
+  }, T);
+
+  it('warns before this device uploads a file past the warning size', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    a.edit((d) => ({ ...d, notes: [...d.notes, { id: 'huge', title: '很大的筆記', content: 'x'.repeat(LARGE_UPLOAD_WARN_BYTES), createdAt: '2026-11-20T00:00:00.000Z' }] }));
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.stats.uploaded).toBe(true);
+    expect(outcome.notices).toContainEqual(expect.objectContaining({ kind: 'uploadLarge', limit: MAX_DEVICE_FILE_BYTES }));
   }, T);
 });
 

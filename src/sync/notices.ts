@@ -34,7 +34,11 @@ export type SyncNotice =
   /** 雲端上有另一組資料（dataSetId 不同），沒有合併，要用戶選 */
   | { kind: 'differentDataSet'; file: string; dataSetId: DataSetId }
   /** 偵測到資料檔被複製或退回舊版，這台換了新的裝置代號 */
-  | { kind: 'regressionRotated'; oldDeviceId: DeviceId; newDeviceId: DeviceId; reason: string };
+  | { kind: 'regressionRotated'; oldDeviceId: DeviceId; newDeviceId: DeviceId; reason: string }
+  /** 雲端上某台裝置的檔超過下載上限（engine.ts 的 MAX_DEVICE_FILE_BYTES），這次跳過；size 是清單上的大小（不知道時 null） */
+  | { kind: 'fileTooLarge'; file: string; size: number | null; limit: number }
+  /** 這台上傳的檔已經很大（超過 LARGE_UPLOAD_WARN_BYTES），再大下去其他裝置會讀不到 */
+  | { kind: 'uploadLarge'; size: number; limit: number };
 
 export type SyncNoticeKind = SyncNotice['kind'];
 

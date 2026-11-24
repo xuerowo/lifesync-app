@@ -309,6 +309,15 @@ export interface SyncEngine {
 
 const NETWORK_CODES = new Set(['NETWORK', 'TIMEOUT']);
 
+/**
+ * 裝置檔（.lsync）下載的上限：比這大的檔跳過並提示，不讓一個異常變大的檔擋住整個同步。
+ * 32 MB 是 Android WebDAV 外掛下載到記憶體的上限（WebDavPlugin.kt 的 MAX_TEXT_BYTES_LIMIT），兩邊用同一個值。
+ * 正常的資料檔約 1 MB（第 1 階段計畫修訂 A34）。
+ */
+export const MAX_DEVICE_FILE_BYTES = 32 * 1024 * 1024;
+/** 這台要上傳的檔超過這個大小就提醒（還沒到別台讀不到的上限） */
+export const LARGE_UPLOAD_WARN_BYTES = 16 * 1024 * 1024;
+
 /** 整份還原前的同步沒有成功：不還原（錯誤碼與給用戶看的說明） */
 export const RESTORE_NEEDS_SYNC = 'RESTORE_NEEDS_SYNC';
 export const RESTORE_NEEDS_SYNC_MESSAGE = '要先連上雲端同步成功才能還原，不然另一台的變動之後又會跑回來。請確認網路後再試。';
@@ -463,7 +472,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       stats.unchanged += 1;
       return cached;
     }
-    const got = await transport.get(entry.path);
+    const got = await transport.get(entry.path, { maxBytes: MAX_DEVICE_FILE_BYTES });
     stats.downloaded += 1;
     let header: LsyncHeader | null = null;
     let headerError: string | null = null;
@@ -528,13 +537,27 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     return listing.items;
   }
 
-  /** 清單上的裝置檔（<12 位十六進位>.lsync），下載、讀檔頭 */
-  async function fetchDeviceFiles(items: readonly SyncEntry[], stats: SyncStats): Promise<DeviceFile[]> {
+  /**
+   * 清單上的裝置檔（<12 位十六進位>.lsync），下載、讀檔頭。
+   * 超過下載上限的檔跳過（加一則 fileTooLarge 提示，記在 tooLarge 裡），不擋住其他檔
+   */
+  async function fetchDeviceFiles(items: readonly SyncEntry[], stats: SyncStats, notices: SyncNotice[], tooLarge: string[] = []): Promise<DeviceFile[]> {
     const out: DeviceFile[] = [];
     for (const entry of items) {
       if (entry.isDir) continue;
       const parsed = parseSyncDirName(entry.name);
       if (!parsed || parsed.kind !== 'device') continue;
+      const skipLarge = () => {
+        cache.delete(entry.path);
+        tooLarge.push(entry.path);
+        if (!notices.some((n) => n.kind === 'fileTooLarge' && n.file === entry.path)) {
+          notices.push({ kind: 'fileTooLarge', file: entry.path, size: entry.size, limit: MAX_DEVICE_FILE_BYTES });
+        }
+      };
+      if (entry.size !== null && entry.size > MAX_DEVICE_FILE_BYTES) {
+        skipLarge();
+        continue;
+      }
       let file: CachedFile;
       try {
         file = await fetchFile(entry, stats);
@@ -542,6 +565,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         // 列出之後才被刪掉（例如另一台選了「用這台的」把它移到 versions/）：當成不在
         if (codeOf(error) === 'NOT_FOUND') {
           cache.delete(entry.path);
+          continue;
+        }
+        if (codeOf(error) === 'TOO_LARGE') {
+          skipLarge();
           continue;
         }
         throw new StepError('get', error);
@@ -611,8 +638,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     existing: CachedFile | null,
     password: string,
     stats: SyncStats,
+    notices: SyncNotice[],
   ): Promise<void> {
     const bytes = await encodeLsync(doc, password);
+    if (bytes.byteLength > LARGE_UPLOAD_WARN_BYTES) notices.push({ kind: 'uploadLarge', size: bytes.byteLength, limit: MAX_DEVICE_FILE_BYTES });
     const hash = await sha256Hex(bytes);
     let versionNames: string[] | null = null;
     if (existing) {
@@ -687,7 +716,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const local = host.getLocal();
     if (local.kind !== 'unconverted') return local.kind === 'active' ? activeSync(items, notices, stats) : { status: 'blocked', reason: 'localUnavailable', notices, stats };
     const basis = local.data;
-    const files = await fetchDeviceFiles(items, stats);
+    const tooLarge: string[] = [];
+    const files = await fetchDeviceFiles(items, stats, notices, tooLarge);
+    // 加入要每個檔都讀得到（A48）；讀不到的檔也不能當成「雲端沒有檔」而轉換
+    if (tooLarge.length > 0) return { status: 'blocked', reason: 'cloudUnreadable', notices, stats };
     let request: AdoptRequest;
 
     if (files.length === 0) {
@@ -776,7 +808,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const dataSetId = session.head.dataSetId;
     // 這台以前放棄的組留下的檔（選「用雲端的」時沒清掉的）：不合併、也不當成另一組資料
     const abandoned = await abandonedSetsOf(dataSetId);
-    const files = (await fetchDeviceFiles(items, stats)).filter((f) => !(f.file.header && abandoned.has(f.file.header.dataSetId)));
+    const files = (await fetchDeviceFiles(items, stats, notices)).filter((f) => !(f.file.header && abandoned.has(f.file.header.dataSetId)));
     const password = await options.password();
 
     // 另一組資料：整次擋下（不上傳，免得雲端變成兩組混在一起），等用戶選
@@ -885,7 +917,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       const ownDoc = (await decodeFile(own.file, password)).doc;
       needUpload = !ownDoc || !deepEqual(ownDoc, doc);
     }
-    if (needUpload) await uploadDeviceFile(myId, committed.retired ?? [], doc, own?.file ?? null, password, stats);
+    if (needUpload) await uploadDeviceFile(myId, committed.retired ?? [], doc, own?.file ?? null, password, stats, notices);
 
     await uploadPendingSavepoints(stats);
     return { status: 'synced', changed, notices, stats, ...(rotated ? { rotated } : {}) };
@@ -983,7 +1015,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   /** 雲端上不屬於 keep 這組的裝置檔：先複製一份到 versions/（確認複製好了），再刪掉 */
   async function archiveOtherSets(keep: DataSetId, stats: SyncStats, notices: SyncNotice[]): Promise<void> {
-    const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
+    const files = await fetchDeviceFiles(await listSyncDir(notices), stats, notices);
     const versionNames = await step('listVersions', async () => (await listOrCreate(VERSIONS_DIR)).map((e) => e.name));
     for (const f of files) {
       if (!f.file.header || f.file.header.dataSetId === keep) continue;
@@ -1016,7 +1048,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       }
       // 這台以前放棄的組留下的檔不算「雲端那組」（只是沒清掉的舊檔）
       const abandoned = await abandonedSetsOf(mySet);
-      const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
+      const tooLarge: string[] = [];
+      const files = await fetchDeviceFiles(await listSyncDir(notices), stats, notices, tooLarge);
+      if (tooLarge.length > 0) return { status: 'blocked', reason: 'cloudUnreadable', notices, stats };
       const others = files.filter((f) => f.file.header && f.file.header.dataSetId !== mySet && !abandoned.has(f.file.header.dataSetId));
       if (others.length === 0) return { status: 'synced', changed: false, notices, stats };
       const blocked = await checkJoinable(others, notices);
