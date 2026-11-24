@@ -1,0 +1,807 @@
+// 電腦版的新同步（第 9 部分，階段 1 只在沙盒加 --new-sync 時打開）：畫面這一側的控制器。
+//
+// 新同步沒開時（一般安裝版、沒加 --new-sync 的沙盒）：getDesktopSync() 回 null，
+// AppDataContext 完全照原本的方式讀檔、存檔（fetchAppData、persistData），這個檔的其他東西都不會用到。
+//
+// 打開時，這裡負責（設計見第 1 階段計畫草稿「Desktop integration」、第 1 階段計畫修訂）：
+// - 開檔：SyncSession.fromLoaded；要換裝置代號時，先把新代號寫進本機身分檔，才回報讀檔成功（A33）
+// - 畫面資料的「真相」放在這裡（screen）：每次改資料都同步算出結果、經過 session.derive 登記（A1、A32），
+//   再把結果（值，不是函式）交給 React。這樣同步結果「只在畫面資料還是 basis 時才裝進去」的判斷是精確的，
+//   不受 React 延後處理更新、StrictMode 重跑更新函式的影響
+// - 存檔排隊（一次一個）：身分檔存檔號碼先加一（A4）→ prepareSave → 寫資料檔 → 成功而且沒被取代才 commit
+// - 同步引擎（src/sync/engine.ts）要的 host、身分檔、雲端（測試用設定，只准本機假雲端）、本機存檔點
+// - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒）
+// - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步 → 快照 → 換上 → 存檔 → 同步
+// 控制器不放在 React 裡面（整個 App 只有一個），StrictMode 重跑 effect 也不會多建一份。
+
+import { createElectronBackend } from './appData.ts';
+import type { AppLoadResult } from './appData.ts';
+import { createElectronSyncTransport } from './electronSyncTransport.ts';
+import type { SyncTransport } from './syncTransport.ts';
+import { saveResultError } from '../domain/saveRetry.ts';
+import { FORMAT_TOO_NEW_LOAD_WARNING, INVALID_SYNC_META_WARNING } from '../domain/newSyncText.ts';
+import { isImportableData, mergeIncomingData } from '../shared/cloudSecrets.ts';
+import type { SyncDavConnection } from '../shared/syncDav.ts';
+import type { SyncDeviceIdentity, SyncIdentityFailure } from '../shared/syncIdentity.ts';
+import { createSyncEngine } from '../sync/engine.ts';
+import type {
+  AdoptRequest,
+  CreateSavepointResult,
+  DeleteSavepointResult,
+  EngineIdentity,
+  LocalState,
+  RestorePointList,
+  SyncEngine,
+  SyncEngineHost,
+  SyncOutcome,
+} from '../sync/engine.ts';
+import type { ApplySyncResult } from '../sync/applySync.ts';
+import { readSyncFormat } from '../sync/format.ts';
+import { withLocalOnly } from '../sync/index.ts';
+import type { DeviceId, SyncMetaLocal } from '../sync/model.ts';
+import type { SyncNotice } from '../sync/notices.ts';
+import type { LegacyRestorePointSource, RestorePoint, SavepointLocalStore } from '../sync/savepoints.ts';
+import { SyncSession, SyncSessionError, rotateMeta } from '../sync/session.ts';
+import type { SessionOptions } from '../sync/session.ts';
+import type { LifeSyncData } from '../types/data.ts';
+import type { ElectronAPI, SnapshotResult } from '../types/electronApi.ts';
+import { decryptData } from '../utils/crypto.ts';
+
+/** 控制器用到的 electronAPI（測試可以給假的） */
+export type DesktopSyncApi = Pick<
+  ElectronAPI,
+  | 'getData'
+  | 'saveData'
+  | 'saveDataSync'
+  | 'snapshotData'
+  | 'syncDav'
+  | 'syncIdentityGet'
+  | 'syncIdentityBump'
+  | 'syncIdentityBumpSync'
+  | 'syncIdentityUpdate'
+  | 'syncIdentityRotate'
+  | 'syncTestConfigGet'
+  | 'syncSavepointLocal'
+  | 'onSyncBeforeClose'
+  | 'syncCloseReady'
+  | 'cloudDownload'
+>;
+
+/** 加事件監聽的對象（window、document；測試給假的） */
+interface EventTargetLike {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+interface DocumentLike extends EventTargetLike {
+  visibilityState?: string;
+}
+
+interface TimerApi {
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (id: unknown) => void;
+}
+
+export interface DesktopSyncDeps {
+  api: DesktopSyncApi;
+  /** 預設 createElectronSyncTransport（經過主程序；主程序只准本機假雲端） */
+  createTransport?: (connection: SyncDavConnection) => SyncTransport;
+  timers?: TimerApi;
+  now?: () => number;
+  /** 視窗焦點事件（預設 window；沒有時不裝） */
+  windowTarget?: EventTargetLike | null;
+  /** 切回視窗事件（預設 document；沒有時不裝） */
+  documentTarget?: DocumentLike | null;
+  /** SyncSession 的時間、裝置代號產生器（測試用） */
+  sessionOptions?: SessionOptions;
+  /** 最後一次修改後幾毫秒同步（預設 30 秒） */
+  idleSyncMs?: number;
+  /** 關窗前最多等幾毫秒（預設 3.5 秒；主程序 4 秒後一定關） */
+  closeWaitMs?: number;
+  /** 視窗焦點觸發的同步，最少間隔幾毫秒（預設 10 秒） */
+  focusMinIntervalMs?: number;
+}
+
+/** 畫面（AppDataContext）提供給控制器的東西 */
+export interface DesktopSyncView {
+  /** 把資料交給 React（setData 的值版本）；控制器已經算好、登記好 */
+  render(data: LifeSyncData): void;
+  /** 還在等的存檔（0.5 秒延遲那個）現在存，存完或失敗才回來 */
+  flushPending(): Promise<void>;
+  /** 照常存一次檔（經過畫面的存檔流程：失敗會顯示紅色提示並自動重試）；force：內容相同也存 */
+  saveNow(data: LifeSyncData, force?: boolean): Promise<void>;
+}
+
+export type DesktopSyncMode = 'loading' | 'unconverted' | 'active' | 'unavailable';
+
+/** 給畫面顯示的狀態（每次變動都換一個新物件，給 useSyncExternalStore 用） */
+export interface DesktopSyncStatus {
+  mode: DesktopSyncMode;
+  /** unavailable 的原因：formatTooNew、invalidMeta、loadFailed */
+  unavailableReason: string | null;
+  /** 正在同步（含排隊中的） */
+  syncing: boolean;
+  lastOutcome: SyncOutcome | null;
+  lastOutcomeAt: number | null;
+  lastSuccessAt: number | null;
+  /** 最近一次同步的提醒 */
+  notices: SyncNotice[];
+  /** 雲端有另一組資料，等用戶選 */
+  conflict: boolean;
+  /** 測試用雲端設定讀不到時的原因 */
+  configError: string | null;
+  deviceId: string | null;
+  /** 開檔時的提醒（格式太新等） */
+  loadWarning: string | null;
+}
+
+/** 讀檔的結果：畫面照常處理 result；needsSave 時要馬上存一次（開檔時補蓋了戳記、或換了裝置代號） */
+export interface DesktopLoadResult {
+  result: AppLoadResult;
+  needsSave: boolean;
+  warning: string | null;
+}
+
+/** 整份還原的第一步（同步 → 存好 → 快照）的結果 */
+export type WholeRestoreBegin = { ok: true; snapshotPath: string | null } | { ok: false; error: string; code?: string };
+
+export interface DesktopSync {
+  getStatus(): DesktopSyncStatus;
+  subscribe(listener: () => void): () => void;
+  /** 畫面接上控制器（StrictMode 重跑時再呼叫一次也沒關係）；也在這時接上關窗前的同步 */
+  attach(view: DesktopSyncView): void;
+  /** 讀檔（同時只讀一次；StrictMode 重跑時拿到同一個結果） */
+  load(): Promise<DesktopLoadResult>;
+  /** 用已經讀到的結果開檔（讀檔失敗畫面上的「載入最近一次自動備份」） */
+  loadFrom(result: AppLoadResult): Promise<DesktopLoadResult>;
+  /** 讀檔成功、畫面換上資料之後呼叫：裝上自動同步的時機，並同步第一次（只做一次） */
+  start(): void;
+  /** 目前畫面上的資料（還沒讀完是 null） */
+  currentData(): LifeSyncData | null;
+  /** 讀完檔了（之後畫面的 setData 都要經過 apply） */
+  isLoaded(): boolean;
+  /** 畫面改資料（setData、updateData 都經過這裡） */
+  apply(action: LifeSyncData | ((prev: LifeSyncData) => LifeSyncData)): void;
+  /** 存檔（排隊）：回傳 true＝寫了；false＝這份已經不是畫面上的資料，略過（較新的會自己存）。失敗時丟錯 */
+  save(data: LifeSyncData): Promise<boolean>;
+  /** 關窗、重新整理前的同步存檔；回傳有沒有寫成功 */
+  saveSync(data: LifeSyncData): boolean;
+  /** 畫面資料變了（AppDataContext 的 effect 呼叫）：最後一次修改後 30 秒同步 */
+  noteChange(data: LifeSyncData): void;
+  /** 同步一次（還沒讀完、不能同步、沒有雲端設定時回 null） */
+  syncNow(trigger?: string): Promise<SyncOutcome | null>;
+  resolveConflict(choice: 'useCloud' | 'useLocal'): Promise<SyncOutcome | null>;
+  createSavepoint(options: { name?: string | null; replace?: string }): Promise<CreateSavepointResult | null>;
+  listRestorePoints(): Promise<RestorePointList | null>;
+  deleteSavepoint(id: string): Promise<DeleteSavepointResult | null>;
+  /** 讀回存檔點、舊版或舊的雲端備份（整份還原） */
+  restorePoint(point: RestorePoint): Promise<WholeRestoreBegin>;
+  /** 整份還原的第一步：先同步、存好，再拍快照（失敗就不可還原） */
+  beginWholeRestore(reason: string): Promise<WholeRestoreBegin>;
+  /** 整份還原的第二步：換上內容（雲端設定保留這台的）、存檔、同步 */
+  finishWholeRestore(content: unknown): Promise<void>;
+  /** 同步引擎的 host（測試直接呼叫用） */
+  readonly engineHost: SyncEngineHost;
+}
+
+const DEFAULT_IDLE_SYNC_MS = 30_000;
+const DEFAULT_CLOSE_WAIT_MS = 3_500;
+const DEFAULT_FOCUS_MIN_INTERVAL_MS = 10_000;
+
+/** 舊的整份雲端備份的檔名（設定頁「上傳到雲端」用的） */
+const LEGACY_BACKUP_FILE = 'lifesync_backup_e2ee.dat';
+
+const defaultTimers: TimerApi = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+
+const codedError = (code: string, message: string) => Object.assign(new Error(message), { code });
+
+const identityError = (failure: SyncIdentityFailure) => codedError('SYNC_IDENTITY_ERROR', failure.error || '讀不到這台的同步身分檔');
+
+/** 一次只做一件（存檔排隊） */
+function createQueue() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = tail.then(fn, fn);
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+}
+
+type Mode =
+  | { kind: 'loading' }
+  | { kind: 'unconverted' }
+  | { kind: 'active'; session: SyncSession }
+  | { kind: 'unavailable'; reason: 'formatTooNew' | 'invalidMeta' | 'loadFailed' };
+
+/** 經過 IPC 的本機存檔點資料夾 */
+function ipcSavepointStore(api: DesktopSyncApi): SavepointLocalStore {
+  const call = async (request: Parameters<DesktopSyncApi['syncSavepointLocal']>[0]) => {
+    const res = await api.syncSavepointLocal(request);
+    if (!res || res.ok !== true) throw codedError(res?.code ?? 'SAVEPOINT_STORE_ERROR', res?.error ?? '本機存檔點讀寫失敗');
+    return res;
+  };
+  return {
+    list: async () => (await call({ op: 'list' })).entries ?? [],
+    read: async (name) => (await call({ op: 'read', name })).bytes ?? null,
+    write: async (name, bytes, pending) => {
+      await call({ op: 'write', name, bytes, pending });
+    },
+    setPending: async (name, pending) => {
+      await call({ op: 'setPending', name, pending });
+    },
+    delete: async (name) => {
+      await call({ op: 'delete', name });
+    },
+  };
+}
+
+export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
+  const { api } = deps;
+  const timers = deps.timers ?? defaultTimers;
+  const now = deps.now ?? Date.now;
+  const idleSyncMs = deps.idleSyncMs ?? DEFAULT_IDLE_SYNC_MS;
+  const closeWaitMs = deps.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS;
+  const focusMinIntervalMs = deps.focusMinIntervalMs ?? DEFAULT_FOCUS_MIN_INTERVAL_MS;
+  const windowTarget = deps.windowTarget !== undefined ? deps.windowTarget : typeof window !== 'undefined' ? window : null;
+  const documentTarget = deps.documentTarget !== undefined ? deps.documentTarget : typeof document !== 'undefined' ? document : null;
+  const createTransport = deps.createTransport ?? ((connection: SyncDavConnection) => createElectronSyncTransport(connection, api));
+  const backend = createElectronBackend(api);
+  const enqueue = createQueue();
+
+  let mode: Mode = { kind: 'loading' };
+  let screen: LifeSyncData | null = null;
+  // 讀檔、同步換上的資料物件：不算用戶的修改，不觸發「30 秒後同步」
+  const quiet = new WeakSet<object>();
+  let view: DesktopSyncView | null = null;
+  let lastSaveFailed = false;
+  let loading: Promise<DesktopLoadResult> | null = null;
+  let started = false;
+  let closeHooked = false;
+  let idleTimer: unknown = null;
+  let lastAutoSyncAt = -Infinity;
+  let syncingCount = 0;
+  let engine: Promise<SyncEngine | null> | null = null;
+  let deviceId: string | null = null;
+
+  let status: DesktopSyncStatus = {
+    mode: 'loading',
+    unavailableReason: null,
+    syncing: false,
+    lastOutcome: null,
+    lastOutcomeAt: null,
+    lastSuccessAt: null,
+    notices: [],
+    conflict: false,
+    configError: null,
+    deviceId: null,
+    loadWarning: null,
+  };
+  const listeners = new Set<() => void>();
+  const publish = (patch: Partial<DesktopSyncStatus> = {}) => {
+    status = {
+      ...status,
+      ...patch,
+      mode: mode.kind,
+      unavailableReason: mode.kind === 'unavailable' ? mode.reason : null,
+      syncing: syncingCount > 0,
+      deviceId: mode.kind === 'active' ? mode.session.deviceId : deviceId,
+    };
+    for (const l of [...listeners]) l();
+  };
+
+  /** 換上畫面資料（讀檔、同步的結果）：不算用戶的修改 */
+  const showQuietly = (data: LifeSyncData) => {
+    quiet.add(data);
+    screen = data;
+    view?.render(data);
+  };
+
+  // ── 讀檔 ──
+
+  const adoptLoaded = async (result: AppLoadResult, identity: SyncDeviceIdentity): Promise<DesktopLoadResult> => {
+    deviceId = identity.deviceId;
+    if (!result.ok) {
+      mode = { kind: 'unavailable', reason: 'loadFailed' };
+      publish();
+      return { result, needsSave: false, warning: null };
+    }
+    const raw = result.data;
+    const fmt = readSyncFormat(raw);
+    if (!fmt.present) {
+      mode = { kind: 'unconverted' };
+      quiet.add(raw);
+      screen = raw;
+      publish({ loadWarning: null });
+      return { result, needsSave: false, warning: null };
+    }
+    const loaded = SyncSession.fromLoaded(raw, { deviceId: identity.deviceId, saveNo: identity.saveNumber }, deps.sessionOptions);
+    if (loaded.status !== 'active') {
+      // 格式太新（存檔會被主程序拒絕）、同步資訊壞了：資料照常顯示（不含 _sync），這次不同步
+      const warning = loaded.status === 'formatTooNew' ? FORMAT_TOO_NEW_LOAD_WARNING : loaded.status === 'invalidMeta' ? INVALID_SYNC_META_WARNING : null;
+      mode = { kind: 'unavailable', reason: loaded.status === 'formatTooNew' ? 'formatTooNew' : 'invalidMeta' };
+      quiet.add(loaded.data);
+      screen = loaded.data;
+      publish({ loadWarning: warning });
+      return { result: { ...result, data: loaded.data }, needsSave: false, warning };
+    }
+    if (loaded.rotation) {
+      // A33：新的代號先寫進身分檔，才可以寫第一次檔
+      const rotated = await api.syncIdentityRotate(loaded.rotation.newDeviceId);
+      if (!rotated || rotated.ok !== true) {
+        mode = { kind: 'unavailable', reason: 'loadFailed' };
+        screen = null;
+        publish();
+        const error = rotated && rotated.ok === false ? rotated.error : '寫不進這台的同步身分檔';
+        return { result: { ok: false, code: 'SYNC_IDENTITY_ERROR', error: `新同步的裝置身分換不過去：${error}` }, needsSave: false, warning: null };
+      }
+      deviceId = rotated.identity.deviceId;
+    }
+    mode = { kind: 'active', session: loaded.session };
+    quiet.add(loaded.data);
+    screen = loaded.data;
+    publish({ loadWarning: null });
+    return {
+      result: { ...result, data: loaded.data },
+      needsSave: loaded.loadChanged || loaded.rotation !== null,
+      warning: null,
+    };
+  };
+
+  const loadWith = (fetchResult: () => Promise<AppLoadResult>): Promise<DesktopLoadResult> => {
+    if (loading) return loading;
+    const run = (async (): Promise<DesktopLoadResult> => {
+      mode = { kind: 'loading' };
+      screen = null;
+      publish();
+      let identityRes;
+      try {
+        identityRes = await api.syncIdentityGet();
+      } catch (error) {
+        identityRes = { ok: false as const, code: 'IDENTITY_ERROR' as const, error: (error as Error)?.message ?? String(error) };
+      }
+      if (!identityRes || identityRes.ok !== true) {
+        mode = { kind: 'unavailable', reason: 'loadFailed' };
+        publish();
+        const err = identityError(identityRes ?? { ok: false, code: 'IDENTITY_ERROR', error: '' });
+        return { result: { ok: false, code: err.code, error: `讀不到新同步的裝置身分檔：${err.message}` }, needsSave: false, warning: null };
+      }
+      return adoptLoaded(await fetchResult(), identityRes.identity);
+    })();
+    loading = run;
+    void run.finally(() => {
+      if (loading === run) loading = null;
+    });
+    return run;
+  };
+
+  // ── 存檔 ──
+
+  const save = (target: LifeSyncData): Promise<boolean> =>
+    enqueue(async () => {
+      if (mode.kind !== 'active') {
+        // 還沒轉換（或不能同步）：和原本一樣整份寫進去。也排在同一個隊伍裡，免得轉換後才寫到舊的
+        try {
+          await backend.save(target);
+        } catch (error) {
+          if (target === screen) lastSaveFailed = true;
+          throw error;
+        }
+        if (target === screen) lastSaveFailed = false;
+        return true;
+      }
+      let session = mode.session;
+      if (!session.isCurrent(target)) {
+        if (target !== screen) return false;
+        throw codedError('SYNC_DATA_NOT_TRACKED', '畫面上的資料沒有登記在同步狀態裡，先不存檔');
+      }
+      const bump = await api.syncIdentityBump();
+      if (!bump || bump.ok !== true) {
+        lastSaveFailed = true;
+        throw identityError(bump && bump.ok === false ? bump : { ok: false, code: 'IDENTITY_ERROR', error: '' });
+      }
+      // 等身分檔的期間，同步可能已經換上新的一代（或換了 session）：這份就不是要存的了
+      if (mode.kind !== 'active') return false;
+      session = mode.session;
+      let prepared;
+      try {
+        prepared = session.prepareSave(target, bump.saveNumber);
+      } catch (error) {
+        if (error instanceof SyncSessionError && target !== screen) return false;
+        throw error;
+      }
+      let res;
+      try {
+        res = await api.saveData(prepared.payload as unknown as LifeSyncData);
+      } catch (error) {
+        lastSaveFailed = true;
+        throw error;
+      }
+      const err = saveResultError(res);
+      if (err) {
+        lastSaveFailed = true;
+        throw err;
+      }
+      if (res.success && !res.superseded) session.commit(prepared.seq);
+      lastSaveFailed = false;
+      return true;
+    });
+
+  const saveSync = (target: LifeSyncData): boolean => {
+    if (mode.kind !== 'active') {
+      const res = api.saveDataSync(target);
+      return Boolean(res?.success);
+    }
+    const session = mode.session;
+    if (!session.isCurrent(target)) return false;
+    const bump = api.syncIdentityBumpSync();
+    if (!bump || bump.ok !== true) return false;
+    const prepared = session.prepareSave(target, bump.saveNumber);
+    const res = api.saveDataSync(prepared.payload as unknown as LifeSyncData);
+    if (!res?.success) return false;
+    session.commit(prepared.seq);
+    return true;
+  };
+
+  const flushSave = async () => {
+    await view?.flushPending();
+    // 排在前面的存檔都做完
+    await enqueue(async () => undefined);
+  };
+
+  /** 經過畫面的存檔流程存一次（畫面還沒接上時直接存） */
+  const saveThroughView = async (data: LifeSyncData) => {
+    if (view) await view.saveNow(data, true);
+    else await save(data);
+  };
+
+  // ── 同步引擎要的東西 ──
+
+  const engineIdentity: EngineIdentity = {
+    get: async () => {
+      const res = await api.syncIdentityGet();
+      if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
+      deviceId = res.identity.deviceId;
+      return res.identity;
+    },
+    update: async (patch) => {
+      const res = await api.syncIdentityUpdate(patch);
+      if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
+      return res.identity;
+    },
+    rotate: async () => {
+      const res = await api.syncIdentityRotate();
+      if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
+      deviceId = res.identity.deviceId;
+      return { identity: res.identity, previousDeviceId: res.previousDeviceId };
+    },
+  };
+
+  const engineHost: SyncEngineHost = {
+    flushSave,
+    getLocal: (): LocalState => {
+      if (!screen) return { kind: 'unavailable', reason: 'notLoaded' };
+      if (mode.kind === 'active') return { kind: 'active', session: mode.session, data: screen };
+      if (mode.kind === 'unconverted') return { kind: 'unconverted', data: screen };
+      return { kind: 'unavailable', reason: mode.kind === 'unavailable' ? mode.reason : 'notLoaded' };
+    },
+    adopt: async (request: AdoptRequest) => {
+      if (!screen || screen !== request.basis) return 'stale';
+      if (request.kind === 'join') {
+        // 這台的資料要整個換成雲端那組：先存好、拍快照，萬一要找回來
+        await flushSave();
+        let snap: SnapshotResult | null = null;
+        try {
+          snap = await api.snapshotData({ reason: 'before-sync-join' });
+        } catch {
+          snap = null;
+        }
+        if (!snap || !snap.success) return 'declined';
+        if (screen !== request.basis) return 'stale';
+      }
+      const begun = SyncSession.start(request.content, request.meta, deps.sessionOptions);
+      mode = { kind: 'active', session: begun.session };
+      showQuietly(begun.data);
+      publish();
+      await saveThroughView(begun.data);
+      return 'adopted';
+    },
+    install: async (basis: object, result: ApplySyncResult) => {
+      if (mode.kind !== 'active' || !screen || screen !== basis) return false;
+      const next = mode.session.install(withLocalOnly(result.content, basis as Record<string, unknown>), result.meta) as unknown as LifeSyncData;
+      showQuietly(next);
+      await saveThroughView(next);
+      return true;
+    },
+    rotateSession: async (newDeviceId: DeviceId) => {
+      if (mode.kind !== 'active' || !screen) throw codedError('SYNC_NOT_ACTIVE', 'no active session to rotate');
+      const begun = SyncSession.start(screen, rotateMeta(mode.session.head, newDeviceId), deps.sessionOptions);
+      mode = { kind: 'active', session: begun.session };
+      if (begun.data !== screen) showQuietly(begun.data);
+      publish();
+      await saveThroughView(begun.data);
+    },
+    waitForCommit: async (): Promise<SyncMetaLocal | null> => {
+      await flushSave();
+      if (lastSaveFailed || mode.kind !== 'active') return null;
+      return mode.session.committedState.meta;
+    },
+  };
+
+  /** 舊的整份雲端備份（只在這台的設定頁填了雲端網址和主密碼時才列出） */
+  const legacyRestorePoints = async (): Promise<LegacyRestorePointSource[]> => {
+    const config = screen?.cloudConfig;
+    if (!config?.url || !config.masterPassword) return [];
+    return [
+      {
+        id: 'legacy-cloud-backup',
+        label: '舊的整份雲端備份（設定頁「上傳到雲端」存的那份）',
+        time: null,
+        load: async () => {
+          const res = await api.cloudDownload({ config, fileName: LEGACY_BACKUP_FILE });
+          if (!res.success) throw codedError('LEGACY_DOWNLOAD_FAILED', res.error);
+          const parsed: unknown = JSON.parse(await decryptData(res.data, config.masterPassword));
+          if (!isImportableData(parsed)) throw codedError('LEGACY_NOT_LIFESYNC', '雲端上的舊備份不是 LifeSync 的資料');
+          return parsed;
+        },
+      },
+    ];
+  };
+
+  const getEngine = (): Promise<SyncEngine | null> => {
+    if (engine) return engine;
+    const made = (async (): Promise<SyncEngine | null> => {
+      let res;
+      try {
+        res = await api.syncTestConfigGet();
+      } catch (error) {
+        res = { ok: false as const, code: 'BAD_TEST_CONFIG' as const, error: (error as Error)?.message ?? String(error) };
+      }
+      if (!res || res.ok !== true) {
+        publish({ configError: res?.error || '讀不到測試用的雲端設定' });
+        return null;
+      }
+      const { url, username, password, masterPassword } = res.config;
+      publish({ configError: null });
+      return createSyncEngine({
+        transport: createTransport({ url, username, password }),
+        identity: engineIdentity,
+        host: engineHost,
+        password: () => masterPassword,
+        now,
+        savepoints: ipcSavepointStore(api),
+        legacyRestorePoints,
+      });
+    })();
+    engine = made;
+    // 設定讀不到時，下次再試
+    void made.then((e) => {
+      if (!e && engine === made) engine = null;
+    });
+    return made;
+  };
+
+  const record = (outcome: SyncOutcome) => {
+    const at = now();
+    publish({
+      lastOutcome: outcome,
+      lastOutcomeAt: at,
+      lastSuccessAt: outcome.status === 'synced' ? at : status.lastSuccessAt,
+      notices: outcome.notices,
+      conflict: outcome.status === 'blocked' && outcome.reason === 'differentDataSet',
+    });
+  };
+
+  /** 跑一件會同步的事：顯示「同步中」，結束時記下結果 */
+  const running = async <T>(fn: (e: SyncEngine) => Promise<T>, outcomeOf: (r: T) => SyncOutcome | null): Promise<T | null> => {
+    if (!screen || mode.kind === 'loading' || mode.kind === 'unavailable') return null;
+    const e = await getEngine();
+    if (!e) return null;
+    syncingCount += 1;
+    publish();
+    try {
+      const r = await fn(e);
+      const outcome = outcomeOf(r);
+      if (outcome) record(outcome);
+      return r;
+    } finally {
+      syncingCount -= 1;
+      publish();
+    }
+  };
+
+  const syncNow = (trigger = 'manual'): Promise<SyncOutcome | null> => {
+    if (trigger !== 'manual') lastAutoSyncAt = now();
+    return running(
+      (e) => e.sync(),
+      (o) => o,
+    );
+  };
+
+  // ── 自動同步的時機 ──
+
+  const onFocus = () => {
+    if (now() - lastAutoSyncAt < focusMinIntervalMs) return;
+    void syncNow('focus');
+  };
+  const onVisibility = () => {
+    if (documentTarget?.visibilityState === 'visible') onFocus();
+  };
+
+  const closeFlow = async () => {
+    let timer: unknown = null;
+    const cap = new Promise<void>((resolve) => {
+      timer = timers.setTimeout(resolve, closeWaitMs);
+    });
+    try {
+      await Promise.race([
+        (async () => {
+          await flushSave();
+          await syncNow('close');
+        })(),
+        cap,
+      ]);
+    } catch {
+      // 關窗前的同步失敗也照樣關：修改都已經存在電腦裡，下次打開會再同步
+    } finally {
+      if (timer !== null) timers.clearTimeout(timer);
+      api.syncCloseReady();
+    }
+  };
+
+  const beginWholeRestore = async (reason: string, alreadySynced = false): Promise<WholeRestoreBegin> => {
+    // 先同步一次，另一台的修改先收進來（失敗也繼續：快照一樣會拍）
+    if (!alreadySynced) {
+      try {
+        await syncNow('beforeRestore');
+      } catch {
+        // 照樣繼續
+      }
+    }
+    await flushSave();
+    try {
+      const snap = await api.snapshotData({ reason });
+      if (!snap?.success) {
+        const failed = snap as { error?: string; code?: string } | null;
+        return { ok: false, error: failed?.error || '未知的錯誤', ...(failed?.code ? { code: failed.code } : {}) };
+      }
+      return { ok: true, snapshotPath: snap.path ?? null };
+    } catch (error) {
+      const e = error as { message?: string; code?: string } | null;
+      return { ok: false, error: e?.message || String(error), ...(e?.code ? { code: e.code } : {}) };
+    }
+  };
+
+  const apply = (action: LifeSyncData | ((prev: LifeSyncData) => LifeSyncData)) => {
+    if (!screen) return;
+    const prev = screen;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (next === prev) return;
+    const tracked = mode.kind === 'active' ? mode.session.derive(prev, next) : next;
+    screen = tracked;
+    view?.render(tracked);
+  };
+
+  const finishWholeRestore = async (content: unknown) => {
+    if (!screen) throw codedError('SYNC_NOT_LOADED', '資料還沒讀完');
+    // 雲端設定保留這台的；_sync 一律不用外來的。之後照常存檔時會比出差異、蓋戳記
+    apply((prev) => mergeIncomingData(prev, content));
+    if (screen) await saveThroughView(screen);
+    await syncNow('afterRestore');
+  };
+
+  return {
+    engineHost,
+    getStatus: () => status,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    attach(v) {
+      view = v;
+      if (!closeHooked) {
+        closeHooked = true;
+        api.onSyncBeforeClose(() => void closeFlow());
+      }
+    },
+    load: () => loadWith(() => backend.load()),
+    loadFrom: (result) => loadWith(async () => result),
+    start() {
+      if (started) return;
+      started = true;
+      windowTarget?.addEventListener('focus', onFocus);
+      documentTarget?.addEventListener('visibilitychange', onVisibility);
+      void syncNow('load');
+    },
+    currentData: () => screen,
+    isLoaded: () => screen !== null,
+    apply,
+    save,
+    saveSync,
+    noteChange(data) {
+      if (quiet.has(data) || !started) return;
+      if (mode.kind !== 'active' && mode.kind !== 'unconverted') return;
+      if (idleTimer !== null) timers.clearTimeout(idleTimer);
+      idleTimer = timers.setTimeout(() => {
+        idleTimer = null;
+        void syncNow('idle');
+      }, idleSyncMs);
+    },
+    syncNow,
+    resolveConflict: (choice) =>
+      running(
+        (e) => e.resolveDataSetConflict(choice),
+        (o) => o,
+      ),
+    createSavepoint: ({ name, replace }) =>
+      running(
+        (e) => e.createSavepoint({ name: name ?? null, kind: 'manual', ...(replace ? { replace } : {}) }),
+        (r) => (r.status === 'unavailable' ? null : r.sync),
+      ),
+    listRestorePoints: () =>
+      running(
+        (e) => e.listRestorePoints({ fetchRemoteNames: true }),
+        () => null,
+      ),
+    deleteSavepoint: (id) =>
+      running(
+        (e) => e.deleteSavepoint(id),
+        () => null,
+      ),
+    async restorePoint(point) {
+      const e = await getEngine();
+      if (!e || !screen) return { ok: false, error: '新同步還沒準備好' };
+      // 讀出內容、先建「還原前」存檔點（引擎裡會先同步）
+      let content: unknown;
+      syncingCount += 1;
+      publish();
+      try {
+        content = (await e.restoreFrom(point)).content;
+      } catch (error) {
+        const err = error as { message?: string; code?: string } | null;
+        return { ok: false, error: err?.message || String(error), ...(err?.code ? { code: err.code } : {}) };
+      } finally {
+        syncingCount -= 1;
+        publish();
+      }
+      // restoreFrom 建「還原前」存檔點時已經同步過
+      const begun = await beginWholeRestore('before-savepoint-restore', true);
+      if (!begun.ok) return begun;
+      await finishWholeRestore(content);
+      return begun;
+    },
+    beginWholeRestore: (reason) => beginWholeRestore(reason),
+    finishWholeRestore,
+  };
+}
+
+// ── 整個 App 只有一個 ────────────────────────────────────────────────────────
+
+let shared: Promise<DesktopSync | null> | null = null;
+
+/**
+ * 新同步有沒有打開：問主程序要身分檔。沒開（NEW_SYNC_DISABLED）、不是電腦版、或沒有這個 IPC 時回 null，
+ * 畫面照原本的方式讀檔、存檔。打開但身分檔有問題時照樣建立控制器（讀檔時會顯示讀檔失敗畫面，不會用舊方式寫檔）。
+ */
+export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined, deps: Omit<DesktopSyncDeps, 'api'> = {}): Promise<DesktopSync | null> {
+  if (!api || typeof api.syncIdentityGet !== 'function') return null;
+  let res;
+  try {
+    res = await api.syncIdentityGet();
+  } catch {
+    return null;
+  }
+  if (!res || (res.ok === false && res.code === 'NEW_SYNC_DISABLED')) return null;
+  return createDesktopSync({ ...deps, api: api as DesktopSyncApi });
+}
+
+/** 新同步的控制器（沒開時是 null）；第一次呼叫時判斷，之後都回同一個 */
+export function getDesktopSync(): Promise<DesktopSync | null> {
+  shared ??= detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined);
+  return shared;
+}
