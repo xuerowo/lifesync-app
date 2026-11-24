@@ -20,6 +20,7 @@
 // - 有 _sync：比對本機身分檔（A4）。裝置代號或存檔序號對不上、沒有身分檔、或呼叫端要求（載入最近備份），
 //   就換一個新的裝置代號（rotation）：資料檔被複製到別台、或退回舊版時，兩份不會寫到同一格計數器。
 //   換掉的代號記進 retired（A14），舊的那格計數器不再改（A4）。不必要的換代號沒有壞處，漏換才會掉資料
+// - 時鐘從資料檔的 clock 和身分檔的 lastCommittedClock 比較大的那個接著走（退回舊檔時不會比自己以前發出的戳記舊）
 // - 再比對一次 base 和實際內容（舊版程式、手動改檔造成的變動在這時補蓋戳記，第 1 節）
 // 純 TypeScript，手機和電腦共用。
 
@@ -30,8 +31,8 @@ import type { ApplySyncResult } from './applySync.ts';
 import { stampChanges } from './diff.ts';
 import type { ChangeSummary } from './diff.ts';
 import { SYNC_META_KEY, readSyncFormat, stripSyncMeta } from './format.ts';
-import { createClock } from './hlc.ts';
-import type { HlcClock } from './hlc.ts';
+import { createClock, isHlc, maxHlc } from './hlc.ts';
+import type { Hlc, HlcClock } from './hlc.ts';
 import { syncContentOf } from './index.ts';
 import { SyncMetaError, parseLocalMeta } from './metaIo.ts';
 import { isDeviceId, newDeviceId } from './model.ts';
@@ -46,6 +47,13 @@ export interface SyncIdentity {
   saveNo: number;
   /** 一定要換代號（例如「載入最近備份」之後，A4） */
   forceRotate?: boolean;
+  /**
+   * 本機身分檔記的 lastCommittedClock（最後一次成功寫進資料檔的 _sync.clock）。
+   * 時鐘從「資料檔的 clock」和這個值比較大的那個接著走：退回舊的資料檔（載入最近備份）時，
+   * 檔案裡的 clock 比這台已經發出、上傳過的戳記舊；從舊的接著走，之後的修改會輸給自己以前的修改
+   * （時鐘曾經跟上超前很多的別台、或系統時間往回調過時）。格式不對時不用
+   */
+  lastCommittedClock?: Hlc | null;
 }
 
 /** 為什麼換了裝置代號 */
@@ -188,7 +196,8 @@ export class SyncSession {
       meta = rotateMeta(disk, id);
       rotation = { reason, oldDeviceId: disk.deviceId, newDeviceId: id };
     }
-    const started = SyncSession.startWith(data, meta, disk, options);
+    const floor = isHlc(identity?.lastCommittedClock) ? identity.lastCommittedClock : null;
+    const started = SyncSession.startWith(data, meta, disk, options, floor);
     return { status: 'active', rotation, ...started };
   }
 
@@ -205,8 +214,10 @@ export class SyncSession {
     meta: SyncMetaLocal,
     disk: SyncMetaLocal,
     options: SessionOptions,
+    clockFloor: Hlc | null = null,
   ): StartResult {
-    const clock = createClock({ deviceId: meta.deviceId, now: options.now, last: meta.clock });
+    const last = clockFloor === null ? meta.clock : maxHlc(meta.clock, clockFloor);
+    const clock = createClock({ deviceId: meta.deviceId, now: options.now, last });
     const clean = stripSyncMeta(data) as unknown as LifeSyncData;
     const r = stampChanges(meta, clean, clock);
     const session = new SyncSession(r.meta, disk, clock);
