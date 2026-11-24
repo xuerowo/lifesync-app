@@ -93,6 +93,9 @@ export function describeSyncOutcome(outcome: SyncOutcome): { tone: 'ok' | 'warni
   }
 }
 
+/** 位元組 → MB（取到小數一位，整數時不帶小數） */
+const megabytes = (bytes: number) => String(Math.round((bytes / (1024 * 1024)) * 10) / 10);
+
 /** 一則同步提醒的白話說明 */
 export function describeNotice(notice: SyncNotice): string {
   switch (notice.kind) {
@@ -116,6 +119,10 @@ export function describeNotice(notice: SyncNotice): string {
       return '雲端上有另一組資料，和這台的不是同一組。';
     case 'regressionRotated':
       return '這台的同步身分換了一個新的（可能是資料檔被換成舊的，或是從別台複製過來）。資料不會因此不見。';
+    case 'fileTooLarge':
+      return `雲端上有一台裝置的同步檔太大（超過 ${megabytes(notice.limit)} MB），這次先略過它，其他的照常同步。請檢查那台裝置的資料是不是突然變得很大。`;
+    case 'uploadLarge':
+      return `這台的同步檔已經有 ${megabytes(notice.size)} MB，比平常大很多；超過 ${megabytes(notice.limit)} MB 後其他裝置會讀不到。請檢查資料是不是突然變得很大。`;
     default:
       return '同步時有一件事要注意。';
   }
@@ -233,6 +240,14 @@ export const CONFIRM_USE_LOCAL_SET =
   '確定要保留這台的資料嗎？\n\n' +
   '雲端上另一組資料會移到舊版區保留（不會直接刪掉），之後雲端只用這台這組。\n' +
   '正在用另一組資料的裝置，下次同步時也要重新選擇。';
+
+// ── 載入最近備份：備份是開始新同步之前存的 ──────────────────────────────────
+
+export const OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
+  '找到的備份是開始新同步之前存的，要怎麼用它？\n\n' +
+  '按「確定」：兩台裝置都回到這份備份的內容。在那之後兩邊做的修改（包括另一台的）都會被復原。\n\n' +
+  '按「取消」：另一台不受影響，這台改用雲端上目前的資料。這份備份的內容會先另外存一份，之後還找得回來。\n\n' +
+  '雲端上還沒有資料時，兩個選擇的結果一樣。';
 
 // ── 整份還原（完整備份、匯入 JSON、舊的雲端備份）在新同步打開時的補充 ─────────
 

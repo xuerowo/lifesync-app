@@ -403,7 +403,7 @@ describe('連線對象', () => {
     expect(requests).toEqual([]);
   });
 
-  it('伺服器要求轉到外部主機：HOST_NOT_ALLOWED，外部主機沒收到連線', async () => {
+  it('伺服器要求轉到外部主機：REDIRECT（不跟著轉），外部主機沒收到連線', async () => {
     let externalConnections = 0;
     const external = net.createServer((socket) => {
       externalConnections++;
@@ -421,7 +421,7 @@ describe('連線對象', () => {
         transport.move('/LifeSync/sync/a', '/LifeSync/sync/b'),
         transport.delete('/LifeSync/sync/a'),
       ]) {
-        expect((await errorOf(call)).code).toBe('HOST_NOT_ALLOWED');
+        expect((await errorOf(call)).code).toBe('REDIRECT');
       }
       expect(externalConnections).toBe(0);
     } finally {
@@ -434,6 +434,42 @@ describe('連線對象', () => {
     server.faults.add({ path: '/LifeSync/sync/a', action: { type: 'status', status: 302 } });
     expect((await errorOf(transport.get('/LifeSync/sync/a'))).code).toBe('REDIRECT');
   });
+
+  // 路徑檢查只做在第一站；同一台伺服器轉到別的路徑（/LifeSync/ 外面或裡面）也一律不跟，目的地收不到請求
+  for (const mode of ['loopback-only', 'passthrough'] as const) {
+    it(`同一台伺服器轉到別的路徑（${mode}）：REDIRECT，目的地沒收到請求`, async () => {
+      const t = createElectronSyncTransport(connection, {
+        syncDav: (request: SyncDavRequest) => performSyncDav(request, { enabled: true, mode }) as Promise<SyncDavResponse>,
+      });
+      await makeSyncDir(t);
+      await t.put('/LifeSync/sync/target', new Uint8Array([9]));
+      for (const status of [301, 302, 303, 307, 308] as const) {
+        for (const location of [`${server.url}gallery/cat.jpg`, `${server.url}LifeSync/sync/target`]) {
+          server.faults.clear();
+          server.faults.add({ path: /^\/LifeSync\/sync\/a$/, action: { type: 'redirect', location, status } });
+          requests.length = 0;
+          for (const call of [
+            () => t.get('/LifeSync/sync/a'),
+            () => t.put('/LifeSync/sync/a', new Uint8Array([1, 2, 3])),
+            () => t.delete('/LifeSync/sync/a'),
+            () => t.list('/LifeSync/sync/a'),
+          ]) {
+            expect([status, location, (await errorOf(call())).code]).toEqual([status, location, 'REDIRECT']);
+          }
+          // 只有轉址前那一站
+          expect(requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+            'GET /LifeSync/sync/a', 'PUT /LifeSync/sync/a', 'DELETE /LifeSync/sync/a', 'PROPFIND /LifeSync/sync/a',
+          ]);
+        }
+      }
+      server.faults.clear();
+      // 目的地沒被改動，舊的 /gallery/ 也一樣
+      expect(fs.readFileSync(davFile('LifeSync', 'sync', 'target'))).toEqual(Buffer.from([9]));
+      expect(fs.readFileSync(davFile('gallery', 'cat.jpg'), 'utf8')).toBe('cat');
+      // 一般請求照常（一條連線就夠）
+      expect([...(await t.get('/LifeSync/sync/target')).data]).toEqual([9]);
+    });
+  }
 });
 
 describe('新同步沒開', () => {

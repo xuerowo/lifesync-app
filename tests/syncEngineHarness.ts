@@ -34,9 +34,10 @@ export function memoryIdentity(deviceId: DeviceId = newDeviceId()): MemoryIdenti
       self.value = { ...self.value, ...patch };
       return self.value;
     },
-    rotate() {
+    rotate(requested?: DeviceId) {
       const previousDeviceId = self.value.deviceId;
-      let id = newDeviceId();
+      if (requested !== undefined && requested === previousDeviceId) throw new RangeError('same device id');
+      let id = requested ?? newDeviceId();
       while (id === previousDeviceId) id = newDeviceId();
       self.value = { ...self.value, deviceId: id, lastUploadedHash: null };
       return { identity: { ...self.value }, previousDeviceId };
@@ -163,6 +164,7 @@ export class TestDevice {
         if (answer !== 'adopted') return answer;
         if (request.basis !== this.data) return 'stale';
         if (request.kind === 'join') this.snapshots.push(this.data);
+        if (request.beforeStart) await request.beforeStart();
         this.startSession(request.content, request.meta);
         return 'adopted';
       },

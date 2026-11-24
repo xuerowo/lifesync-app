@@ -14,6 +14,7 @@ import { AppDataContext } from './useAppData.ts';
 import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import { getDesktopSync } from '../platform/desktopSync.ts';
+import { OLD_BACKUP_WHOLE_RESTORE_CONFIRM } from '../domain/newSyncText.ts';
 import type { DesktopLoadResult, DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
@@ -256,7 +257,10 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       const sync = syncRef.current;
       if (sync) {
         // 新同步：主程序已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
-        const { loaded } = await loadWithSync(sync, () => sync.restoreFromBackup(toLoadResult(res)));
+        // 沒有 _sync 的舊備份會讓兩台一起回到那份：開始同步前先問用戶
+        const { loaded } = await loadWithSync(sync, () =>
+          sync.restoreFromBackup(toLoadResult(res), { confirmWholeRestore: () => confirm(OLD_BACKUP_WHOLE_RESTORE_CONFIRM) }),
+        );
         if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       } else {
         finishLoad(toLoadResult(res));

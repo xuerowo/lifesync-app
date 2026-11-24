@@ -173,13 +173,24 @@ function stampKeyFor(rec: IndexedRecord, field: string): StampKey | null {
 
 const fieldsOf = (record: unknown): string[] => (isPlainObject(record) ? Object.keys(record) : []);
 
+export interface StampOptions {
+  /**
+   * 整份還原（第 6 節）：next 裡每一筆紀錄的每個欄位、'@status'、'@pos' 都蓋這次的戳記（不只有變的），
+   * 集合裡的紀錄另外蓋 '@revive'（這一輩子從還原這一刻算起，A39）；base 有、next 沒有的照常加刪除記號；
+   * 計數器照 A2／A28 跟目前的合計比。這樣另一台在「還原前那次同步」之後才上傳的修改、刪除，
+   * 都不會在之後的合併裡贏過還原（只有另一台完全沒見過的新紀錄會留著）。
+   */
+  wholeRestore?: boolean;
+}
+
 /**
  * 比對 meta.base 和 next，把變動蓋上戳記，回傳新的同步資訊（base 換成 next 去掉只屬於這台的欄位）。
  * @param meta 目前的同步資訊（不會被修改）
  * @param next 這次要存的資料（可以含只屬於這台的欄位和 _sync，都會略過）
  * @param clock 這台的時鐘（裝置代號要和 meta.deviceId 相同）；有變動時走一次
  */
-export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock): StampResult {
+export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock, options: StampOptions = {}): StampResult {
+  const whole = options.wholeRestore === true;
   if (clock.deviceId !== meta.deviceId) {
     throw new RangeError(`stampChanges: 時鐘的裝置代號（${clock.deviceId}）和同步資訊的（${meta.deviceId}）不同`);
   }
@@ -209,7 +220,7 @@ export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock)
     counterTouched.add(key);
   };
 
-  const collections = changedCollections(base, nextContent);
+  const collections = whole ? new Set(COLLECTION_LIST.map((d) => d.name)) : changedCollections(base, nextContent);
   const bIdx = indexRecords(base, { collections });
   const nIdx = indexRecords(nextContent, { collections });
   const emptyExtras = (): IndexedRecord => ({ group: EXTRAS_GROUP, listPath: null, record: {}, opaque: false, index: 0 });
@@ -226,6 +237,34 @@ export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock)
 
   for (const [key, n] of nIdx) {
     const b = bIdx.get(key);
+    if (b && whole) {
+      // 整份還原：整筆重新寫一次
+      const now = tick();
+      const br = (isPlainObject(b.record) ? b.record : {}) as Record<string, unknown>;
+      const nr = (isPlainObject(n.record) ? n.record : {}) as Record<string, unknown>;
+      for (const field of new Set([...fieldsOf(b.record), ...fieldsOf(n.record)])) {
+        const sk = stampKeyFor(n, field);
+        if (sk !== null) w.stamp(key, sk, now);
+      }
+      const def = collectionOf(n);
+      if (def) {
+        w.stamp(key, STATUS_GROUP, now);
+        w.stamp(key, POSITION_STAMP, now);
+        w.stamp(key, REVIVAL_STAMP, now);
+        posDone.add(key);
+        if (b.listPath !== n.listPath) summary.moved.push(key);
+      }
+      if (def || n.group === SETTINGS_KEY) {
+        for (const field of counterFieldsOf(def)) {
+          const ck = counterKey(key, field);
+          const nv = counterValue(nr[field]);
+          if (nv !== null) setCounterTo(ck, nv);
+          else if (nr[field] === undefined && (counterValue(br[field]) !== null || w.counters[ck] !== undefined)) setCounterTo(ck, 0);
+        }
+      }
+      summary.edited.push(key);
+      continue;
+    }
     if (b) {
       // 兩邊都有
       if (b.record === n.record && b.listPath === n.listPath) continue;
@@ -284,12 +323,9 @@ export function stampChanges(meta: SyncMetaLocal, next: object, clock: HlcClock)
       w.stamp(key, STATUS_GROUP, now);
       w.stamp(key, POSITION_STAMP, now);
       posDone.add(key);
-      if (deletedAt !== null) {
-        w.stamp(key, REVIVAL_STAMP, now);
-        summary.revived.push(key);
-      } else {
-        summary.restored.push(key);
-      }
+      if (deletedAt !== null || whole) w.stamp(key, REVIVAL_STAMP, now);
+      if (deletedAt !== null) summary.revived.push(key);
+      else summary.restored.push(key);
     }
     for (const field of def.counters) {
       const nv = counterValue((isPlainObject(n.record) ? n.record : {})[field]);

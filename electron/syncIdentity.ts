@@ -2,13 +2,13 @@
 // （第 1 階段計畫草稿 S1-2、第 1 階段計畫修訂 A4）。
 //
 // 檔案：<userData>/lifesync-sync-device.json
-//   { v, deviceId, newSyncEnabled, saveNumber, lastCommittedClock, lastUploadedHash, serverOffsetMs? }
+//   { v, deviceId, newSyncEnabled, saveNumber, lastCommittedClock, lastUploadedHash, serverOffsetMs?, abandonedDataSets? }
 // - deviceId：雲端檔名 <deviceId>.lsync 用的 12 位十六進位。
 // - saveNumber：每次寫資料檔「之前」先加一並寫進這個檔（bumpSaveNumber），資料檔的 _sync 帶同一個號碼。
 //   開檔時兩邊對不上（資料檔是別台複製來的、從備份還原、手動複製……）就換新的 deviceId（rotate）。
 //   多換一次沒有壞處，少換一次會掉資料。
 // - lastCommittedClock：主程序在帶 _sync 的資料檔寫入成功（而且沒有被更新的寫入取代）後記下（recordCommittedWrite）。
-// - lastUploadedHash、serverOffsetMs：同步引擎（畫面，經過 IPC sync-identity-update）記錄用。
+// - lastUploadedHash、serverOffsetMs、abandonedDataSets：同步引擎（畫面，經過 IPC sync-identity-update）記錄用。
 //
 // 階段 1 的開關：只有同時設了 LIFESYNC_DATA_DIR（沙盒）和 LIFESYNC_NEW_SYNC=1（npm run sandbox -- --new-sync）
 // 才算打開。沒打開時這個檔永遠不會被建立或讀取，IPC 一律回 NEW_SYNC_DISABLED。
@@ -227,6 +227,7 @@ export function createSyncIdentityStore({
       if (patch.lastCommittedClock !== undefined) next.lastCommittedClock = patch.lastCommittedClock;
       if (patch.lastUploadedHash !== undefined) next.lastUploadedHash = patch.lastUploadedHash;
       if (patch.serverOffsetMs !== undefined) next.serverOffsetMs = patch.serverOffsetMs;
+      if (patch.abandonedDataSets !== undefined) next.abandonedDataSets = patch.abandonedDataSets;
       if (!parseSyncIdentity(next)) throw new TypeError('Invalid sync identity update');
       writeAtomic(next);
       return next;
@@ -270,6 +271,7 @@ export function updateIdentityForIpc(store: SyncIdentityStore, patch: unknown): 
     const clean: SyncIdentityPatch = {};
     if (p.lastUploadedHash !== undefined) clean.lastUploadedHash = p.lastUploadedHash as string | null;
     if (p.serverOffsetMs !== undefined) clean.serverOffsetMs = p.serverOffsetMs as number;
+    if (p.abandonedDataSets !== undefined) clean.abandonedDataSets = p.abandonedDataSets as string[];
     // lastCommittedClock 只由主程序在資料檔寫成功後更新（recordCommittedWrite），畫面不能改
     return { identity: store.update(clean) };
   });

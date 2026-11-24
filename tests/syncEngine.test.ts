@@ -12,6 +12,7 @@ import { canonicalJson } from '../src/sync/canonical.ts';
 import { decodeLsync } from '../src/sync/cloudFile.ts';
 import { parseVersionFileName, selectVersionsToKeep } from '../src/sync/cloudLayout.ts';
 import { convertLegacy } from '../src/sync/convert.ts';
+import { LARGE_UPLOAD_WARN_BYTES, MAX_DEVICE_FILE_BYTES } from '../src/sync/engine.ts';
 import type { SyncOutcome } from '../src/sync/engine.ts';
 import { SYNC_META_KEY } from '../src/sync/format.ts';
 import { createClock } from '../src/sync/hlc.ts';
@@ -231,6 +232,120 @@ describe('different data sets', () => {
     expect(a.content()).toEqual(c.content());
     expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${c.deviceId}.lsync`, 'versions'].sort());
     await converge(a, c);
+  }, T);
+
+  it('"use cloud" whose archive step fails changes nothing; a retry switches once, and choosing again never switches back', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    expect(await c.engine.sync()).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+    // C 這組也要有檔在雲端：C 先「用這台的」把 A 的移走，A 再上傳一次自己的（兩組都在雲端）
+    expectSynced(await c.engine.resolveDataSetConflict('useLocal'));
+    const aSet = a.session!.head.dataSetId;
+    const cSet = c.session!.head.dataSetId;
+    const oldA = a.deviceId;
+    fs.copyFileSync(
+      path.join(server.davDir, 'LifeSync', 'sync', 'versions', cloudFiles('LifeSync/sync/versions')[0]),
+      path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`),
+    );
+    expect(await a.engine.sync()).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+
+    // A 選「用雲端的」，但移走 A 自己那組的檔時 DELETE 回 503：什麼都不換，身分檔的代號也不換
+    server.faults.add({ method: 'DELETE', path: `/LifeSync/sync/${oldA}.lsync`, times: 1, action: { type: 'status', status: 503 } });
+    const failed = await a.engine.resolveDataSetConflict('useCloud');
+    expect(failed).toMatchObject({ status: 'error', step: 'archive' });
+    expect(a.session!.head.dataSetId).toBe(aSet);
+    expect(a.deviceId).toBe(oldA);
+    expect(a.identity.value.deviceId).toBe(oldA);
+    expect(a.adopts.filter((r) => r.kind === 'join')).toHaveLength(0);
+    expect(cloudFiles('LifeSync/sync')).toContain(`${oldA}.lsync`);
+
+    // 再選一次：移好了才換上 C 那組、才換代號；A 原本那組記成放棄的
+    const switched = expectSynced(await a.engine.resolveDataSetConflict('useCloud'));
+    expect(switched.started).toBe('join');
+    expect(a.session!.head.dataSetId).toBe(cSet);
+    expect(a.deviceId).not.toBe(oldA);
+    expect(a.identity.value.deviceId).toBe(a.deviceId);
+    expect(a.identity.value.abandonedDataSets).toEqual([aSet]);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${c.deviceId}.lsync`, 'versions'].sort());
+
+    // 雲端又出現 A 舊那組的檔（例如沒清掉的、第三台還在用舊那組）：不擋同步、不合併；再按「用雲端的」也不會換回去
+    fs.copyFileSync(
+      path.join(server.davDir, 'LifeSync', 'sync', 'versions', cloudFiles('LifeSync/sync/versions').find((n) => n.startsWith(oldA))!),
+      path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`),
+    );
+    expectSynced(await a.engine.sync());
+    const again = expectSynced(await a.engine.resolveDataSetConflict('useCloud'));
+    expect(again.started).toBeUndefined();
+    expect(a.session!.head.dataSetId).toBe(cSet);
+    expect(cloudFiles('LifeSync/sync')).toContain(`${c.deviceId}.lsync`);
+    // （C 沒有放棄過 A 舊那組，看到它一樣會擋下讓用戶選；這裡先清掉再比較兩台）
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`));
+    await converge(a, c);
+  }, T);
+
+  it('archiving does not trust COPY "already exists" (412): it copies under another name and checks the copy before deleting', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    const original = readCloud(`LifeSync/sync/${a.deviceId}.lsync`);
+    server.faults.add({ method: 'COPY', times: 1, action: { type: 'status', status: 412 } });
+    expectSynced(await c.engine.resolveDataSetConflict('useLocal'));
+    const versions = cloudFiles('LifeSync/sync/versions').filter((n) => n.startsWith(a.deviceId));
+    expect(versions).toHaveLength(1);
+    expect(readCloud(`LifeSync/sync/versions/${versions[0]}`).equals(original)).toBe(true);
+    expect(cloudFiles('LifeSync/sync')).not.toContain(`${a.deviceId}.lsync`);
+  }, T);
+
+  it('archiving keeps the original when no verified copy could be made', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    server.faults.add({ method: 'COPY', action: { type: 'status', status: 412 } });
+    const outcome = await c.engine.resolveDataSetConflict('useLocal');
+    expect(outcome).toMatchObject({ status: 'error', step: 'archive', code: 'ARCHIVE_UNVERIFIED' });
+    expect(cloudFiles('LifeSync/sync')).toContain(`${a.deviceId}.lsync`);
+  }, T);
+});
+
+describe('file size limits', () => {
+  const placeOversizeFile = (deviceId: string) => {
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
+    fs.writeFileSync(path.join(dir, `${deviceId}.lsync`), Buffer.alloc(MAX_DEVICE_FILE_BYTES + 1));
+  };
+
+  it('an oversize device file is skipped with a notice (not downloaded); everything else still syncs', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2));
+    expectSynced(await b.engine.sync());
+    placeOversizeFile('0123456789ab');
+    b.edit(addNote('note-b', 'B 的筆記'));
+    a.transport.resetCounts();
+    expectSynced(await b.engine.sync());
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.notices).toContainEqual({ kind: 'fileTooLarge', file: '/LifeSync/sync/0123456789ab.lsync', size: MAX_DEVICE_FILE_BYTES + 1, limit: MAX_DEVICE_FILE_BYTES });
+    expect(a.transport.log.some((r) => r.op === 'get' && r.path.includes('0123456789ab'))).toBe(false);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'note-b')).toBe(true);
+  }, T);
+
+  it('a device that has not converted yet does not convert or join while a cloud file is too large to read', async () => {
+    placeOversizeFile('0123456789ab');
+    const a = device(smallData(1));
+    const outcome = await a.engine.sync();
+    expect(outcome).toMatchObject({ status: 'blocked', reason: 'cloudUnreadable' });
+    expect(outcome.notices.some((n) => n.kind === 'fileTooLarge')).toBe(true);
+    expect(a.session).toBeNull();
+  }, T);
+
+  it('warns before this device uploads a file past the warning size', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    a.edit((d) => ({ ...d, notes: [...d.notes, { id: 'huge', title: '很大的筆記', content: 'x'.repeat(LARGE_UPLOAD_WARN_BYTES), createdAt: '2026-11-20T00:00:00.000Z' }] }));
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.stats.uploaded).toBe(true);
+    expect(outcome.notices).toContainEqual(expect.objectContaining({ kind: 'uploadLarge', limit: MAX_DEVICE_FILE_BYTES }));
   }, T);
 });
 

@@ -21,8 +21,9 @@ export type SavepointLocalRequest =
   | { op: 'read'; name: string }
   | { op: 'write'; name: string; bytes: Uint8Array; pending: boolean }
   | { op: 'setPending'; name: string; pending: boolean }
-  | { op: 'delete'; name: string };
+  | { op: 'delete'; name: string }
+  | { op: 'markDeleting'; name: string };
 
 export type SavepointLocalResponse =
-  | { ok: true; entries?: { name: string; pending: boolean }[]; bytes?: Uint8Array | null }
+  | { ok: true; entries?: { name: string; pending: boolean; deleting?: boolean }[]; bytes?: Uint8Array | null }
   | { ok: false; code: string; error: string };

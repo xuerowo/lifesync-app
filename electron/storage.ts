@@ -292,8 +292,23 @@ export function createStorage({
     }
   };
 
+  // 新同步：同一台裝置、存檔號碼比資料檔上目前的小，就是排在後面才到的舊存檔
+  // （例如畫面重新載入、關窗前，非同步存檔已經拿到號碼但還沒送到，同步存檔就用較大的號碼先寫了）。
+  // 它的內容不會比已經寫進去的新，寫了反而讓資料檔的號碼倒退、下次開檔時誤以為檔案被退回而換裝置代號，
+  // 所以不寫，當作被較新的存檔取代。沒有 _sync 的資料（新同步沒開）永遠不會走到這裡。
+  const saveStampOf = (sync: unknown): { deviceId: string; saveNo: number } | null => {
+    if (!isPlainObject(sync)) return null;
+    const { deviceId, saveNo } = sync;
+    return typeof deviceId === 'string' && typeof saveNo === 'number' && Number.isSafeInteger(saveNo) ? { deviceId, saveNo } : null;
+  };
+  const isStaleSave = (sync: unknown): boolean => {
+    const next = saveStampOf(sync);
+    const current = saveStampOf(committedSync);
+    return next !== null && current !== null && next.deviceId === current.deviceId && next.saveNo < current.saveNo;
+  };
+
   const writeAtomicSync = ({ json, sync }: PreparedWrite, gen: number): WriteResult => {
-    if (committedGeneration > gen) return { success: true, superseded: true };
+    if (committedGeneration > gen || isStaleSave(sync)) return { success: true, superseded: true };
     fs.mkdirSync(dataDir, { recursive: true });
     ensureDailyBackupSync();
     const tmp = tmpPathFor(dataFile);
@@ -326,7 +341,7 @@ export function createStorage({
   };
 
   const writeAtomic = async (prepared: PreparedWrite, gen: number): Promise<WriteResult> => {
-    if (committedGeneration > gen) return { success: true, superseded: true };
+    if (committedGeneration > gen || isStaleSave(prepared.sync)) return { success: true, superseded: true };
     await fsp.mkdir(dataDir, { recursive: true });
     ensureDailyBackupSync();
     const tmp = tmpPathFor(dataFile);
@@ -334,7 +349,7 @@ export function createStorage({
       await writeFileDurable(tmp, prepared.json);
       for (let attempt = 0; ; attempt++) {
         // 改名前再檢查一次：期間若已有較新的寫入（例如關窗前的同步存檔）完成，就放棄這次
-        if (committedGeneration > gen) {
+        if (committedGeneration > gen || isStaleSave(prepared.sync)) {
           await fsp.rm(tmp, { force: true });
           return { success: true, superseded: true };
         }
@@ -476,8 +491,10 @@ export function createStorage({
     return snapshot(reason);
   };
 
-  // 只在上次讀檔失敗時才能用：資料檔好好的時候還原，會把一份健康的資料檔改名成 .corrupt、改用較舊的備份
-  const restoreLatestBackup = () =>
+  // 只在上次讀檔失敗時才能用：資料檔好好的時候還原，會把一份健康的資料檔改名成 .corrupt、改用較舊的備份。
+  // preferSyncMeta（只有新同步打開時才給）：有帶 _sync 的備份時，挑其中最新的一份，不挑比它新、但沒有 _sync 的
+  // （轉換當天的每日備份就是轉換前的檔案；那種備份要讓兩台一起回到備份，見 src/platform/desktopSync.ts）
+  const restoreLatestBackup = (options: { preferSyncMeta?: boolean } = {}) =>
     enqueue(async (): Promise<RestoreBackupResult> => {
       if (lastLoadStatus !== 'error') {
         return {
@@ -500,14 +517,23 @@ export function createStorage({
         // 新的在前；修改時間相同時依檔名排序
         .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
 
-      const usable = candidates.find(({ full }) => {
+      const parsesOk = ({ full }: { full: string }) => {
         try {
           const parsed = JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')));
           return isPlainObject(parsed);
         } catch {
           return false;
         }
-      });
+      };
+      const hasSyncMeta = ({ full }: { full: string }) => {
+        try {
+          return readSyncFormat(JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')))).present;
+        } catch {
+          return false;
+        }
+      };
+      const usable =
+        (options.preferSyncMeta ? candidates.find((c) => parsesOk(c) && hasSyncMeta(c)) : undefined) ?? candidates.find(parsesOk);
       if (!usable) {
         return { status: 'error', code: 'NO_BACKUP', error: '找不到可用的備份' };
       }

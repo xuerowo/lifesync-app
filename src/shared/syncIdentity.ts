@@ -17,12 +17,25 @@ export interface SyncDeviceIdentity {
   lastUploadedHash: string | null;
   /** 伺服器時間 − 本機時間（毫秒），只用來提醒時間差 */
   serverOffsetMs?: number;
+  /**
+   * 這台放棄的資料組代號（另一組資料時選了「用雲端的」，A49）：雲端上還留著這些組的檔案時，
+   * 一律當成沒清掉的舊檔，不當成「雲端上的另一組資料」，免得再選一次「用雲端的」又換回舊的那組
+   */
+  abandonedDataSets?: string[];
 }
 
 /** 同步引擎可以更新的欄位 */
-export type SyncIdentityPatch = Partial<Pick<SyncDeviceIdentity, 'lastCommittedClock' | 'lastUploadedHash' | 'serverOffsetMs'>>;
+export type SyncIdentityPatch = Partial<Pick<SyncDeviceIdentity, 'lastCommittedClock' | 'lastUploadedHash' | 'serverOffsetMs' | 'abandonedDataSets'>>;
 
 const DEVICE_ID_RE = /^[0-9a-f]{12}$/;
+/** 資料組代號（src/sync/model.ts 的 newDataSetId：16 位小寫十六進位） */
+const DATA_SET_ID_RE = /^[0-9a-f]{16}$/;
+/** abandonedDataSets 最多記幾個（多的丟掉最舊的） */
+export const MAX_ABANDONED_DATA_SETS = 50;
+
+/** abandonedDataSets 的格式對不對 */
+export const isAbandonedDataSets = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= MAX_ABANDONED_DATA_SETS && value.every((x) => typeof x === 'string' && DATA_SET_ID_RE.test(x));
 
 /** 內容格式對不對；不對時回傳 null */
 export function parseSyncIdentity(value: unknown): SyncDeviceIdentity | null {
@@ -39,7 +52,8 @@ export function parseSyncIdentity(value: unknown): SyncDeviceIdentity | null {
     v.saveNumber < 0 ||
     !nullableString(v.lastCommittedClock) ||
     !nullableString(v.lastUploadedHash) ||
-    (v.serverOffsetMs !== undefined && (typeof v.serverOffsetMs !== 'number' || !Number.isFinite(v.serverOffsetMs)))
+    (v.serverOffsetMs !== undefined && (typeof v.serverOffsetMs !== 'number' || !Number.isFinite(v.serverOffsetMs))) ||
+    (v.abandonedDataSets !== undefined && !isAbandonedDataSets(v.abandonedDataSets))
   ) {
     return null;
   }
@@ -51,6 +65,7 @@ export function parseSyncIdentity(value: unknown): SyncDeviceIdentity | null {
     lastCommittedClock: v.lastCommittedClock as string | null,
     lastUploadedHash: v.lastUploadedHash as string | null,
     ...(v.serverOffsetMs !== undefined ? { serverOffsetMs: v.serverOffsetMs as number } : {}),
+    ...(v.abandonedDataSets !== undefined ? { abandonedDataSets: [...(v.abandonedDataSets as string[])] } : {}),
   };
 }
 

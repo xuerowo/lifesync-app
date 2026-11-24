@@ -10,6 +10,7 @@ import {
   isNewSyncEnabled,
   NewSyncDisabledError,
   setupSyncIdentityHandlers,
+  updateIdentityForIpc,
   SYNC_IDENTITY_FILE_NAME,
 } from '../electron/syncIdentity.ts';
 import { parseSyncIdentity } from '../src/shared/syncIdentity.ts';
@@ -191,6 +192,11 @@ describe('打開時', () => {
     expect(() => store.update({ serverOffsetMs: Number.NaN })).toThrow();
     expect(readFile()).toEqual(updated);
     expect(store.update({ lastUploadedHash: null }).lastUploadedHash).toBeNull();
+    // 放棄的資料組代號（A49）：rotate 之後還留著
+    expect(store.update({ abandonedDataSets: ['0123456789abcdef'] }).abandonedDataSets).toEqual(['0123456789abcdef']);
+    expect(() => store.update({ abandonedDataSets: ['not-a-set'] })).toThrow();
+    expect(store.rotate().identity.abandonedDataSets).toEqual(['0123456789abcdef']);
+    expect(updateIdentityForIpc(store, { abandonedDataSets: ['fedcba9876543210'] })).toMatchObject({ ok: true, identity: { abandonedDataSets: ['fedcba9876543210'] } });
   });
 
   it('rotate：換新的 deviceId，存檔號碼照常往上、清掉 lastUploadedHash', () => {
@@ -209,6 +215,7 @@ describe('打開時', () => {
     const good = { v: 1, deviceId: '0123456789ab', newSyncEnabled: true, saveNumber: 3, lastCommittedClock: null, lastUploadedHash: null };
     expect(parseSyncIdentity(good)).toEqual(good);
     expect(parseSyncIdentity({ ...good, serverOffsetMs: 10 })).toEqual({ ...good, serverOffsetMs: 10 });
+    expect(parseSyncIdentity({ ...good, abandonedDataSets: ['0123456789abcdef'] })).toEqual({ ...good, abandonedDataSets: ['0123456789abcdef'] });
     expect(parseSyncIdentity({ ...good, extra: 'dropped' })).toEqual(good);
     for (const bad of [
       { ...good, v: 2 },
@@ -220,6 +227,8 @@ describe('打開時', () => {
       { ...good, lastCommittedClock: 5 },
       { ...good, lastUploadedHash: undefined },
       { ...good, serverOffsetMs: Infinity },
+      { ...good, abandonedDataSets: 'x' },
+      { ...good, abandonedDataSets: ['0123456789ABCDEF'] },
       null,
       'x',
     ]) {

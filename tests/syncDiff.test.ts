@@ -329,6 +329,54 @@ describe('stampChanges：整份還原把刪掉的紀錄帶回來（復活）', (
   });
 });
 
+describe('stampChanges：整份還原（wholeRestore）整筆重新寫一次', () => {
+  it('沒變的紀錄也蓋：每個欄位、@status、@pos、@revive 都是這次的戳記；頂層設定的每個欄位也蓋；created 不動', () => {
+    const { clock, meta, data } = setup();
+    const t = data.subTasks[0];
+    const rk = `task:${t.id}`;
+    const r = stampChanges(meta, data, clock, { wholeRestore: true });
+    expect(r.changed).toBe(true);
+    const at = r.meta.clock;
+    const stamps = r.meta.stamps[rk];
+    for (const key of ['title', '@status', '@pos', '@revive']) expect(stamps[key], key).toBe(at);
+    expect(r.meta.created[rk]).toBe(meta.created[rk]);
+    expect(r.meta.stamps['@settings'].lotteryProbability).toBe(at);
+    // 每筆集合紀錄都有
+    for (const n of data.notes) expect(r.meta.stamps[`notes:${n.id}`]?.['@revive']).toBe(at);
+    // 沒有刪除記號
+    expect(r.summary.deleted).toEqual([]);
+  });
+
+  it('base 有、還原的內容沒有的紀錄照樣加刪除記號；計數器照 A2 跟目前的合計比（數字沒變就不動）', () => {
+    const { clock, meta, data } = setup();
+    const t = repeatTask(data);
+    const ck = `task:${t.id}.completionCount`;
+    const gone = data.notes[0];
+    const target = { ...data, notes: data.notes.slice(1), lotteryTickets: data.lotteryTickets + 5 };
+    const r = stampChanges(meta, target, clock, { wholeRestore: true });
+    expect(r.summary.deleted).toEqual([`notes:${gone.id}`]);
+    expect(effectiveDeletion(r.meta.deleted[`notes:${gone.id}`])).toBe(r.meta.clock);
+    expect(total(r.meta, '@settings.lotteryTickets')).toBe(data.lotteryTickets + 5);
+    expect(total(r.meta, ck)).toBe(t.completionCount);
+    expect(r.meta.counters[ck]).toBe(meta.counters[ck]);
+  });
+
+  it('合併時贏過另一台在還原前同步之後的修改和刪除（另一台的那一輩子比較舊）', () => {
+    const { a, b } = twoDevices();
+    const t = b.data.subTasks[1];
+    const note = b.data.notes[0];
+    // B 改了任務名稱、刪了筆記（A 沒看過），然後 A 用自己看到的內容整份還原
+    const rb = stampChanges(b.meta, { ...b.data, subTasks: b.data.subTasks.map((x) => (x.id === t.id ? { ...x, title: 'B 改的' } : x)), notes: b.data.notes.slice(1) }, b.clock);
+    a.clock.observe(rb.meta.clock);
+    const ra = stampChanges(a.meta, a.data, a.clock, { wholeRestore: true });
+    const rkT = `task:${t.id}`;
+    const rkN = `notes:${note.id}`;
+    // A 的這一輩子（@revive）比 B 的刪除和修改都新
+    expect(ra.meta.stamps[rkT]['@revive'] > (rb.meta.stamps[rkT]?.title ?? '')).toBe(true);
+    expect(ra.meta.stamps[rkN]['@revive'] > (effectiveDeletion(rb.meta.deleted[rkN]) ?? '')).toBe(true);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 兩台裝置（合併是第 4 部分的事；這裡只用最簡單的方式合併計數器和刪除記號，驗證計數器的算法）
 // ---------------------------------------------------------------------------

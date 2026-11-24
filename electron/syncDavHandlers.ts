@@ -6,13 +6,14 @@
 //   （舊的 /lifesync_backup_e2ee.dat、/gallery/ 都碰不到）。刪除、複製、搬移不准動 /LifeSync/ 本身和
 //   /LifeSync/sync/、/LifeSync/sync/versions/、/LifeSync/savepoints/、/LifeSync/gallery/ 這幾個資料夾，
 //   COPY/MOVE 也不准拿它們當目的地（PROTECTED_SYNC_DAV_FOLDERS）；裡面的檔案可以刪，MKCOL 建立它們可以。
-// - 連線一律經過 guardedWebdav.ts（沙盒只准連本機，每一站重新導向都檢查）；COPY、MOVE 的目的地也檢查，
-//   而且一定和來源在同一個伺服器。
+// - 連線一律經過 guardedWebdav.ts 的 createSyncDavClient（沙盒只准連本機）；COPY、MOVE 的目的地也檢查，
+//   而且一定和來源在同一個伺服器。伺服器回 3xx 一律不跟著轉（同 Android 外掛），回 REDIRECT：
+//   有 Location 時第二站在建立連線前就被擋下，沒有 Location 時 3xx 本身就轉成 REDIRECT（codeForStatus）。
 // - 每個成功的結果都帶伺服器的 Date 標頭（serverDate、serverTime）；錯誤代號同 Android 外掛。
 import type { IpcMain } from 'electron';
 import { parseXML } from 'webdav';
 import type { WebDAVClient } from 'webdav';
-import { createGuardedClient, guardModeFromEnv } from './guardedWebdav.ts';
+import { createSyncDavClient, guardModeFromEnv, REDIRECT_REFUSED } from './guardedWebdav.ts';
 import type { GuardMode } from './guardedWebdav.ts';
 import { checkConnection, HostNotAllowedError, isLoopbackHost, parseHttpUrl } from '../src/shared/hostGuard.ts';
 import {
@@ -221,7 +222,7 @@ function errorInfoOf(error: unknown): SyncDavErrorInfo {
   const message = typeof e.message === 'string' && e.message ? e.message : String(error);
   const base = { status: null, serverDate: null, serverTime: null };
   if (error instanceof HostNotAllowedError || code === 'HOST_NOT_ALLOWED') return { code: 'HOST_NOT_ALLOWED', message, ...base };
-  if (e.type === 'max-redirect' || e.type === 'unsupported-redirect' || e.type === 'invalid-redirect') {
+  if (code === REDIRECT_REFUSED || e.type === 'max-redirect' || e.type === 'unsupported-redirect' || e.type === 'invalid-redirect') {
     return { code: 'REDIRECT', message, ...base };
   }
   if (e.name === 'AbortError' || e.name === 'TimeoutError' || code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT') {
@@ -404,7 +405,7 @@ export async function performSyncDav(request: unknown, options: SyncDavOptions):
     const p = prepare(request, mode);
     let client: WebDAVClient;
     try {
-      client = createGuardedClient(p.base.href, p.credentials, mode);
+      client = createSyncDavClient(p.base.href, p.credentials, mode);
     } catch (error) {
       throw new DavFailure(errorInfoOf(error).code, errorInfoOf(error).message);
     }

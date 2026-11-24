@@ -15,6 +15,7 @@ import {
 import { backupRestoreSuccessMessage, backupRestoreAbortedMessage } from '../../domain/backupRestore.ts';
 import type { OverwriteSnapshot } from '../../domain/overwriteGuard.ts';
 import { withWholeRestoreSyncNote } from '../../domain/newSyncText.ts';
+import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
 import { describeCloudError } from '../../shared/errorMessages.ts';
 import {
@@ -111,6 +112,9 @@ const SettingsView = () => {
     const begun = await newSync.beginWholeRestore(reason);
     return begun.ok ? { ok: true, skipped: false, path: begun.snapshotPath } : begun;
   };
+  // 新同步打開時，還原前的同步沒成功會擋下（說明直接給用戶看）；其他情況是快照失敗（新同步沒開時一定是這個）
+  const restoreBlockedMessage = (failure: { error: string; code?: string }) =>
+    failure.code === RESTORE_NEEDS_SYNC ? failure.error : snapshotFailedMessage(failure);
   const applyIncoming = async (incoming: unknown) => {
     if (newSync) await newSync.finishWholeRestore(incoming);
     else setData(prev => mergeIncomingData(prev, incoming));
@@ -157,7 +161,7 @@ const SettingsView = () => {
         // 覆蓋前先拍快照；失敗就整個取消，連圖庫也不動
         const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.backupRestore);
         if (!snapshot.ok) {
-            alert(snapshotFailedMessage(snapshot));
+            alert(restoreBlockedMessage(snapshot));
             return;
         }
         setSyncProgress({ message: '準備還原……' });
@@ -214,7 +218,7 @@ const SettingsView = () => {
       // 覆蓋前先拍快照；失敗就不匯入
       const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.jsonImport);
       if (!snapshot.ok) {
-        alert(snapshotFailedMessage(snapshot));
+        alert(restoreBlockedMessage(snapshot));
         return;
       }
       // 雲端設定保留這台電腦目前的，不用檔案裡的（檔案裡的密碼可能是加密過、這台解不開的字串）
@@ -312,7 +316,7 @@ const SettingsView = () => {
         setSyncProgress({ message: '正在備份目前的資料……' });
         const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.cloudRestore);
         if (!snapshot.ok) {
-          alert(snapshotFailedMessage(snapshot));
+          alert(restoreBlockedMessage(snapshot));
           return;
         }
         // 雲端設定保留這台電腦目前的，不用雲端那份的

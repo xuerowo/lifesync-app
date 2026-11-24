@@ -30,10 +30,12 @@
 //
 // 存檔點（A37）：createSavepoint 先同步（能連線時），再把目前的資料加密存到本機和 /LifeSync/savepoints/；
 // 沒網路時只存本機、標「等待上傳」。手動的最多 20 個，滿了回 'full' 讓畫面請用戶選一個覆蓋或刪掉（手動的永遠不自動刪）；
-// 自動的（還原前）全部裝置合計留最新 5 個。restoreFrom 讀出要還原的內容，回傳前先建一個「還原前」自動存檔點。
+// 自動的（還原前）全部裝置合計留最新 5 個。restoreFrom 讀出要還原的內容，先同步（沒同步成功就不還原，
+// RESTORE_NEEDS_SYNC），回傳前先建一個「還原前」自動存檔點。
 // 純 TypeScript，手機和電腦共用。
 
 import type { SyncEntry, SyncTransport } from '../platform/syncTransport.ts';
+import { MAX_ABANDONED_DATA_SETS } from '../shared/syncIdentity.ts';
 import type { SyncDeviceIdentity, SyncIdentityPatch } from '../shared/syncIdentity.ts';
 import type { ApplySyncResult } from './applySync.ts';
 import { deepEqual } from './canonical.ts';
@@ -69,6 +71,7 @@ import { createClock } from './hlc.ts';
 import { withLocalOnly } from './index.ts';
 import { joinCloudDocs } from './merge.ts';
 import { parseSharedMeta, toSharedMeta } from './metaIo.ts';
+import { newDeviceId } from './model.ts';
 import type { CloudDoc, DataSetId, DeviceId, SyncMetaLocal } from './model.ts';
 import {
   detectAbsurdClock,
@@ -87,6 +90,7 @@ import {
 } from './savepoints.ts';
 import type {
   LegacyRestorePointSource,
+  LocalSavepointEntry,
   RestorePoint,
   SavepointInfo,
   SavepointLocalStore,
@@ -102,8 +106,8 @@ type MaybePromise<T> = T | Promise<T>;
 export interface EngineIdentity {
   get(): MaybePromise<SyncDeviceIdentity>;
   update(patch: SyncIdentityPatch): MaybePromise<unknown>;
-  /** 換新的裝置代號並寫進身分檔（lastUploadedHash 清掉）；回傳新的身分 */
-  rotate(): MaybePromise<{ identity: SyncDeviceIdentity; previousDeviceId: string }>;
+  /** 換新的裝置代號並寫進身分檔（lastUploadedHash 清掉）；deviceId：要換成的代號（不給就隨機產生）。回傳新的身分 */
+  rotate(deviceId?: DeviceId): MaybePromise<{ identity: SyncDeviceIdentity; previousDeviceId: string }>;
 }
 
 /** 這台目前的狀態 */
@@ -127,6 +131,11 @@ export interface AdoptRequest {
   basis: object;
   /** 轉換時舊資料的檢查結果 */
   report?: LegacyReport;
+  /**
+   * 呼叫端確定要換上（不是 stale、快照也拍好了）之後、SyncSession.start 和存檔之前要先呼叫（失敗就不換，把錯誤丟出來）：
+   * 引擎在這裡把新的裝置代號寫進身分檔（A33），所以沒換上時身分檔不會先換掉
+   */
+  beforeStart?: () => Promise<void>;
 }
 
 export interface SyncEngineHost {
@@ -301,6 +310,19 @@ export interface SyncEngine {
 
 const NETWORK_CODES = new Set(['NETWORK', 'TIMEOUT']);
 
+/**
+ * 裝置檔（.lsync）下載的上限：比這大的檔跳過並提示，不讓一個異常變大的檔擋住整個同步。
+ * 32 MB 是 Android WebDAV 外掛下載到記憶體的上限（WebDavPlugin.kt 的 MAX_TEXT_BYTES_LIMIT），兩邊用同一個值。
+ * 正常的資料檔約 1 MB（第 1 階段計畫修訂 A34）。
+ */
+export const MAX_DEVICE_FILE_BYTES = 32 * 1024 * 1024;
+/** 這台要上傳的檔超過這個大小就提醒（還沒到別台讀不到的上限） */
+export const LARGE_UPLOAD_WARN_BYTES = 16 * 1024 * 1024;
+
+/** 整份還原前的同步沒有成功：不還原（錯誤碼與給用戶看的說明） */
+export const RESTORE_NEEDS_SYNC = 'RESTORE_NEEDS_SYNC';
+export const RESTORE_NEEDS_SYNC_MESSAGE = '要先連上雲端同步成功才能還原，不然另一台的變動之後又會跑回來。請確認網路後再試。';
+
 /** 暫存檔在這段時間內改過，就當成另一台正在上傳（還沒轉換的這台先不轉換） */
 const UPLOAD_IN_PROGRESS_MS = 10 * 60 * 1000;
 
@@ -451,7 +473,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       stats.unchanged += 1;
       return cached;
     }
-    const got = await transport.get(entry.path);
+    const got = await transport.get(entry.path, { maxBytes: MAX_DEVICE_FILE_BYTES });
     stats.downloaded += 1;
     let header: LsyncHeader | null = null;
     let headerError: string | null = null;
@@ -516,13 +538,27 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     return listing.items;
   }
 
-  /** 清單上的裝置檔（<12 位十六進位>.lsync），下載、讀檔頭 */
-  async function fetchDeviceFiles(items: readonly SyncEntry[], stats: SyncStats): Promise<DeviceFile[]> {
+  /**
+   * 清單上的裝置檔（<12 位十六進位>.lsync），下載、讀檔頭。
+   * 超過下載上限的檔跳過（加一則 fileTooLarge 提示，記在 tooLarge 裡），不擋住其他檔
+   */
+  async function fetchDeviceFiles(items: readonly SyncEntry[], stats: SyncStats, notices: SyncNotice[], tooLarge: string[] = []): Promise<DeviceFile[]> {
     const out: DeviceFile[] = [];
     for (const entry of items) {
       if (entry.isDir) continue;
       const parsed = parseSyncDirName(entry.name);
       if (!parsed || parsed.kind !== 'device') continue;
+      const skipLarge = () => {
+        cache.delete(entry.path);
+        tooLarge.push(entry.path);
+        if (!notices.some((n) => n.kind === 'fileTooLarge' && n.file === entry.path)) {
+          notices.push({ kind: 'fileTooLarge', file: entry.path, size: entry.size, limit: MAX_DEVICE_FILE_BYTES });
+        }
+      };
+      if (entry.size !== null && entry.size > MAX_DEVICE_FILE_BYTES) {
+        skipLarge();
+        continue;
+      }
       let file: CachedFile;
       try {
         file = await fetchFile(entry, stats);
@@ -530,6 +566,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         // 列出之後才被刪掉（例如另一台選了「用這台的」把它移到 versions/）：當成不在
         if (codeOf(error) === 'NOT_FOUND') {
           cache.delete(entry.path);
+          continue;
+        }
+        if (codeOf(error) === 'TOO_LARGE') {
+          skipLarge();
           continue;
         }
         throw new StepError('get', error);
@@ -599,8 +639,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     existing: CachedFile | null,
     password: string,
     stats: SyncStats,
+    notices: SyncNotice[],
   ): Promise<void> {
     const bytes = await encodeLsync(doc, password);
+    if (bytes.byteLength > LARGE_UPLOAD_WARN_BYTES) notices.push({ kind: 'uploadLarge', size: bytes.byteLength, limit: MAX_DEVICE_FILE_BYTES });
     const hash = await sha256Hex(bytes);
     let versionNames: string[] | null = null;
     if (existing) {
@@ -675,7 +717,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const local = host.getLocal();
     if (local.kind !== 'unconverted') return local.kind === 'active' ? activeSync(items, notices, stats) : { status: 'blocked', reason: 'localUnavailable', notices, stats };
     const basis = local.data;
-    const files = await fetchDeviceFiles(items, stats);
+    const tooLarge: string[] = [];
+    const files = await fetchDeviceFiles(items, stats, notices, tooLarge);
+    // 加入要每個檔都讀得到（A48）；讀不到的檔也不能當成「雲端沒有檔」而轉換
+    if (tooLarge.length > 0) return { status: 'blocked', reason: 'cloudUnreadable', notices, stats };
     let request: AdoptRequest;
 
     if (files.length === 0) {
@@ -762,7 +807,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     if (startState.kind !== 'active') return { status: 'blocked', reason: 'localUnavailable', notices, stats };
     let session = startState.session;
     const dataSetId = session.head.dataSetId;
-    const files = await fetchDeviceFiles(items, stats);
+    // 這台以前放棄的組留下的檔（選「用雲端的」時沒清掉的）：不合併、也不當成另一組資料
+    const abandoned = await abandonedSetsOf(dataSetId);
+    const files = (await fetchDeviceFiles(items, stats, notices)).filter((f) => !(f.file.header && abandoned.has(f.file.header.dataSetId)));
     const password = await options.password();
 
     // 另一組資料：整次擋下（不上傳，免得雲端變成兩組混在一起），等用戶選
@@ -871,7 +918,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       const ownDoc = (await decodeFile(own.file, password)).doc;
       needUpload = !ownDoc || !deepEqual(ownDoc, doc);
     }
-    if (needUpload) await uploadDeviceFile(myId, committed.retired ?? [], doc, own?.file ?? null, password, stats);
+    if (needUpload) await uploadDeviceFile(myId, committed.retired ?? [], doc, own?.file ?? null, password, stats, notices);
 
     await uploadPendingSavepoints(stats);
     return { status: 'synced', changed, notices, stats, ...(rotated ? { rotated } : {}) };
@@ -905,22 +952,84 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   // ── 另一組資料：用戶的選擇 ──
 
-  /** 雲端上不屬於 keep 這組的裝置檔：先複製一份到 versions/（留著舊版），再刪掉 */
+  /** 身分檔記的「這台放棄的組」（不含目前這組）；讀不到時當成沒有 */
+  async function abandonedSetsOf(current: DataSetId): Promise<Set<DataSetId>> {
+    try {
+      const list = (await identity.get()).abandonedDataSets ?? [];
+      return new Set(list.filter((s) => s !== current));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /** 下載一個檔的雜湊；不存在時回 null */
+  async function hashOf(path: string): Promise<string | null> {
+    try {
+      return await sha256Hex((await transport.get(path)).data);
+    } catch (error) {
+      if (codeOf(error) === 'NOT_FOUND') return null;
+      throw error;
+    }
+  }
+
+  /**
+   * 把一個裝置檔複製到 versions/，確認複製出來的和原檔一模一樣才回 true（呼叫端這時才可以刪原檔）；
+   * 原檔已經不在時回 false（不必刪）。伺服器端複製（COPY）遇到同名的檔（PRECONDITION_FAILED）換個名字再試，
+   * 不當成成功；不支援 COPY 時重新下載原檔再上傳（不用之前快取的內容，那可能已經舊了）。
+   */
+  async function archiveFile(from: string, deviceId: DeviceId, versionNames: string[]): Promise<boolean> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const name = nextVersionFileName(deviceId, new Date(now()), versionNames);
+      versionNames.push(name);
+      const to = versionFilePath(name);
+      let copied = false;
+      if (support.copy !== false) {
+        try {
+          await transport.copy(from, to, { overwrite: false });
+          support.copy = true;
+          copied = true;
+        } catch (error) {
+          const code = codeOf(error);
+          if (code === 'NOT_FOUND') return false;
+          if (code === 'PRECONDITION_FAILED') continue;
+          if (code !== 'UNSUPPORTED_METHOD') throw error;
+          support.copy = false;
+        }
+      }
+      if (!copied) {
+        let fresh: Uint8Array;
+        try {
+          fresh = (await transport.get(from)).data;
+        } catch (error) {
+          if (codeOf(error) === 'NOT_FOUND') return false;
+          throw error;
+        }
+        await transport.put(to, fresh);
+      }
+      // 確認：複製出來的和原檔現在的內容一樣（期間原檔被別台換掉的話，換個名字再存一次）
+      const source = await hashOf(from);
+      if (source === null) return false;
+      if ((await hashOf(to)) === source) return true;
+    }
+    throw Object.assign(new Error(`could not archive ${from} into versions/ (the copy never matched the original)`), { code: 'ARCHIVE_UNVERIFIED' });
+  }
+
+  /** 雲端上不屬於 keep 這組的裝置檔：先複製一份到 versions/（確認複製好了），再刪掉 */
   async function archiveOtherSets(keep: DataSetId, stats: SyncStats, notices: SyncNotice[]): Promise<void> {
-    const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
+    const files = await fetchDeviceFiles(await listSyncDir(notices), stats, notices);
     const versionNames = await step('listVersions', async () => (await listOrCreate(VERSIONS_DIR)).map((e) => e.name));
     for (const f of files) {
       if (!f.file.header || f.file.header.dataSetId === keep) continue;
-      const name = nextVersionFileName(f.deviceId, new Date(now()), versionNames);
-      await step('archive', () => copyFile(f.entry.path, versionFilePath(name), f.file.bytes));
-      versionNames.push(name);
-      await step('archive', async () => {
-        try {
-          await transport.delete(f.entry.path);
-        } catch (error) {
-          if (codeOf(error) !== 'NOT_FOUND') throw error;
-        }
-      });
+      const present = await step('archive', () => archiveFile(f.entry.path, f.deviceId, versionNames));
+      if (present) {
+        await step('archive', async () => {
+          try {
+            await transport.delete(f.entry.path);
+          } catch (error) {
+            if (codeOf(error) !== 'NOT_FOUND') throw error;
+          }
+        });
+      }
       cache.delete(f.entry.path);
     }
   }
@@ -938,8 +1047,12 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         await archiveOtherSets(mySet, stats, notices);
         return { status: 'synced', changed: false, notices, stats };
       }
-      const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
-      const others = files.filter((f) => f.file.header && f.file.header.dataSetId !== mySet);
+      // 這台以前放棄的組留下的檔不算「雲端那組」（只是沒清掉的舊檔）
+      const abandoned = await abandonedSetsOf(mySet);
+      const tooLarge: string[] = [];
+      const files = await fetchDeviceFiles(await listSyncDir(notices), stats, notices, tooLarge);
+      if (tooLarge.length > 0) return { status: 'blocked', reason: 'cloudUnreadable', notices, stats };
+      const others = files.filter((f) => f.file.header && f.file.header.dataSetId !== mySet && !abandoned.has(f.file.header.dataSetId));
       if (others.length === 0) return { status: 'synced', changed: false, notices, stats };
       const blocked = await checkJoinable(others, notices);
       if (blocked) return { status: 'blocked', reason: blocked, notices, stats };
@@ -953,17 +1066,31 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         }
         docs.push(doc);
       }
-      // 換一組資料＝新的裝置代號（舊的代號屬於舊那組）
-      const deviceId = (await identity.rotate()).identity.deviceId;
+      // 換一組資料＝新的裝置代號（舊的代號屬於舊那組）。代號先決定好，真的換上時才寫進身分檔
+      const taken = new Set<DeviceId>([
+        local.session.deviceId,
+        ...(local.session.head.retired ?? []),
+        ...docs.flatMap((d) => [d[SYNC_META_KEY].deviceId, ...(d[SYNC_META_KEY].retired ?? [])]),
+      ]);
+      let deviceId = newDeviceId();
+      for (let i = 0; i < 8 && taken.has(deviceId); i++) deviceId = newDeviceId();
       const boot = bootstrapFromCloud(docs, deviceId, { join: joinCloudDocs, now });
+      // 先把這台原本那組（和其他不是雲端那組）的檔移到 versions/，確定移好了才換：
+      // 移到一半失敗就整個不換，下次再選一次也一樣安全；換好之後雲端上不會留著舊組的檔
+      await archiveOtherSets(boot.meta.dataSetId, stats, notices);
       const adopted = await host.adopt({
         kind: 'join',
         content: withLocalOnly(boot.content as unknown as Record<string, unknown>, local.data as Record<string, unknown>),
         meta: boot.meta,
         basis: local.data,
+        beforeStart: async () => {
+          // 記下放棄的這組（萬一雲端還有它的檔，不會被當成「雲端那組」再換回去），再換代號（A33：先寫身分檔才寫資料檔）
+          const kept = [...abandoned].filter((s) => s !== mySet && s !== boot.meta.dataSetId);
+          await identity.update({ abandonedDataSets: [...kept, mySet].slice(-MAX_ABANDONED_DATA_SETS) });
+          await identity.rotate(deviceId);
+        },
       });
       if (adopted !== 'adopted') return { status: 'blocked', reason: adopted === 'declined' ? 'adoptDeclined' : 'busy', notices, stats };
-      await archiveOtherSets(boot.meta.dataSetId, stats, notices);
       return { status: 'synced', started: 'join', changed: true, notices, stats };
     } catch (error) {
       const e = error instanceof StepError ? error : new StepError('resolve', error);
@@ -1056,10 +1183,28 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   const store = options.savepoints ?? null;
 
+  /**
+   * 最後一次看到的雲端存檔點檔名（記憶體裡；重開 App 後要等看過一次雲端的存檔點清單才有，例如打開還原清單、連線時存檔點）。
+   * 沒網路時用它來算 20 個手動存檔點的上限，避免離線時一直存、連上後超過上限。
+   */
+  const knownCloudSavepoints = new Set<string>();
+  const rememberCloudSavepoints = (names: readonly string[]) => {
+    knownCloudSavepoints.clear();
+    for (const name of names) knownCloudSavepoints.add(name);
+  };
+
+  /** 本機的存檔點：live 是看得到的，deleting 是「等待刪除雲端那份」的檔名（見 LocalSavepointEntry.deleting） */
+  async function localSavepoints(): Promise<{ live: LocalSavepointEntry[]; deleting: Set<string> }> {
+    const entries = store ? await store.list() : [];
+    return { live: entries.filter((e) => !e.deleting), deleting: new Set(entries.filter((e) => e.deleting).map((e) => e.name)) };
+  }
+
   /** 雲端的存檔點檔名；連不上時回 null */
   async function cloudSavepointNames(): Promise<string[] | null> {
     try {
-      return (await listOrCreate(SAVEPOINTS_DIR)).filter((e) => !e.isDir).map((e) => e.name);
+      const names = (await listOrCreate(SAVEPOINTS_DIR)).filter((e) => !e.isDir).map((e) => e.name);
+      rememberCloudSavepoints(names);
+      return names;
     } catch {
       return null;
     }
@@ -1110,12 +1255,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     } catch (error) {
       if (codeOf(error) !== 'NOT_FOUND') throw error;
     }
+    knownCloudSavepoints.delete(name);
   }
 
   /** 自動存檔點超過 5 個（本機＋雲端合計）的刪掉；cloudNames 是 null（連不上）時只刪本機的 */
   async function pruneAutoSavepoints(cloudNames: string[] | null, keep: readonly string[]): Promise<void> {
     if (!store) return;
-    const localNames = (await store.list()).map((e) => e.name);
+    const localNames = (await localSavepoints()).live.map((e) => e.name);
     const all = [...new Set([...localNames, ...(cloudNames ?? [])])];
     for (const name of selectAutoSavepointsToPrune(all, keep)) {
       if (cloudNames?.includes(name)) {
@@ -1133,10 +1279,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   /** 同步成功後：沒網路時建立的存檔點補傳，再整理自動存檔點 */
   async function uploadPendingSavepoints(stats: SyncStats): Promise<void> {
     if (!store) return;
-    const pending = (await store.list()).filter((e) => e.pending && parseSavepointFileName(e.name));
+    const entries = await store.list();
+    // 離線時覆蓋掉的存檔點：雲端那份現在刪（刪不掉就留著記號，下次再刪）
+    for (const entry of entries.filter((e) => e.deleting && parseSavepointFileName(e.name))) {
+      try {
+        await deleteCloudSavepoint(entry.name);
+        await store.delete(entry.name);
+        savepointInfo.delete(entry.name);
+      } catch {
+        // 下次同步再刪
+      }
+    }
+    const pending = entries.filter((e) => e.pending && !e.deleting && parseSavepointFileName(e.name));
     if (pending.length === 0) return;
     try {
       const cloudNames = (await listOrCreate(SAVEPOINTS_DIR)).map((e) => e.name);
+      rememberCloudSavepoints(cloudNames);
       for (const entry of pending) {
         const bytes = await store.read(entry.name);
         if (!bytes) continue;
@@ -1152,32 +1310,44 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   }
 
   async function createSavepoint(opts: { name?: string | null; kind?: SavepointKind; replace?: string } = {}): Promise<CreateSavepointResult> {
-    const kind = opts.kind ?? 'manual';
     if (!store) return { status: 'unavailable', reason: 'noLocalStore' };
     if (host.getLocal().kind !== 'active') return { status: 'unavailable', reason: 'syncNotActive' };
     // 先同步（能連線時），存的才是合併後的內容
-    const synced = await sync();
+    return createSavepointAfter(await sync(), opts);
+  }
+
+  /** 已經同步過（synced 是那次的結果）之後建立存檔點 */
+  async function createSavepointAfter(synced: SyncOutcome, opts: { name?: string | null; kind?: SavepointKind; replace?: string }): Promise<CreateSavepointResult> {
+    const kind = opts.kind ?? 'manual';
+    if (!store) return { status: 'unavailable', reason: 'noLocalStore' };
     return lock(async () => {
       const local = host.getLocal();
       if (local.kind !== 'active') return { status: 'unavailable', reason: 'syncNotActive' } as const;
       const online = synced.status === 'synced';
       const cloudNames = online ? await cloudSavepointNames() : null;
-      const localEntries = await store.list();
-      const all = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])];
-      const replacing = opts.replace && all.includes(opts.replace) ? opts.replace : null;
+      // 連不上時用最後一次看到的雲端清單：離線也照樣算 20 個的上限
+      const cloudKnown = cloudNames ?? [...knownCloudSavepoints];
+      const { live: localEntries, deleting } = await localSavepoints();
+      const visible = [...new Set([...localEntries.map((e) => e.name), ...cloudKnown])].filter((name) => !deleting.has(name));
+      // 只能覆蓋手動存檔點（自動的，例如「還原前」那個，不准拿來覆蓋）
+      const replacing =
+        kind === 'manual' && opts.replace && parseSavepointFileName(opts.replace)?.kind === 'manual' && visible.includes(opts.replace)
+          ? opts.replace
+          : null;
       if (kind === 'manual' && !replacing) {
-        const manual = listSavepoints(all).filter((s) => s.kind === 'manual');
+        const manual = listSavepoints(visible).filter((s) => s.kind === 'manual');
         if (manual.length >= MAX_MANUAL_SAVEPOINTS) {
           const password = await options.password();
           const points: SavepointRestorePoint[] = [];
           for (const s of manual) {
             const isLocal = localEntries.find((e) => e.name === s.name);
-            const p = await describeSavepoint(s.name, { local: !!isLocal, cloud: !!cloudNames?.includes(s.name), pending: !!isLocal?.pending }, false, password);
+            const p = await describeSavepoint(s.name, { local: !!isLocal, cloud: cloudKnown.includes(s.name), pending: !!isLocal?.pending }, false, password);
             if (p) points.push(p);
           }
           return { status: 'full', manual: points, sync: synced } as const;
         }
       }
+      const all = [...visible, ...deleting];
 
       const session = local.session;
       const nowMs = now();
@@ -1207,15 +1377,26 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           await store.setPending(fileName, false);
           uploaded = true;
           cloudNames.push(fileName);
+          knownCloudSavepoints.add(fileName);
         } catch {
           // 留在本機、等待上傳
         }
       }
       if (replacing) {
+        const target = localEntries.find((e) => e.name === replacing);
         try {
+          // 只在本機、還沒上傳的：直接刪；其他的連得上就連雲端一起刪
+          if (!online && !target?.pending) throw Object.assign(new Error('offline'), { code: 'NETWORK' });
           await deleteSavepointInner(replacing);
         } catch {
-          // 覆蓋的舊存檔點沒刪掉：清單上會多一個，用戶可以再刪
+          // 雲端那份刪不掉（沒網路等）：本機那份先刪、記下來，下次同步成功再刪雲端那份。
+          // 不然新的已經存了、舊的還在，清單上會超過 20 個。
+          try {
+            await store.markDeleting(replacing);
+            savepointInfo.delete(replacing);
+          } catch {
+            // 記號寫不進去：清單上會多一個，用戶可以再刪
+          }
         }
       }
       if (kind === 'auto') await pruneAutoSavepoints(cloudNames, [fileName]);
@@ -1227,7 +1408,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   async function listRestorePoints(opts: { fetchRemoteNames?: boolean } = {}): Promise<RestorePointList> {
     return lock(async () => {
       const password = await options.password();
-      const localEntries = store ? await store.list() : [];
+      const { live: localEntries, deleting } = await localSavepoints();
       const cloudNames = await cloudSavepointNames();
       let versionNames: string[] = [];
       let cloudAvailable = cloudNames !== null;
@@ -1238,7 +1419,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           if (!isMissing(error)) cloudAvailable = false;
         }
       }
-      const names = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])];
+      // 等待刪除的（離線時被覆蓋掉的）不列出來
+      const names = [...new Set([...localEntries.map((e) => e.name), ...(cloudNames ?? [])])].filter((name) => !deleting.has(name));
       const savepoints: SavepointRestorePoint[] = [];
       for (const name of names) {
         const entry = localEntries.find((e) => e.name === name);
@@ -1280,7 +1462,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   async function restoreFrom(point: RestorePoint): Promise<RestoreResult> {
     // 先讀出要還原的內容（讀不到就不必建「還原前」存檔點）
     const content = await lock(() => loadRestoreContent(point));
-    const pre = await createSavepoint({ kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME });
+    if (host.getLocal().kind !== 'active') throw Object.assign(new Error('新同步還沒開始，先不還原'), { code: 'SYNC_NOT_ACTIVE' });
+    // 整份還原一定要先和雲端同步成功：沒看到另一台最新的修改就還原，那些修改之後會贏過還原（第 6 節）
+    const synced = await sync();
+    if (synced.status !== 'synced') throw Object.assign(new Error(RESTORE_NEEDS_SYNC_MESSAGE), { code: RESTORE_NEEDS_SYNC, sync: synced });
+    const pre = await createSavepointAfter(synced, { kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME });
     if (pre.status !== 'created') {
       throw Object.assign(new Error(`還原前的自動存檔點沒有建立（${pre.status}），先不還原`), { code: 'PRE_RESTORE_SAVEPOINT_FAILED' });
     }

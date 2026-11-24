@@ -12,7 +12,8 @@
 // - 同步引擎（src/sync/engine.ts）要的 host、身分檔、雲端（測試用設定，只准本機假雲端）、本機存檔點
 // - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒；
 //   畫面自己呼叫 window.close() 也一樣，見 windowCloseRoute.ts）
-// - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步 → 快照 → 換上 → 存檔 → 同步
+// - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步（沒成功就不還原）→ 快照 →
+//   換上並整筆重新蓋戳記（SyncSession.restoreWhole）→ 存檔 → 同步
 // - 讀檔失敗後「載入最近備份」：一定換代號；備份裡有舊版程式改過、還沒蓋戳記的地方時先看雲端，免得重複算（A56）；
 //   沒有 _sync 的舊備份加入雲端那組後再整份還原（S2-11）。詳見 src/sync/backupRestore.ts
 // 控制器不放在 React 裡面（整個 App 只有一個），StrictMode 重跑 effect 也不會多建一份。
@@ -28,7 +29,7 @@ import { FORMAT_TOO_NEW_LOAD_WARNING, INVALID_SYNC_META_WARNING } from '../domai
 import { isImportableData, mergeIncomingData } from '../shared/cloudSecrets.ts';
 import type { SyncDavConnection } from '../shared/syncDav.ts';
 import type { SyncDeviceIdentity, SyncIdentityFailure } from '../shared/syncIdentity.ts';
-import { createSyncEngine } from '../sync/engine.ts';
+import { RESTORE_NEEDS_SYNC, RESTORE_NEEDS_SYNC_MESSAGE, createSyncEngine } from '../sync/engine.ts';
 import type {
   AdoptRequest,
   CreateSavepointResult,
@@ -162,9 +163,11 @@ export interface DesktopLoadResult {
  * - asIs：原樣開（換裝置代號），然後同步；比備份新的變動從雲端合併回來
  * - trackedOnly：備份裡有舊版程式改過、還沒蓋戳記的地方，而且雲端已經有這台之後寫的狀態：
  *   只用備份記得的內容開，那些修改由同步從雲端拿回來（不會重複算，A56）
- * - joinThenRestore：備份沒有 _sync（轉換前的舊備份）：第一次同步加入雲端那組資料後，整份還原成備份的內容（S2-11）
+ * - joinThenRestore：備份沒有 _sync（轉換前的舊備份），用戶同意兩台一起回到備份：
+ *   第一次同步加入雲端那組資料後，整份還原成備份的內容（S2-11）
+ * - joinOnly：備份沒有 _sync，用戶不要兩台一起回去：第一次同步照常加入雲端那組（雲端是空的時就轉換這份備份）
  */
-export type BackupRestorePlan = 'asIs' | 'trackedOnly' | 'joinThenRestore';
+export type BackupRestorePlan = 'asIs' | 'trackedOnly' | 'joinThenRestore' | 'joinOnly';
 
 interface LoadOptions {
   /** 一定要換裝置代號（載入最近備份，A4） */
@@ -183,9 +186,11 @@ export interface DesktopSync {
   load(): Promise<DesktopLoadResult>;
   /**
    * 讀檔失敗畫面上的「載入最近一次自動備份」：主程序已經把備份換成資料檔、換了裝置代號，result 是它讀到的內容。
-   * 一定換代號開檔；備份裡有還沒蓋戳記的修改時先看雲端決定怎麼開；沒有 _sync 時之後加入雲端那組再整份還原（見 BackupRestorePlan）
+   * 一定換代號開檔；備份裡有還沒蓋戳記的修改時先看雲端決定怎麼開；沒有 _sync 時先問用戶
+   * （confirmWholeRestore，見 OLD_BACKUP_WHOLE_RESTORE_CONFIRM）：同意就之後加入雲端那組再整份還原，
+   * 不同意就只加入雲端那組（這台改用雲端的資料，備份的內容在加入前的快照裡）。見 BackupRestorePlan
    */
-  restoreFromBackup(result: AppLoadResult): Promise<DesktopLoadResult>;
+  restoreFromBackup(result: AppLoadResult, options: { confirmWholeRestore: () => boolean | Promise<boolean> }): Promise<DesktopLoadResult>;
   /** 讀檔成功、畫面換上資料之後呼叫：裝上自動同步的時機，並同步第一次（只做一次） */
   start(): void;
   /** 目前畫面上的資料（還沒讀完是 null） */
@@ -272,6 +277,9 @@ function ipcSavepointStore(api: DesktopSyncApi): SavepointLocalStore {
     },
     delete: async (name) => {
       await call({ op: 'delete', name });
+    },
+    markDeleting: async (name) => {
+      await call({ op: 'markDeleting', name });
     },
   };
 }
@@ -524,8 +532,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
       return res.identity;
     },
-    rotate: async () => {
-      const res = await api.syncIdentityRotate();
+    rotate: async (requested) => {
+      const res = await api.syncIdentityRotate(requested);
       if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
       deviceId = res.identity.deviceId;
       return { identity: res.identity, previousDeviceId: res.previousDeviceId };
@@ -554,6 +562,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         if (!snap || !snap.success) return 'declined';
         if (screen !== request.basis) return 'stale';
       }
+      // 引擎要先做的事（換身分檔的代號等，A33）：失敗就不換上
+      if (request.beforeStart) await request.beforeStart();
       if (restoreAfterJoin === 'armed') restoreAfterJoin = request.kind === 'join' ? (request.basis as LifeSyncData) : null;
       const begun = SyncSession.start(request.content, request.meta, deps.sessionOptions);
       mode = { kind: 'active', session: begun.session };
@@ -729,13 +739,16 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   };
 
   const beginWholeRestore = async (reason: string, alreadySynced = false): Promise<WholeRestoreBegin> => {
-    // 先同步一次，另一台的修改先收進來（失敗也繼續：快照一樣會拍）
+    // 先同步一次，另一台的修改先收進來。沒同步成功就不還原：沒看到的修改之後會贏過還原，
+    // 兩台都會有一部分跑回來，卻顯示還原成功（第 6 節）
     if (!alreadySynced) {
+      let outcome: SyncOutcome | null = null;
       try {
-        await syncNow('beforeRestore');
+        outcome = await syncNow('beforeRestore');
       } catch {
-        // 照樣繼續
+        outcome = null;
       }
+      if (outcome?.status !== 'synced') return { ok: false, error: RESTORE_NEEDS_SYNC_MESSAGE, code: RESTORE_NEEDS_SYNC };
     }
     await flushSave();
     try {
@@ -763,8 +776,18 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
 
   const finishWholeRestore = async (content: unknown) => {
     if (!screen) throw codedError('SYNC_NOT_LOADED', '資料還沒讀完');
-    // 雲端設定保留這台的；_sync 一律不用外來的。之後照常存檔時會比出差異、蓋戳記
-    apply((prev) => mergeIncomingData(prev, content));
+    // 雲端設定保留這台的；_sync 一律不用外來的。
+    // 新同步進行中：整筆重新寫一次（每筆紀錄的每個欄位都蓋還原這一刻的戳記，不只有差異的），
+    // 另一台在還原前那次同步之後才上傳的修改也不會贏過還原
+    const prev = screen;
+    const next = mergeIncomingData(prev, content);
+    if (mode.kind === 'active') {
+      const tracked = mode.session.restoreWhole(prev, next);
+      screen = tracked;
+      view?.render(tracked);
+    } else {
+      apply(() => next);
+    }
     if (screen) await saveThroughView(screen);
     await syncNow('afterRestore');
   };
@@ -786,7 +809,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       }
     },
     load: () => loadWith(() => backend.load()),
-    restoreFromBackup: async (result) => {
+    restoreFromBackup: async (result, { confirmWholeRestore }) => {
       let plan: BackupRestorePlan | undefined;
       const loaded = await loadWith(async () => {
         if (!result.ok) return result;
@@ -814,6 +837,19 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         return { ...result, data: untracked.trackedFile as unknown as LifeSyncData };
       }, { forceRotate: true });
       if (!loaded.result.ok && plan === 'joinThenRestore') restoreAfterJoin = null;
+      if (loaded.result.ok && plan === 'joinThenRestore') {
+        // 沒有 _sync 的舊備份會讓兩台一起回到那份（另一台的修改也會撤掉）：開始同步前先問用戶
+        let agreed = false;
+        try {
+          agreed = (await confirmWholeRestore()) === true;
+        } catch {
+          agreed = false;
+        }
+        if (!agreed) {
+          restoreAfterJoin = null;
+          plan = 'joinOnly';
+        }
+      }
       return plan && loaded.result.ok ? { ...loaded, backupPlan: plan } : loaded;
     },
     start() {

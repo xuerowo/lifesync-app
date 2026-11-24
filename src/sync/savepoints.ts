@@ -110,6 +110,11 @@ export interface LocalSavepointEntry {
   name: string;
   /** true：還沒上傳到雲端（沒網路時建立的），下次同步成功時補傳 */
   pending: boolean;
+  /**
+   * true：覆蓋時要刪掉、但雲端那份當時刪不掉（例如沒網路）。本機那份已經刪了，只剩記號；
+   * 清單上不顯示、不算在 20 個裡，下次同步成功時刪掉雲端那份再清掉記號。
+   */
+  deleting?: boolean;
 }
 
 /**
@@ -121,16 +126,22 @@ export interface SavepointLocalStore {
   read(name: string): MaybePromise<Uint8Array | null>;
   write(name: string, bytes: Uint8Array, pending: boolean): MaybePromise<void>;
   setPending(name: string, pending: boolean): MaybePromise<void>;
-  /** 不存在時不算錯 */
+  /** 不存在時不算錯；「等待刪除」的記號也一起清掉 */
   delete(name: string): MaybePromise<void>;
+  /** 刪掉本機那份，留下「等待刪除」記號（list 回傳 deleting: true），雲端那份等下次同步再刪 */
+  markDeleting(name: string): MaybePromise<void>;
 }
 
 /** 放在記憶體裡的本機存放（測試、還沒接上檔案時用） */
 export function createMemorySavepointStore(): SavepointLocalStore & { readonly files: Map<string, { bytes: Uint8Array; pending: boolean }> } {
   const files = new Map<string, { bytes: Uint8Array; pending: boolean }>();
+  const deleting = new Set<string>();
   return {
     files,
-    list: () => [...files].map(([name, f]) => ({ name, pending: f.pending })),
+    list: () => [
+      ...[...files].filter(([name]) => !deleting.has(name)).map(([name, f]) => ({ name, pending: f.pending })),
+      ...[...deleting].map((name) => ({ name, pending: false, deleting: true })),
+    ],
     read: (name) => files.get(name)?.bytes ?? null,
     write: (name, bytes, pending) => {
       files.set(name, { bytes: bytes.slice(), pending });
@@ -141,6 +152,11 @@ export function createMemorySavepointStore(): SavepointLocalStore & { readonly f
     },
     delete: (name) => {
       files.delete(name);
+      deleting.delete(name);
+    },
+    markDeleting: (name) => {
+      files.delete(name);
+      deleting.add(name);
     },
   };
 }
