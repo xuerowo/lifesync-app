@@ -42,7 +42,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
 
 /**
  * 紀錄某個欄位（或 '@status'、'@pos'）的戳記：有記的用記的；沒記的當成這筆的建立時間 created，
- * 沒有 created（轉換前就有的紀錄）就是 floor。合併（第 4 部分）比戳記時一律用這個。
+ * 沒有 created（轉換前就有的紀錄）就是 floor。合併（merge.ts）比戳記時一律用這個。
  */
 export function fieldStampOf(meta: Pick<SyncMetaShared, 'stamps' | 'created' | 'floor'>, key: RecordKey, stampKey: StampKey): Hlc {
   const own = meta.stamps[key];

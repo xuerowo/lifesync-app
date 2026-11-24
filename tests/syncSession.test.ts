@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { SyncSession, SyncSessionError, decideRotation, rotateMeta } from '../src/sync/session.ts';
 import type { SyncIdentity } from '../src/sync/session.ts';
-import { convertLegacy } from '../src/sync/convert.ts';
+import { bootstrapFromCloud, convertLegacy } from '../src/sync/convert.ts';
+import { stampChanges } from '../src/sync/diff.ts';
+import { createClock } from '../src/sync/hlc.ts';
+import { withLocalOnly } from '../src/sync/index.ts';
+import { toSharedMeta } from '../src/sync/metaIo.ts';
 import { stringifyDataFile } from '../src/sync/size.ts';
 import { counterTotal } from '../src/sync/model.ts';
-import type { SyncMetaLocal } from '../src/sync/model.ts';
+import type { CloudDoc, SyncMetaLocal } from '../src/sync/model.ts';
 import { normalizeData } from '../src/shared/defaultData.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import { DATA_SET, DEV_A, DEV_B, DEV_C, clockFor, fakeNow, smallData } from './syncFixtures.ts';
@@ -192,6 +196,48 @@ describe('SyncSession：存檔', () => {
     expect(session.commit(s1.seq)).toBe(false);
     expect(session.committedState.seq).toBe(s2.seq);
     expect(session.commit(999)).toBe(false);
+  });
+});
+
+describe('SyncSession.sync：同步的計算＋install（A1、A32）', () => {
+  /** 另一台：從這台的資料開始，改了一些東西 */
+  function remoteFrom(file: Record<string, unknown> & { _sync: SyncMetaLocal }) {
+    const { _sync, ...content } = file;
+    const { base: _b, ...shared } = _sync;
+    const boot = bootstrapFromCloud([{ ...content, _sync: shared }], DEV_C, { now: fakeNow(Date.UTC(2026, 10, 3)) });
+    const clock = createClock({ deviceId: DEV_C, now: fakeNow(Date.UTC(2026, 10, 3)), last: boot.meta.clock });
+    const edited = { ...boot.content, lotteryTickets: (boot.content.lotteryTickets || 0) + 4, rules: [] };
+    const meta = stampChanges(stampChanges(boot.meta, boot.content, clock).meta, edited, clock).meta;
+    return { ...meta.base, _sync: toSharedMeta(meta) } as CloudDoc;
+  }
+
+  it('結果裝進畫面後存檔：不用再蓋戳記，寫進檔案的同步資訊就是同步的結果；再同步一次什麼都不變', () => {
+    const { file, identity } = convertedFile();
+    const { session, data } = load(file, identity);
+    const remote = remoteFrom(file);
+    const d1 = session.derive(data, { ...data, cloudConfig: { ...data.cloudConfig, url: 'https://example.test' } });
+    const headBefore = session.head;
+    const r = session.sync(d1, [remote]);
+    expect(r.changed).toBe(true);
+    // 只算，不改 session 的狀態
+    expect(session.head).toBe(headBefore);
+    expect(r.content.rules).toEqual([]);
+    const installed = session.install(withLocalOnly(r.content, d1) as unknown as LifeSyncData, r.meta);
+    expect((installed.cloudConfig as { url: string }).url).toBe('https://example.test');
+    expect(installed.lotteryTickets).toBe((data.lotteryTickets || 0) + 4);
+    const saved = session.prepareSave(installed, 2);
+    expect(saved.changed).toBe(false);
+    expect(toSharedMeta(saved.payload._sync)).toEqual({ ...toSharedMeta(r.meta), saveNo: 2 });
+    expect(session.sync(installed, [remote]).changed).toBe(false);
+  });
+
+  it('要同步的資料不是這一代的最新資料：和 prepareSave 一樣拒絕', () => {
+    const { file, identity } = convertedFile();
+    const { session, data } = load(file, identity);
+    const d1 = session.derive(data, { ...data, lotteryTickets: 1 });
+    session.prepareSave(d1, 2);
+    expect(() => session.sync(data, [])).toThrow(SyncSessionError);
+    expect(() => session.sync({ ...d1 }, [])).toThrow(SyncSessionError);
   });
 });
 
