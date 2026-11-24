@@ -57,12 +57,24 @@ export function actualTicketDeduction(
   return Math.min(toRecover, owned);
 }
 
-/** 「並扣回 N 張抽卡券」這一段；張數被目前持有量限制時，說明實際只會扣多少 */
+/**
+ * 「並扣回 N 張抽卡券」這一段；張數被目前持有量限制時，說明實際只會扣多少。
+ * 券可以變成負數時（clampTickets: false，新同步啟用後），扣完會欠券就換行警告欠幾張。
+ * 呼叫端會在後面接「。」。
+ */
 function ticketPhrase(ticketsToRecover: number, currentTickets: unknown, options: TicketClampOptions): string {
   if (ticketsToRecover <= 0) return '不會扣抽卡券';
   const actual = actualTicketDeduction(ticketsToRecover, currentTickets, options);
   if (actual < ticketsToRecover) {
     return `並扣回抽卡券：應扣 ${ticketsToRecover} 張，你目前只有 ${actual} 張，會扣到 0 張`;
+  }
+  if (options.clampTickets === false) {
+    const owned = Number(currentTickets) || 0;
+    const after = owned - ticketsToRecover;
+    if (after < 0) {
+      const now = owned > 0 ? `你目前只有 ${owned} 張` : owned < 0 ? `你目前已經欠 ${-owned} 張` : '你目前沒有抽卡券';
+      return `並扣回 ${ticketsToRecover} 張抽卡券。\n注意：${now}，扣完會欠 ${-after} 張，之後拿到的券會先拿來補欠的`;
+    }
   }
   return `並扣回 ${ticketsToRecover} 張抽卡券`;
 }
