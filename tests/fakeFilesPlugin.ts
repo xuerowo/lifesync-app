@@ -119,7 +119,7 @@ export function createFakeFilesPlugin(
       return crashed;
     },
 
-    async list({ root, dir }) {
+    async list({ root, dir = '' }) {
       begin('list', root, [dir]);
       checkPath(dir);
       const entries: FilesEntry[] = names(dir, root).map((name) => {

@@ -4,7 +4,9 @@ import android.os.Bundle;
 
 import com.getcapacitor.BridgeActivity;
 import com.lifesync.app.alarm.PomodoroAlarmPlugin;
+import com.lifesync.app.files.FilesPlugin;
 import com.lifesync.app.gallery.GalleryCryptoPlugin;
+import com.lifesync.app.secure.CloudConfigPlugin;
 import com.lifesync.app.webdav.WebDavPlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -16,6 +18,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WebDavPlugin.class);
         registerPlugin(GalleryCryptoPlugin.class);
         registerPlugin(PomodoroAlarmPlugin.class);
+        registerPlugin(FilesPlugin.class);
+        registerPlugin(CloudConfigPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
