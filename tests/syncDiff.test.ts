@@ -405,6 +405,21 @@ describe('計數器：兩台裝置', () => {
     expect(counterTotal(merged[ck])).toBe(n + 3);
     expect(counterTotal(merged['@settings.lotteryTickets'])).toBe(a.data.lotteryTickets - 3);
   });
+
+  it('整份還原帶回「還沒完成過、沒有完成次數欄位」的舊版本：計數器歸零，materialize 後是 0（隨機收斂測試種子 43 找到的）', () => {
+    const { clock, meta, data } = setup();
+    const t = repeatTask(data);
+    const ck = `task:${t.id}.completionCount`;
+    expect(total(meta, ck)).toBe(t.completionCount);
+    const { completionCount: _drop, ...withoutCount } = t;
+    const restored = stampChanges(meta, { ...data, subTasks: data.subTasks.map((x) => (x.id === t.id ? (withoutCount as SubTask) : x)) }, clock);
+    expect(total(restored.meta, ck)).toBe(0);
+    const shown = materialize(indexRecords(restored.meta.base), restored.meta) as unknown as LifeSyncData;
+    expect(shown.subTasks.find((x) => x.id === t.id)?.completionCount).toBe(0);
+    // 值壞掉（不是數字）的欄位還是不動計數器
+    const broken = stampChanges(meta, { ...data, subTasks: data.subTasks.map((x) => (x.id === t.id ? ({ ...x, completionCount: 'x' } as unknown as SubTask) : x)) }, clock);
+    expect(total(broken.meta, ck)).toBe(t.completionCount);
+  });
 });
 
 describe('fieldStampOf', () => {
