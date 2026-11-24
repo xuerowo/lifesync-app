@@ -20,7 +20,8 @@ interface TaskHistoryEditorProps {
 type LocalHistory = EditingTaskHistory & Required<Pick<EditingTaskHistory, 'title' | 'majorTaskTitle' | 'indicatorId' | 'type'>>;
 
 const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHistoryEditorProps) => {
-  const { data, updateData } = useAppData();
+  // syncClampOptions：新同步啟用時完成次數照實加減；平常是 undefined
+  const { data, updateData, syncClampOptions } = useAppData();
   // 預設值先放進一個變數再展開：completedAt 在型別上一定有，直接寫在同一個物件裡型別檢查會說「一定被蓋掉」。
   // 執行起來和原本一樣（資料檔裡缺 completedAt 的舊紀錄仍會用現在時間）
   const defaults: LocalHistory = {
@@ -58,7 +59,7 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
       if (isNew) {
         // 補登不發抽卡券，所以記成 0 張：之後撤銷或刪除任務時，才不會扣到一張沒拿到的券
         const newRecord = { ...localItem, id: crypto.randomUUID(), rewardTickets: 0 };
-        return { ...prev, ...addHistoryRecord(prev, newRecord) };
+        return { ...prev, ...addHistoryRecord(prev, newRecord, syncClampOptions) };
       } else {
         // 不是補登時（isNew 為 false），editingTaskHistory 一定有 id，localItem 也帶著它，所以是完整的紀錄
         const edited = localItem as TaskHistoryRecord;

@@ -1,0 +1,323 @@
+// 設定頁的「新同步（測試中）」區塊：只在新同步打開時（沙盒加 --new-sync）出現，平常完全看不到。
+// 狀態、立即同步、提醒、另一組資料的選擇、存檔點（建立、讀回、刪除）。文字都在 src/domain/newSyncText.ts。
+import { useState } from 'react';
+import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
+import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
+import type { RestorePoint, SavepointRestorePoint } from '../../sync/savepoints.ts';
+import { snapshotSavedNote } from '../../domain/overwriteGuard.ts';
+import {
+  CONFIRM_USE_CLOUD_SET,
+  CONFIRM_USE_LOCAL_SET,
+  SAVEPOINTS_FULL_TEXT,
+  confirmDeleteSavepointMessage,
+  confirmReplaceSavepointMessage,
+  confirmRestorePointMessage,
+  describeSyncMode,
+  describeSyncOutcome,
+  formatSyncTime,
+  noticeLines,
+  restorePointDetails,
+  restorePointTitle,
+} from '../../domain/newSyncText.ts';
+
+interface NewSyncPanelProps {
+  sync: DesktopSync;
+  status: DesktopSyncStatus;
+}
+
+type Message = { tone: 'ok' | 'warning' | 'error'; text: string };
+
+const TONE_CLASS: Record<Message['tone'], string> = {
+  ok: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+  warning: 'bg-amber-50 border-amber-200 text-amber-800',
+  error: 'bg-rose-50 border-rose-200 text-rose-700',
+};
+
+const buttonClass =
+  'px-4 py-2 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 text-xs md:text-sm font-black hover:bg-sky-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+
+const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [name, setName] = useState('');
+  const [points, setPoints] = useState<RestorePoint[] | null>(null);
+  const [cloudAvailable, setCloudAvailable] = useState(true);
+  // 手動存檔點滿了：列出來讓用戶選一個取代或刪掉
+  const [fullList, setFullList] = useState<SavepointRestorePoint[] | null>(null);
+
+  const disabled = busy || status.mode === 'loading';
+  const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome) : null;
+  const notices = noticeLines(status.notices);
+
+  const run = async (fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fn();
+    } catch (error) {
+      setMessage({ tone: 'error', text: `發生錯誤：${(error as { message?: string })?.message ?? String(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const notReady = (): Message =>
+    status.configError
+      ? { tone: 'error', text: `讀不到測試用的雲端設定，沒辦法同步：${status.configError}` }
+      : { tone: 'warning', text: '現在還不能同步（資料還沒讀完，或資料檔有問題）。' };
+
+  const refreshPoints = async () => {
+    const list = await sync.listRestorePoints();
+    if (!list) {
+      setMessage(notReady());
+      return;
+    }
+    setPoints(list.points);
+    setCloudAvailable(list.cloudAvailable);
+  };
+
+  const handleSyncNow = () =>
+    run(async () => {
+      const outcome = await sync.syncNow('manual');
+      setMessage(outcome ? describeSyncOutcome(outcome) : notReady());
+    });
+
+  const handleResolve = (choice: 'useCloud' | 'useLocal') =>
+    run(async () => {
+      if (!confirm(choice === 'useCloud' ? CONFIRM_USE_CLOUD_SET : CONFIRM_USE_LOCAL_SET)) return;
+      const outcome = await sync.resolveConflict(choice);
+      setMessage(outcome ? describeSyncOutcome(outcome) : notReady());
+    });
+
+  const createSavepoint = async (replace?: SavepointRestorePoint) => {
+    const trimmed = name.trim();
+    const result = await sync.createSavepoint({ name: trimmed || null, ...(replace ? { replace: replace.id } : {}) });
+    if (!result) {
+      setMessage(notReady());
+      return;
+    }
+    if (result.status === 'unavailable') {
+      setMessage({ tone: 'warning', text: '現在還不能建立存檔點：新同步要先開始（先按「立即同步」）。' });
+      return;
+    }
+    if (result.status === 'full') {
+      setFullList(result.manual);
+      setMessage({ tone: 'warning', text: SAVEPOINTS_FULL_TEXT });
+      return;
+    }
+    setFullList(null);
+    setName('');
+    setMessage({
+      tone: 'ok',
+      text: result.uploaded
+        ? '已經建立存檔點，也存到雲端了。'
+        : '已經建立存檔點。這次沒連上雲端，先只存在這台，下次同步成功時會補傳。',
+    });
+    await refreshPoints();
+  };
+
+  const handleCreate = () => run(() => createSavepoint());
+
+  const handleReplace = (point: SavepointRestorePoint) =>
+    run(async () => {
+      if (!confirm(confirmReplaceSavepointMessage(point, name.trim() || null))) return;
+      await createSavepoint(point);
+    });
+
+  const deletePoint = async (point: RestorePoint): Promise<boolean> => {
+    const result = await sync.deleteSavepoint(point.id);
+    if (!result) {
+      setMessage(notReady());
+      return false;
+    }
+    if (result.status !== 'deleted') {
+      setMessage({
+        tone: 'error',
+        text: result.status === 'offline' ? '連不上雲端，這次沒有刪掉。等連得上時再試一次。' : `刪除失敗（${result.code}）：${result.message}`,
+      });
+      return false;
+    }
+    return true;
+  };
+
+  const handleDeleteFromFull = (point: SavepointRestorePoint) =>
+    run(async () => {
+      if (!confirm(confirmDeleteSavepointMessage(point))) return;
+      if (!(await deletePoint(point))) return;
+      setFullList((list) => (list ? list.filter((p) => p.id !== point.id) : list));
+      // 有空位了，接著建立新的
+      await createSavepoint();
+    });
+
+  const handleDelete = (point: RestorePoint) =>
+    run(async () => {
+      if (!confirm(confirmDeleteSavepointMessage(point))) return;
+      if (!(await deletePoint(point))) return;
+      setMessage({ tone: 'ok', text: '已經刪除這個存檔點。' });
+      await refreshPoints();
+    });
+
+  const handleRestore = (point: RestorePoint) =>
+    run(async () => {
+      if (!confirm(confirmRestorePointMessage(point))) return;
+      const result = await sync.restorePoint(point);
+      if (!result.ok) {
+        setMessage({ tone: 'error', text: `讀回失敗，資料沒有變動。原因：${result.error}` });
+        return;
+      }
+      setMessage({
+        tone: 'ok',
+        text: `已經讀回。另一台裝置下次同步時也會回到這份資料。${snapshotSavedNote({ ok: true, skipped: false, path: result.snapshotPath })}`,
+      });
+      await refreshPoints();
+    });
+
+  return (
+    <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border-2 border-dashed border-violet-300 shadow-xl text-sky-950 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
+          <CloudCog className="w-6 h-6 md:w-8 md:h-8 text-violet-500" /> 新同步（測試中）
+        </h2>
+        <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>
+      </div>
+
+      {/* 狀態 */}
+      <div className="p-4 md:p-5 rounded-2xl bg-white/70 border border-sky-100 space-y-1.5 text-xs md:text-sm font-bold">
+        <p>
+          狀態：{describeSyncMode(status.mode, status.unavailableReason)}
+          {status.syncing && <span className="ml-2 text-sky-500">同步中……</span>}
+        </p>
+        <p>上次同步成功：{status.lastSuccessAt === null ? '還沒有成功同步過' : formatSyncTime(status.lastSuccessAt)}</p>
+        {latest && status.lastOutcomeAt !== null && (
+          <p className={latest.tone === 'ok' ? 'text-emerald-700' : latest.tone === 'warning' ? 'text-amber-700' : 'text-rose-600'}>
+            最近一次（{formatSyncTime(status.lastOutcomeAt)}）：{latest.text}
+          </p>
+        )}
+        {status.configError && <p className="text-rose-600">讀不到測試用的雲端設定：{status.configError}</p>}
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <button type="button" onClick={handleSyncNow} disabled={disabled} className={buttonClass}>
+          <span className="inline-flex items-center gap-2">
+            <RefreshCw className={`w-4 h-4 ${status.syncing ? 'animate-spin' : ''}`} /> 立即同步
+          </span>
+        </button>
+      </div>
+
+      {message && (
+        <p role="status" className={`p-3 rounded-2xl border text-xs md:text-sm font-bold whitespace-pre-line ${TONE_CLASS[message.tone]}`}>
+          {message.text}
+        </p>
+      )}
+
+      {/* 提醒 */}
+      {notices.length > 0 && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-1.5">
+          <p className="text-xs md:text-sm font-black text-amber-800">要注意的事：</p>
+          {notices.map((line) => (
+            <p key={line} className="text-xs md:text-sm font-bold text-amber-800">・{line}</p>
+          ))}
+        </div>
+      )}
+
+      {/* 另一組資料 */}
+      {status.conflict && (
+        <div className="p-4 md:p-5 rounded-2xl bg-rose-50 border-2 border-rose-200 space-y-3">
+          <p className="flex items-start gap-2 text-xs md:text-sm font-black text-rose-700">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            雲端上有另一組資料，和這台的不是同一組。要用哪一組？選了之後，沒被選的那組會移到雲端的舊版區保留。
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={() => handleResolve('useCloud')} disabled={disabled} className={buttonClass}>
+              用雲端的
+            </button>
+            <button type="button" onClick={() => handleResolve('useLocal')} disabled={disabled} className={buttonClass}>
+              用這台的
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 存檔點 */}
+      <div className="space-y-3">
+        <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
+          <Archive className="w-5 h-5 text-violet-500" /> 存檔點
+        </h3>
+        <p className="text-[11px] md:text-xs font-bold text-sky-700">
+          存檔點是某個時候的完整資料，之後可以讀回來。讀回時兩台裝置都會回到那個時候。
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={60}
+            placeholder="名稱（可以不填）"
+            aria-label="存檔點名稱"
+            className="flex-1 min-w-[12rem] px-4 py-2 rounded-2xl bg-white border-2 border-sky-100 focus:border-sky-400 outline-none text-sm font-medium"
+          />
+          <button type="button" onClick={handleCreate} disabled={disabled} className={buttonClass}>
+            建立存檔點
+          </button>
+          <button type="button" onClick={() => run(refreshPoints)} disabled={disabled} className={buttonClass}>
+            {points ? '重新整理清單' : '列出可以讀回的'}
+          </button>
+        </div>
+
+        {fullList && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <p className="text-xs md:text-sm font-black text-amber-800">{SAVEPOINTS_FULL_TEXT}</p>
+            {fullList.map((point) => (
+              <div key={point.id} className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white/80">
+                <span className="flex-1 min-w-[10rem] text-xs md:text-sm font-bold">
+                  {restorePointTitle(point)}（{formatSyncTime(point.time)}）
+                </span>
+                <button type="button" onClick={() => handleReplace(point)} disabled={disabled} className={buttonClass}>
+                  用新的取代這個
+                </button>
+                <button type="button" onClick={() => handleDeleteFromFull(point)} disabled={disabled} className={buttonClass}>
+                  刪掉這個
+                </button>
+              </div>
+            ))}
+            <button type="button" onClick={() => setFullList(null)} className="text-xs font-black text-amber-700 underline">
+              先不建立
+            </button>
+          </div>
+        )}
+
+        {points && (
+          <div className="space-y-2">
+            {!cloudAvailable && (
+              <p className="text-xs font-bold text-amber-700">現在連不上雲端，只列出這台的存檔點。</p>
+            )}
+            {points.length === 0 && <p className="text-xs md:text-sm font-bold text-sky-600">還沒有可以讀回的存檔點。</p>}
+            {points.map((point) => (
+              <div key={`${point.type}:${point.id}`} className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white/80 border border-sky-100">
+                <div className="flex-1 min-w-[12rem]">
+                  <p className="text-xs md:text-sm font-black text-sky-900">{restorePointTitle(point)}</p>
+                  <p className="text-[11px] md:text-xs font-bold text-sky-600">{restorePointDetails(point, status.deviceId).join('・')}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRestore(point)}
+                  disabled={disabled || (point.type === 'savepoint' && Boolean(point.unreadable))}
+                  className={buttonClass}
+                >
+                  讀回
+                </button>
+                {point.type === 'savepoint' && (
+                  <button type="button" onClick={() => handleDelete(point)} disabled={disabled} className={buttonClass}>
+                    刪除
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default NewSyncPanel;

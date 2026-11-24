@@ -8,6 +8,7 @@ import { useLottery } from '../../hooks/useLottery.ts';
 import { RARITY_STYLES, RARITY_NAMES, ITEMS_PER_PAGE } from '../../constants/index.tsx';
 import RarityBadge from '../Shared/RarityBadge.tsx';
 import { deleteAchievementMessage } from '../../domain/confirmations.ts';
+import { OWED_TICKETS_NOTE, owedTicketsText } from '../../domain/newSyncText.ts';
 import { RARITIES, effectiveOdds, emptyPoolFallbacks, getPrizeSortName, hasAnyUsablePrize, movePoolPrize, prizeKeys, removePoolPrize, updatePoolPrize } from '../../domain/lottery.ts';
 import { computeLotteryStats } from '../../domain/lotteryStats.ts';
 import { clampPage, formatPageRange, getTotalPages } from '../../domain/pagination.ts';
@@ -105,7 +106,9 @@ const RewardsView = ({
   blurImages,
   setBlurImages
 }: RewardsViewProps) => {
-  const { data, updateData, getIndicatorStats, consumeLotteryTickets } = useAppData();
+  const { data, updateData, getIndicatorStats, consumeLotteryTickets, newSync } = useAppData();
+  // 新同步打開（沙盒限定）時券可能是負數（兩台同時用了券等）：顯示「欠 N 張」，不顯示可以改的數字。平常是 null
+  const owedTickets = newSync ? owedTicketsText(data.lotteryTickets) : null;
   const { performLottery } = useLottery();
   
   const [expandedImagePools, setExpandedImagePools] = useState<Record<string, boolean>>({});
@@ -293,6 +296,9 @@ const RewardsView = ({
                   <Tag className="w-4 h-4 md:w-5 md:h-5 text-amber-500 fill-current" />
                   <div className="flex items-center gap-1">
                     <span className="text-sm md:text-lg font-black text-sky-900">持有抽卡券：</span>
+                    {owedTickets ? (
+                      <span className="text-xl md:text-2xl font-black text-rose-500 px-2" title={OWED_TICKETS_NOTE}>{owedTickets}</span>
+                    ) : (<>
                     <input
                       type="number"
                       min="0"
@@ -304,6 +310,7 @@ const RewardsView = ({
                       aria-label="持有抽卡券張數"
                     />
                     <span className="text-sm md:text-lg font-black text-sky-900">張</span>
+                    </>)}
                   </div>
                 </div>
                 <h3 className="text-3xl md:text-4xl font-black text-sky-900 tracking-tight mb-1 md:mb-2">幸運抽卡</h3>

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import type { ReactNode } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
+import type { ReactNode, SetStateAction } from 'react';
 import { getTodayStr, getLocalISOString } from '../utils/index.ts';
 import { createDefaultData } from '../shared/defaultData.ts';
 import { computeActivePriorityTasks, createRecentGuard, isOneTimeTask, renumberPriorityTasks, restoreStoppedSubTask as restoreStoppedSubTaskChanges, stopSubTask as stopSubTaskChanges } from '../domain/tasks.ts';
@@ -13,14 +13,26 @@ import { withoutReenteredSecret } from '../domain/loadError.ts';
 import { AppDataContext } from './useAppData.ts';
 import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
+import { getDesktopSync } from '../platform/desktopSync.ts';
+import type { DesktopLoadResult, DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
 import type { SaveFailure } from '../domain/saveRetry.ts';
 import type { LifeSyncData, PomodoroRecord, SubTask } from '../types/data.ts';
 import type { CloudProgress, LoadFailure, RestoreBackupResult, RestoreInfo, SecretField } from '../types/electronApi.ts';
 import type {
-  AppDataContextValue, CompleteSubTaskOptions, DataUpdater, LoadBusy, LoadErrorState, RevertTaskCompletionOptions, TicketNotification,
+  AppDataContextValue, CompleteSubTaskOptions, DataUpdater, LoadBusy, LoadErrorState, RevertTaskCompletionOptions, SyncClampOptions, TicketNotification,
 } from './useAppData.ts';
+
+// 新同步（沙盒限定）沒開時用的空訂閱：useSyncExternalStore 一律要給
+const noSyncSubscribe = () => () => {};
+const noSyncStatus = (): DesktopSyncStatus | null => null;
+
+// 新同步開檔時補蓋了戳記（或換了裝置代號）：讀完要馬上存一次。用一個不會等於任何資料的物件當「還沒存」
+const NOT_SAVED_YET = {} as LifeSyncData;
+
+// 新同步啟用（資料已轉換）時：券、完成次數照實加減，可以變成負數（A13；完成次數只在畫面上顯示 0）
+const SYNC_CLAMP_OFF: SyncClampOptions = { clampTickets: false, clampCompletionCount: false };
 
 export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [ticketNotification, setTicketNotification] = useState<TicketNotification | null>(null);
@@ -74,6 +86,15 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const saveSeqRef = useRef(0);
   const savedSeqRef = useRef(0);
 
+  // 新同步（只在沙盒加 --new-sync 時打開；見 src/platform/desktopSync.ts）。沒開時一直是 null，下面所有新同步的分支都不會走到
+  const [newSync, setNewSync] = useState<DesktopSync | null>(null);
+  const syncRef = useRef<DesktopSync | null>(null);
+  const newSyncStatus = useSyncExternalStore(newSync ? newSync.subscribe : noSyncSubscribe, newSync ? newSync.getStatus : noSyncStatus);
+  // 資料已經轉換成新同步格式：券和完成次數不再在資料裡壓到 0
+  const syncClampOptions = newSyncStatus?.mode === 'active' ? SYNC_CLAMP_OFF : undefined;
+  // 開檔時的提醒（新同步打開、資料檔格式太新等）
+  const [loadWarning, setLoadWarning] = useState<string | null>(null);
+
   const markSaved = (seq: number, savedData: LifeSyncData) => {
     if (seq > savedSeqRef.current) {
       savedSeqRef.current = seq;
@@ -94,7 +115,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [secretsUnavailable, setSecretsUnavailable] = useState<SecretField[]>([]);
 
   // 讀取結果的共同處理：成功就換上資料、開放存檔；失敗就記下錯誤，畫面改顯示讀檔失敗畫面
-  const finishLoad = useCallback((result: AppLoadResult) => {
+  // needsSave：新同步開檔時補蓋了戳記或換了裝置代號，讀完要馬上存一次（原本的讀檔不會傳）
+  const finishLoad = useCallback((result: AppLoadResult, needsSave = false) => {
     if (!result.ok) {
       const info: LoadErrorState = {
         code: result.code || 'LOAD_FAILED',
@@ -112,7 +134,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       console.warn('部分雲端密碼無法解密，請重新輸入:', result.secretsUnavailable);
     }
     latestDataRef.current = result.data;
-    savedDataRef.current = result.data;
+    savedDataRef.current = needsSave ? NOT_SAVED_YET : result.data;
     canSaveRef.current = true;
     setData(result.data);
     setSecretsUnavailable(result.secretsUnavailable);
@@ -121,23 +143,99 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     return true;
   }, []);
 
+  const clearSaveFailure = useCallback(() => {
+    saveFailedRef.current = false;
+    saveFailCountRef.current = 0;
+    setSaveError(null);
+  }, []);
+
+  // 存一次檔（0.5 秒延遲到了、新同步要先存好時）。新同步沒開時和原本 effect 裡的存檔一模一樣（persistData）。
+  // force：內容和最後一次存好的相同也存（新同步換了裝置代號、換上同步結果之後要照常存一次）
+  const saveDataNow = useCallback(async (target: LifeSyncData, force = false) => {
+    if (target === savedDataRef.current && !force) {
+      // 期間已經存好了（例如關窗前的同步存檔）
+      if (saveFailedRef.current) clearSaveFailure();
+      return;
+    }
+    const seq = ++saveSeqRef.current;
+    const retrying = saveFailedRef.current;
+    if (retrying) setIsRetryingSave(true);
+    try {
+      const sync = syncRef.current;
+      if (sync) {
+        // 新同步：排隊、先加存檔號碼、蓋戳記再寫。這份已經不是畫面上的資料時略過（較新的會自己存）
+        if (!(await sync.save(target))) return;
+      } else {
+        await persistData(target);
+      }
+      markSaved(seq, target);
+      // 比最後一次失敗還新的存檔成功了，失敗的修改也已經包含在裡面
+      if (seq > lastFailedSeqRef.current && saveFailedRef.current) clearSaveFailure();
+    } catch (error) {
+      console.error('Failed to save data:', error);
+      // 較新的存檔已經成功，這次較舊的失敗不必理會
+      if (seq > savedSeqRef.current) {
+        lastFailedSeqRef.current = seq;
+        saveFailedRef.current = true;
+        saveFailCountRef.current += 1;
+        setSaveError(toSaveFailure(error, saveFailCountRef.current));
+      }
+    } finally {
+      if (retrying) setIsRetryingSave(false);
+    }
+  }, [clearSaveFailure]);
+
+  // 新同步：讀檔（換代號、補蓋戳記都在控制器裡做完），讀成功就開始自動同步
+  const loadWithSync = useCallback(async (sync: DesktopSync, read: () => Promise<DesktopLoadResult>) => {
+    const loaded = await read();
+    const ok = finishLoad(loaded.result, loaded.needsSave);
+    setLoadWarning(loaded.warning);
+    if (ok) sync.start();
+    return { loaded, ok };
+  }, [finishLoad]);
+
   // Load data
   useEffect(() => {
     let cancelled = false;
-    fetchAppData().then((result) => {
-      if (!cancelled) finishLoad(result);
+    void getDesktopSync().then((sync) => {
+      if (!sync) {
+        // 新同步沒開（一般情況）：和原本一樣
+        return fetchAppData().then((result) => {
+          if (!cancelled) finishLoad(result);
+        });
+      }
+      syncRef.current = sync;
+      setNewSync(sync);
+      // 控制器是整個 App 共用的；StrictMode 重跑時再接一次也沒關係，讀檔也只會讀一次
+      sync.attach({
+        render: (next) => setData(next),
+        flushPending: async () => {
+          pendingSaveRef.current.cancel();
+          if (!canSaveRef.current) return;
+          const current = sync.currentData();
+          if (!current || (current === savedDataRef.current && !saveFailedRef.current)) return;
+          await saveDataNow(current);
+        },
+        saveNow: (next, force) => saveDataNow(next, force),
+      });
+      return sync.load().then(async (loaded) => {
+        if (cancelled) return;
+        await loadWithSync(sync, async () => loaded);
+      });
     });
     return () => {
       cancelled = true;
     };
-  }, [finishLoad]);
+  }, [finishLoad, saveDataNow, loadWithSync]);
 
   // 讀檔失敗畫面的「重試」
   const retryLoad = async () => {
     if (loadBusy) return;
     setLoadBusy('retry');
     setRestoreFailure(null);
-    finishLoad(await fetchAppData());
+    const sync = syncRef.current;
+    if (sync) await loadWithSync(sync, () => sync.load());
+    else finishLoad(await fetchAppData());
     setLoadBusy(null);
   };
 
@@ -155,8 +253,15 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       res = { status: 'error', code: 'RESTORE_FAILED', error: messageOf(error) || String(error) };
     }
     if (res && (res.status === 'ok' || res.status === 'new')) {
-      finishLoad(toLoadResult(res));
-      setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
+      const sync = syncRef.current;
+      if (sync) {
+        // 新同步：主程序已經換了裝置代號（A4），這裡照開檔的規則再處理一次
+        const { loaded } = await loadWithSync(sync, () => sync.loadFrom(toLoadResult(res)));
+        if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
+      } else {
+        finishLoad(toLoadResult(res));
+        setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
+      }
     } else {
       console.error('Failed to restore from backup:', res);
       // 不是 ok 也不是 new，就是還原失敗的結果；型別檢查分辨不出「兩個都不是」，所以用 as 說明
@@ -171,43 +276,16 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     if (isLoading || loadError) return;
     // 和最後一次存好的內容相同（例如剛載入完），不必再存；但失敗狀態下仍要往下走，才能清掉紅色提示
     if (data === savedDataRef.current && !saveFailedRef.current) return;
-    const clearSaveFailure = () => {
-      saveFailedRef.current = false;
-      saveFailCountRef.current = 0;
-      setSaveError(null);
-    };
-    const saveData = async () => {
-      if (data === savedDataRef.current) {
-        // 期間已經存好了（例如關窗前的同步存檔）
-        if (saveFailedRef.current) clearSaveFailure();
-        return;
-      }
-      const seq = ++saveSeqRef.current;
-      const retrying = saveFailedRef.current;
-      if (retrying) setIsRetryingSave(true);
-      try {
-        await persistData(data);
-        markSaved(seq, data);
-        // 比最後一次失敗還新的存檔成功了，失敗的修改也已經包含在裡面
-        if (seq > lastFailedSeqRef.current && saveFailedRef.current) clearSaveFailure();
-      } catch (error) {
-        console.error('Failed to save data:', error);
-        // 較新的存檔已經成功，這次較舊的失敗不必理會
-        if (seq > savedSeqRef.current) {
-          lastFailedSeqRef.current = seq;
-          saveFailedRef.current = true;
-          saveFailCountRef.current += 1;
-          setSaveError(toSaveFailure(error, saveFailCountRef.current));
-        }
-      } finally {
-        if (retrying) setIsRetryingSave(false);
-      }
-    };
     // 修改後 500 毫秒才存（連續修改只存一次）；手機退到背景時會提早存（見下面的 installFlushOnBackground）
     const pendingSave = pendingSaveRef.current;
-    pendingSave.schedule(() => void saveData(), 500);
+    pendingSave.schedule(() => void saveDataNow(data), 500);
     return () => pendingSave.cancel();
-  }, [data, isLoading, loadError, saveRetryNonce]);
+  }, [data, isLoading, loadError, saveRetryNonce, saveDataNow]);
+
+  // 新同步：資料變了，最後一次修改後 30 秒同步（讀檔、同步換上的資料不算）
+  useEffect(() => {
+    newSync?.noteChange(data);
+  }, [data, newSync]);
 
   // 手機（Capacitor）退到背景時，把還在等的存檔馬上存完：之後 App 隨時可能被滑掉或被系統關掉。
   // 電腦版關窗時由下面的 beforeunload 同步存檔處理；電腦版和瀏覽器模式這裡什麼都不做。
@@ -230,10 +308,18 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     const handleBeforeUnload = () => {
       if (!window.electronAPI?.saveDataSync) return;
       if (!canSaveRef.current) return;
-      const latest = latestDataRef.current;
+      const sync = syncRef.current;
+      // 新同步打開時，畫面資料的「真相」在控制器裡（latestDataRef 要等重繪後才更新）
+      const latest = sync?.currentData() ?? latestDataRef.current;
       if (latest === savedDataRef.current) return;
       const seq = ++saveSeqRef.current;
       try {
+        if (sync) {
+          // 新同步：身分檔先加存檔號碼、蓋戳記，再同步寫入
+          if (sync.saveSync(latest)) markSaved(seq, latest);
+          else console.error('Failed to save data before unload (new sync)');
+          return;
+        }
         const res = window.electronAPI.saveDataSync(latest);
         if (res?.success) {
           markSaved(seq, latest);
@@ -248,13 +334,22 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
 
-  const updateData = (updater: DataUpdater) => setData(prev => {
+  // 畫面改資料：新同步讀完檔之後，一律經過控制器（同步算出結果、登記，再交給 React）；沒開時就是原本的 setData
+  const setDataTracked = useCallback((action: SetStateAction<LifeSyncData>) => {
+    const sync = syncRef.current;
+    if (sync && sync.isLoaded()) sync.apply(action);
+    else setData(action);
+  }, []);
+
+  const updateData = (updater: DataUpdater) => setDataTracked(prev => {
     const newData = typeof updater === 'function' ? updater(prev) : updater;
     return { ...prev, ...newData };
   });
 
   // 成就與維度的進度。跟著計畫一起收起來、沒做完的一次性任務不算（Q13，規則見 domain/plans.ts）
-  const getIndicatorStats: AppDataContextValue['getIndicatorStats'] = (indicatorId) => countIndicatorProgress(data, indicatorId);
+  // 新同步啟用時完成次數可能存成負數（A13）：只在這裡（畫面上）當成 0
+  const getIndicatorStats: AppDataContextValue['getIndicatorStats'] = (indicatorId) =>
+    countIndicatorProgress(data, indicatorId, syncClampOptions ? { clampCompletionCount: true } : undefined);
 
   // 重排優先順序（1..n），規則見 domain/tasks.ts
   const reorderPriorityTasks = renumberPriorityTasks;
@@ -307,7 +402,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   // 規則見 domain/taskActions.ts；這裡只負責「扣了幾張券」的提示
   const applyRevertTaskCompletion = (id: string, skipTicketUpdate: boolean, recordId: string | undefined) => updateData(prev => {
-    const result = revertTaskCompletionChanges(prev, id, { recordId, deductTickets: !skipTicketUpdate });
+    const result = revertTaskCompletionChanges(prev, id, { recordId, deductTickets: !skipTicketUpdate, ...syncClampOptions });
     if (!result) return prev;
     if (result.ticketsDeducted > 0) {
       setTicketNotification({ count: result.ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
@@ -327,7 +422,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   // 刪除任務、刪除計畫：連同完成紀錄一起刪，並扣回那些紀錄記的券（規則見 domain/taskActions.ts）
   const deleteSubTask = (id: string) => updateData(prev => {
-    const { changes, ticketsDeducted } = deleteTaskChanges(prev, id);
+    const { changes, ticketsDeducted } = deleteTaskChanges(prev, id, syncClampOptions);
     if (ticketsDeducted > 0) {
       setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
@@ -335,7 +430,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   });
 
   const deleteMajorTask = (id: string) => updateData(prev => {
-    const { changes, ticketsDeducted } = deletePlanChanges(prev, id);
+    const { changes, ticketsDeducted } = deletePlanChanges(prev, id, syncClampOptions);
     if (ticketsDeducted > 0) {
       setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
@@ -441,7 +536,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   const value: AppDataContextValue = {
     data,
-    setData,
+    setData: setDataTracked,
     updateData,
     isLoading,
     loadError,
@@ -481,7 +576,12 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     isSyncing,
     setIsSyncing,
     syncProgress,
-    setSyncProgress
+    setSyncProgress,
+    newSync,
+    newSyncStatus,
+    syncClampOptions,
+    loadWarning,
+    dismissLoadWarning: () => setLoadWarning(null),
   };
 
   return (

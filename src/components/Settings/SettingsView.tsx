@@ -13,6 +13,9 @@ import {
   cloudUploadSuccessMessage, cloudRestoreFailureMessage, galleryResultMessage, CONFIRM_CLOUD_UPLOAD
 } from '../../domain/cloudUpload.ts';
 import { backupRestoreSuccessMessage, backupRestoreAbortedMessage } from '../../domain/backupRestore.ts';
+import type { OverwriteSnapshot } from '../../domain/overwriteGuard.ts';
+import { withWholeRestoreSyncNote } from '../../domain/newSyncText.ts';
+import NewSyncPanel from './NewSyncPanel.tsx';
 import { describeCloudError } from '../../shared/errorMessages.ts';
 import {
   evaluateMasterPassword, masterPasswordBlockMessage, isInsecureWebdavUrl, INSECURE_URL_WARNING,
@@ -34,7 +37,7 @@ const PhoneNotYetNote = () => (
 const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
 
 const SettingsView = () => {
-  const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered } = useAppData();
+  const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered, newSync, newSyncStatus } = useAppData();
   const [testResult, setTestResult] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [testBuild, setTestBuild] = useState(false);
@@ -99,6 +102,20 @@ const SettingsView = () => {
     return Boolean(message);
   };
 
+  // --- 整份還原（完整備份、匯入 JSON、從雲端還原）共用 ---
+  // 新同步沒開時（平常）：和原本一樣，拍快照（先存好畫面上的資料）、再用 mergeIncomingData 換上。
+  // 新同步打開時（沙盒限定）：先同步一次 → 存好 → 拍快照 → 換上 → 存檔 → 同步（另一台同步時也會跟著回到這份資料）
+  const confirmWholeRestore = (message: string) => confirm(newSync ? withWholeRestoreSyncNote(message) : message);
+  const snapshotForRestore = async (reason: string): Promise<OverwriteSnapshot> => {
+    if (!newSync) return snapshotBeforeOverwrite(window.electronAPI, { reason, data });
+    const begun = await newSync.beginWholeRestore(reason);
+    return begun.ok ? { ok: true, skipped: false, path: begun.snapshotPath } : begun;
+  };
+  const applyIncoming = async (incoming: unknown) => {
+    if (newSync) await newSync.finishWholeRestore(incoming);
+    else setData(prev => mergeIncomingData(prev, incoming));
+  };
+
   // --- 本機備份處理 ---
 
   const handleFullExport = async () => {
@@ -132,13 +149,13 @@ const SettingsView = () => {
     const backupDir = await window.electronAPI.selectDirectory();
     if (!backupDir) return;
 
-    if (!confirm(CONFIRM_BACKUP_RESTORE)) return;
+    if (!confirmWholeRestore(CONFIRM_BACKUP_RESTORE)) return;
 
     setIsSyncing(true);
     setSyncProgress({ message: '正在備份目前的資料……' });
     try {
         // 覆蓋前先拍快照；失敗就整個取消，連圖庫也不動
-        const snapshot = await snapshotBeforeOverwrite(window.electronAPI, { reason: SNAPSHOT_REASONS.backupRestore, data });
+        const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.backupRestore);
         if (!snapshot.ok) {
             alert(snapshotFailedMessage(snapshot));
             return;
@@ -153,7 +170,7 @@ const SettingsView = () => {
                 alert('還原失敗：這個資料夾裡的資料檔不是 LifeSync 的資料。\n\n目前的資料沒有變動。');
             } else {
                 // 雲端設定保留這台電腦目前的，不用備份裡的
-                setData(prev => mergeIncomingData(prev, result.data));
+                await applyIncoming(result.data);
                 // 有幾張圖片複製失敗時資料照樣還原，訊息會寫出哪些圖片沒有複製
                 alert(`${backupRestoreSuccessMessage(result.gallery)}${snapshotSavedNote(snapshot)}`);
             }
@@ -193,15 +210,20 @@ const SettingsView = () => {
         canSnapshot: canSnapshot(window.electronAPI),
         device: phoneNotYet ? 'phone' : 'computer',
       });
-      if (!confirm(confirmText)) return;
+      if (!confirmWholeRestore(confirmText)) return;
       // 覆蓋前先拍快照；失敗就不匯入
-      const snapshot = await snapshotBeforeOverwrite(window.electronAPI, { reason: SNAPSHOT_REASONS.jsonImport, data });
+      const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.jsonImport);
       if (!snapshot.ok) {
         alert(snapshotFailedMessage(snapshot));
         return;
       }
       // 雲端設定保留這台電腦目前的，不用檔案裡的（檔案裡的密碼可能是加密過、這台解不開的字串）
-      setData(prev => mergeIncomingData(prev, imported));
+      try {
+        await applyIncoming(imported);
+      } catch (err) {
+        alert(`匯入時發生錯誤：${errMessage(err)}`);
+        return;
+      }
       alert(`資料匯入成功！${snapshotSavedNote(snapshot)}`);
     };
     reader.readAsText(file);
@@ -274,7 +296,7 @@ const SettingsView = () => {
       return;
     }
     if (!window.electronAPI) return;
-    if (!confirm(CONFIRM_CLOUD_RESTORE)) return;
+    if (!confirmWholeRestore(CONFIRM_CLOUD_RESTORE)) return;
     setIsSyncing(true);
     setSyncProgress({ message: '正在從雲端下載資料……' });
     try {
@@ -288,13 +310,13 @@ const SettingsView = () => {
         if (!isImportableData(imported)) throw new Error('雲端上的檔案不是 LifeSync 的資料格式');
         // 下載、解密都成功了，覆蓋前先拍快照；失敗就不覆蓋
         setSyncProgress({ message: '正在備份目前的資料……' });
-        const snapshot = await snapshotBeforeOverwrite(window.electronAPI, { reason: SNAPSHOT_REASONS.cloudRestore, data });
+        const snapshot = await snapshotForRestore(SNAPSHOT_REASONS.cloudRestore);
         if (!snapshot.ok) {
           alert(snapshotFailedMessage(snapshot));
           return;
         }
         // 雲端設定保留這台電腦目前的，不用雲端那份的
-        setData(prev => mergeIncomingData(prev, imported));
+        await applyIncoming(imported);
         alert(`已從雲端還原資料！${snapshotSavedNote(snapshot)}`);
       } else {
         alert(`下載失敗：${result.error}\n\n這台電腦上的資料沒有變動。`);
@@ -364,6 +386,9 @@ const SettingsView = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
       
+      {/* 新同步（測試中）：只在沙盒加 --new-sync 時出現 */}
+      {newSync && newSyncStatus && <NewSyncPanel sync={newSync} status={newSyncStatus} />}
+
       {/* 本機完整備份 */}
       <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-center text-sky-950">
         <h2 className="text-2xl md:text-3xl font-black mb-8 md:mb-12 text-sky-900 flex items-center justify-center gap-3 md:gap-4 text-sky-950">
@@ -688,14 +713,15 @@ const SettingsView = () => {
               >
                 測試連線
               </button>
-              <button
+              {/* 新同步打開時（沙盒限定）不提供整份上傳：雲端改由新同步管理，舊的整份上傳會蓋掉另一台的修改 */}
+              {!newSync && <button
                 disabled={isSyncing || phoneNotYet}
                 onClick={handleCloudUpload}
                 className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-700 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 text-sm text-sky-950"
               >
                 {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Cloud className="w-4 h-4 md:w-5 md:h-5 text-sky-500" />}
                 上傳到雲端
-              </button>
+              </button>}
               <button
                 disabled={isSyncing || phoneNotYet}
                 onClick={handleCloudDownload}

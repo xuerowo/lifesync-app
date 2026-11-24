@@ -116,12 +116,14 @@ export function restorePlan(data: PlanData | null | undefined, planId: string): 
 export function countIndicatorProgress(
   data: Partial<Pick<LifeSyncData, 'subTasks' | 'archivedSubTasks'>> | null | undefined,
   indicatorId: AchievementCategory,
+  /** clampCompletionCount：負的完成次數當成 0（新同步啟用後完成次數可能存成負數，只在畫面上顯示 0，A13）。不給時照原本的算法 */
+  { clampCompletionCount = false }: { clampCompletionCount?: boolean } = {},
 ): number {
   const matches = (s: SubTask) => indicatorId === 'total' || s.indicatorId === indicatorId;
   const active = (data?.subTasks || []).filter((s) => matches(s) && isCounted(s));
   const archived = (data?.archivedSubTasks || []).filter(matches);
   return [...active, ...archived].reduce((acc: number, s: ArchivedSubTask) => {
-    if (isCounted(s)) return acc + (s.completionCount || 0);
+    if (isCounted(s)) return acc + (clampCompletionCount ? Math.max(0, s.completionCount || 0) : s.completionCount || 0);
     return acc + (isArchivedWithPlan(s) ? 0 : 1);
   }, 0);
 }

@@ -107,7 +107,8 @@ function useSortSensors() {
 const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask }: TasksViewProps) => {
   const {
     data, updateData, activePriorityTasks, toggleMajorTask, restoreMajorTask,
-    completeSubTaskData, revertTaskCompletion, deleteMajorTask, deleteSubTask, stopSubTask, restoreStoppedSubTask
+    completeSubTaskData, revertTaskCompletion, deleteMajorTask, deleteSubTask, stopSubTask, restoreStoppedSubTask,
+    syncClampOptions
   } = useAppData();
   const [expandedArchived, setExpandedArchived] = useState<Record<string, boolean>>({});
   const [filterIndicator, setFilterIndicator] = useState<IndicatorId | 'all'>('all');
@@ -177,13 +178,13 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
 
   // 會刪資料或扣券的操作，一律先確認；確認文字寫明會刪幾筆紀錄、扣幾張券
   const confirmRevert = (subId: string, majorTaskId?: string) => {
-    if (!confirm(revertCompletionMessage(data, subId))) return;
+    if (!confirm(revertCompletionMessage(data, subId, syncClampOptions))) return;
     if (majorTaskId) lastInteractedMajorId.current = majorTaskId;
     revertTaskCompletion(subId);
   };
 
   const confirmDeleteSubTask = (subId: string, majorTaskId: string) => {
-    if (!confirm(deleteSubTaskMessage(data, subId))) return;
+    if (!confirm(deleteSubTaskMessage(data, subId, syncClampOptions))) return;
     lastInteractedMajorId.current = majorTaskId;
     deleteSubTask(subId);
   };
@@ -203,7 +204,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
   };
 
   const confirmDeleteMajorTask = (majorTaskId: string) => {
-    if (confirm(deleteMajorTaskMessage(data, majorTaskId))) deleteMajorTask(majorTaskId);
+    if (confirm(deleteMajorTaskMessage(data, majorTaskId, syncClampOptions))) deleteMajorTask(majorTaskId);
   };
 
   // 新增計畫：篩選某個維度時就用那個維度，否則用第一個有目標的維度（打開後可以在設定裡改）

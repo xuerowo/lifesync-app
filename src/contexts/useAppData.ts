@@ -9,6 +9,7 @@ import type { CloudProgress, RestoreInfo, SecretField } from '../types/electronA
 import type { LoadErrorInfo } from '../domain/loadError.ts';
 import type { SaveFailure } from '../domain/saveRetry.ts';
 import type { renumberPriorityTasks } from '../domain/tasks.ts';
+import type { DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 
 /** updateData 的參數：要改的欄位，或「拿目前的資料、回傳要改的欄位」的函式。結果會和目前的資料合併 */
 export type DataUpdate = Partial<LifeSyncData>;
@@ -44,6 +45,15 @@ export interface CompleteSubTaskOptions {
 /** revertTaskCompletion 的選項：recordId 指定要撤銷哪一筆完成紀錄 */
 export interface RevertTaskCompletionOptions {
   recordId?: string;
+}
+
+/**
+ * 新同步啟用（資料已轉換）時傳給 domain 函式的選項：券、完成次數照實加減，可以變成負數（A13）。
+ * 新同步沒開或還沒轉換時是 undefined（和不傳一樣，維持原本最少到 0 的規則）。
+ */
+export interface SyncClampOptions {
+  clampTickets: false;
+  clampCompletionCount: false;
 }
 
 /** useAppData() 回傳的內容 */
@@ -104,6 +114,15 @@ export interface AppDataContextValue {
   setIsSyncing: Dispatch<SetStateAction<boolean>>;
   syncProgress: CloudProgress | null;
   setSyncProgress: Dispatch<SetStateAction<CloudProgress | null>>;
+  /** 新同步的控制器（只在沙盒加 --new-sync 時有；平常是 null，畫面完全照原本的樣子） */
+  newSync: DesktopSync | null;
+  /** 新同步的狀態（沒開時是 null） */
+  newSyncStatus: DesktopSyncStatus | null;
+  /** 新同步啟用時傳給扣券、改完成次數的 domain 函式；沒啟用時是 undefined */
+  syncClampOptions: SyncClampOptions | undefined;
+  /** 開檔時的提醒（例如資料檔是比較新版本的程式存的）；只有新同步打開時才會有 */
+  loadWarning: string | null;
+  dismissLoadWarning: () => void;
 }
 
 export const AppDataContext = createContext<AppDataContextValue | undefined>(undefined);

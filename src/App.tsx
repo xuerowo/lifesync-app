@@ -47,7 +47,7 @@ const App = () => {
     isSyncing, syncProgress,
     loadError, loadBusy, restoreFailure, retryLoad, canRestoreFromBackup, restoreFromBackup,
     restoreNotice, dismissRestoreNotice, secretsUnavailable, dismissSecretsNotice,
-    saveError, isRetryingSave, retrySaveNow
+    saveError, isRetryingSave, retrySaveNow, loadWarning, dismissLoadWarning
   } = useAppData();
   const secretsNoticeText = describeSecretsUnavailable(secretsUnavailable);
 
@@ -344,6 +344,8 @@ const App = () => {
         {restoreNotice && (
           <NoticeBar tone="success" lines={describeRestoreSuccess(restoreNotice)} onDismiss={dismissRestoreNotice} />
         )}
+        {/* 開檔時的提醒（只有新同步打開時才會有，例如資料檔是比較新版本的程式存的） */}
+        {loadWarning && <NoticeBar tone="warning" lines={[loadWarning]} onDismiss={dismissLoadWarning} />}
         {secretsNoticeText && (
           <NoticeBar
             tone="warning"

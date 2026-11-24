@@ -16,7 +16,8 @@ interface TasksHistoryProps {
 }
 
 const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
-  const { data, updateData } = useAppData();
+  // syncClampOptions：新同步啟用時完成次數照實減（可以變成負數，畫面上顯示 0）；平常是 undefined
+  const { data, updateData, syncClampOptions } = useAppData();
   const [currentPageState, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -37,14 +38,14 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
   // 刪除紀錄時，對應任務的完成次數跟著減少（Q18，規則見 domain/taskHistory.ts）；確認文字會寫出次數怎麼變
   const handleDelete = (id: string) => {
     if (confirm(deleteHistoryRecordsMessage(data, [id]))) {
-      updateData(prev => ({ ...prev, ...deleteHistoryRecords(prev, [id]) }));
+      updateData(prev => ({ ...prev, ...deleteHistoryRecords(prev, [id], syncClampOptions) }));
     }
   };
 
   const handleBulkDelete = () => {
     const ids = [...selectedIds];
     if (confirm(deleteHistoryRecordsMessage(data, ids))) {
-      updateData(prev => ({ ...prev, ...deleteHistoryRecords(prev, ids) }));
+      updateData(prev => ({ ...prev, ...deleteHistoryRecords(prev, ids, syncClampOptions) }));
       setSelectedIds([]);
     }
   };
