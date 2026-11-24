@@ -10,6 +10,8 @@
 //   npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1（新同步功能的開關，electron/syncIdentity.ts 的 isNewSyncEnabled 讀它），
 //                                            並指向測試用雲端設定（系統暫存資料夾的 lifesync-sync-test\config.json，見 ensureSyncTestConfig）
 //   node scripts/dev-sandbox.ts --no-launch  只建立沙盒資料夾、印出路徑就結束，不啟動任何程式
+//   npm run sandbox -- --built --debug-port 9301
+//                                            給 Electron 加上 --remote-debugging-port=9301（只聽本機），讓自動測試用 CDP 操作畫面
 //
 // 複製進來的資料會清掉雲端設定（網址、帳號、密碼、主密碼，並關閉雲端），避免誤連真實雲端。
 // 沙盒放在系統暫存資料夾，結束後不會自動刪除，方便檢查；路徑會印在畫面上。
@@ -46,7 +48,9 @@ const HELP = `用法：
   npm run sandbox -- --browser             改用瀏覽器模式（server.ts + 網頁）
   npm run sandbox -- --built               改用建置好的版本開 Electron，可以同時開好幾個沙盒
   npm run sandbox -- --new-sync            打開新同步（測試中），連本機假雲端（另外執行 npm run mock-webdav）
-  node scripts/dev-sandbox.ts --no-launch  只建立沙盒、印出路徑，不啟動程式`;
+  node scripts/dev-sandbox.ts --no-launch  只建立沙盒、印出路徑，不啟動程式
+  npm run sandbox -- --built --debug-port <連接埠>
+                                           開放 Electron 的遠端除錯連接埠（只聽本機），給自動測試操作畫面`;
 
 function fail(message: string): never {
   console.error(`[sandbox] ${message}`);
@@ -66,6 +70,8 @@ export interface SandboxOptions {
   noLaunch: boolean;
   /** 啟動的程式加上 LIFESYNC_NEW_SYNC=1 */
   newSync: boolean;
+  /** 給 Electron 加 --remote-debugging-port（只用在 --built）；null = 不開 */
+  debugPort: number | null;
   help: boolean;
 }
 
@@ -77,6 +83,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
     built: false,
     noLaunch: false,
     newSync: false,
+    debugPort: null,
     help: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -101,6 +108,11 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
       options.noLaunch = true;
     } else if (arg === '--new-sync') {
       options.newSync = true;
+    } else if (arg === '--debug-port') {
+      const value = argv[++i];
+      const port = Number(value);
+      if (!value || !/^\d+$/.test(value) || port < 1024 || port > 65535) throw new SandboxArgsError('--debug-port 後面要接 1024～65535 的連接埠');
+      options.debugPort = port;
     } else if (arg === '--help' || arg === '-h') {
       options.help = true;
     } else {
@@ -112,6 +124,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env):
   if (options.noLaunch && (options.built || options.browser || options.newSync)) {
     throw new SandboxArgsError('--no-launch 不會啟動程式，不能和 --built、--browser、--new-sync 一起用');
   }
+  if (options.debugPort !== null && !options.built) throw new SandboxArgsError('--debug-port 只能和 --built 一起用');
   return options;
 }
 
@@ -395,6 +408,14 @@ async function prepareBuiltApp(sandboxDir: string): Promise<string> {
   );
 }
 
+/**
+ * --built 時給 electron.exe 的參數。--debug-port：Chromium 的遠端除錯（CDP）連接埠，預設只聽 127.0.0.1，
+ * 自動測試用它點畫面（第 1 階段計畫修訂 A18）。
+ */
+export function electronArgs(appDir: string, debugPort: number | null): string[] {
+  return debugPort === null ? [appDir] : [`--remote-debugging-port=${debugPort}`, appDir];
+}
+
 function startChildren(sandboxDir: string, options: SandboxOptions, appDir: string | null, syncTestConfig: string | null) {
   const isWindows = process.platform === 'win32';
   const baseEnv = buildChildEnv(process.env, sandboxDir, { newSync: options.newSync, syncTestConfig });
@@ -440,7 +461,7 @@ function startChildren(sandboxDir: string, options: SandboxOptions, appDir: stri
   } else if (appDir) {
     // electron 套件在 Node 裡 require 進來就是 electron.exe 的路徑
     const electronPath = createRequire(import.meta.url)('electron') as string;
-    run('Electron（建置好的版本）', electronPath, [appDir], baseEnv, false);
+    run('Electron（建置好的版本）', electronPath, electronArgs(appDir, options.debugPort), baseEnv, false);
   } else {
     run('vite + Electron', 'npx', ['vite'], baseEnv, isWindows);
   }
@@ -486,7 +507,7 @@ async function main() {
   info('');
   info(`[sandbox] 沙盒資料夾：${sandboxDir}`);
   info(`[sandbox] 資料檔：${path.join(sandboxDir, DATA_FILE_NAME)}${options.reuse ? '（沿用既有沙盒）' : options.copyFrom ? `（複製自 ${options.copyFrom}）` : '（空資料）'}`);
-  info(`[sandbox] 模式：${mode}${options.newSync ? '；LIFESYNC_NEW_SYNC=1' : ''}${options.noLaunch ? '' : '；按 Ctrl+C 結束'}`);
+  info(`[sandbox] 模式：${mode}${options.newSync ? '；LIFESYNC_NEW_SYNC=1' : ''}${options.debugPort !== null ? `；遠端除錯 127.0.0.1:${options.debugPort}` : ''}${options.noLaunch ? '' : '；按 Ctrl+C 結束'}`);
   info('');
 
   if (options.noLaunch) {

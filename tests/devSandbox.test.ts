@@ -10,6 +10,7 @@ import {
   BUILD_OUTPUTS,
   buildChildEnv,
   createSandbox,
+  electronArgs,
   ensureSyncTestConfig,
   isBuildUpToDate,
   isSandboxDir,
@@ -77,7 +78,7 @@ describe('dev-sandbox isSandboxDir', () => {
 })
 
 describe('dev-sandbox parseArgs', () => {
-  const defaults = { copyFrom: null, reuse: null, browser: false, built: false, noLaunch: false, newSync: false, help: false }
+  const defaults = { copyFrom: null, reuse: null, browser: false, built: false, noLaunch: false, newSync: false, debugPort: null, help: false }
 
   it('沒有參數時是預設值；新參數各自打開', () => {
     expect(parseArgs([])).toEqual(defaults)
@@ -110,10 +111,28 @@ describe('dev-sandbox parseArgs', () => {
       ['--no-launch', '--built'],
       ['--no-launch', '--browser'],
       ['--no-launch', '--new-sync'],
+      ['--debug-port', '9301'],
+      ['--browser', '--debug-port', '9301'],
+      ['--built', '--debug-port'],
+      ['--built', '--debug-port', '--new-sync'],
+      ['--built', '--debug-port', '80'],
+      ['--built', '--debug-port', '70000'],
+      ['--built', '--debug-port', '93a1'],
     ]) {
       expect(() => parseArgs(argv), argv.join(' ')).toThrow(SandboxArgsError)
     }
     expect(() => parseArgs(['--copy-installed'], {})).toThrow(SandboxArgsError)
+  })
+})
+
+describe('dev-sandbox --debug-port', () => {
+  it('只和 --built 一起用；Electron 參數多一個 --remote-debugging-port，放在 App 資料夾前面', () => {
+    const defaults = parseArgs([])
+    expect(parseArgs(['--built', '--new-sync', '--debug-port', '9301'])).toEqual({ ...defaults, built: true, newSync: true, debugPort: 9301 })
+    expect(parseArgs(['--reuse', root, '--built', '--debug-port', '9302']).debugPort).toBe(9302)
+    const appDir = path.join(root, '.app-build')
+    expect(electronArgs(appDir, null)).toEqual([appDir])
+    expect(electronArgs(appDir, 9301)).toEqual(['--remote-debugging-port=9301', appDir])
   })
 })
 

@@ -1,0 +1,223 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import fs from 'fs'
+import fsp from 'fs/promises'
+import os from 'os'
+import path from 'path'
+import { encodeLsync } from '../src/sync/cloudFile.ts'
+import type { CloudDoc } from '../src/sync/model.ts'
+import {
+  CompareArgsError,
+  compareSandboxes,
+  diffPaths,
+  formatReport,
+  parseArgs,
+  resolveMockDav,
+} from '../scripts/sync-compare.ts'
+
+const PASSWORD = 'test-only-master-password'
+const DATA_SET = '0123456789abcdef'
+const DEV_A = 'aaaaaaaaaaaa'
+const DEV_B = 'bbbbbbbbbbbb'
+
+let root: string
+
+beforeEach(async () => {
+  root = await fsp.mkdtemp(path.join(os.tmpdir(), 'lifesync-sync-compare-test-'))
+})
+
+afterEach(async () => {
+  await fsp.rm(root, { recursive: true, force: true })
+})
+
+type Content = Record<string, unknown>
+
+const baseContent = (): Content => ({
+  subTasks: [{ id: 't1', title: 'secret-title-one', completionCount: 2 }],
+  notes: [{ id: 'n1', title: 'note', content: 'private words' }],
+  lotteryTickets: 3,
+})
+
+const sharedMeta = (deviceId: string, saveNo: number, clockMs: string) => ({
+  formatVersion: 1,
+  dataSetId: DATA_SET,
+  deviceId,
+  saveNo,
+  clock: `${clockMs}-0000-${deviceId}`,
+  floor: `000000001-0000-${DEV_A}`,
+  stamps: { 'task:t1': { title: `000000002-0000-${DEV_A}` } },
+  created: { 'note:n1': `000000003-0000-${DEV_B}` },
+  pos: {},
+  deleted: { 'task:old': { [DEV_A]: `000000004-0000-${DEV_A}` } },
+  counters: { '@settings.lotteryTickets': { b: 1, c: { [DEV_A]: [1, `000000005-0000-${DEV_A}`], [DEV_B]: [1, `000000006-0000-${DEV_B}`] } } },
+})
+
+/** 一台的資料檔：內容 + 只屬於這台的欄位 + _sync（含 base） */
+function dataFile(content: Content, deviceId: string, saveNo: number, clockMs: string, extra: Content = {}) {
+  return {
+    ...content,
+    cloudConfig: { url: `http://127.0.0.1/${deviceId}`, enabled: false },
+    rewardFolderPath: `C:\\${deviceId}`,
+    ...extra,
+    _sync: { ...sharedMeta(deviceId, saveNo, clockMs), base: content },
+  }
+}
+
+function writeSandbox(name: string, data: unknown): string {
+  const dir = path.join(root, name)
+  fs.mkdirSync(dir)
+  fs.writeFileSync(path.join(dir, 'lifesync-data.json'), JSON.stringify(data), 'utf-8')
+  return dir
+}
+
+/** 這台會上傳的雲端檔 */
+async function writeCloudFile(davDir: string, data: Record<string, unknown>, password = PASSWORD, mutate?: (doc: CloudDoc) => void) {
+  const { cloudConfig: _c, rewardFolderPath: _r, _sync, ...content } = data as Record<string, unknown> & { _sync: Record<string, unknown> }
+  const { base: _b, ...shared } = _sync
+  const doc = { ...content, _sync: shared } as unknown as CloudDoc
+  mutate?.(doc)
+  const dir = path.join(davDir, 'LifeSync', 'sync')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${(doc._sync as { deviceId: string }).deviceId}.lsync`), await encodeLsync(doc, password))
+}
+
+async function setup(options: { contentB?: Content; dataB?: (d: ReturnType<typeof dataFile>) => void } = {}) {
+  const dataA = dataFile(baseContent(), DEV_A, 7, '00000000a')
+  const dataB = dataFile(options.contentB ?? baseContent(), DEV_B, 12, '00000000b')
+  options.dataB?.(dataB)
+  const dirA = writeSandbox('lifesync-sandbox-a', dataA)
+  const dirB = writeSandbox('lifesync-sandbox-b', dataB)
+  const davDir = path.join(root, 'dav')
+  await writeCloudFile(davDir, dataA)
+  await writeCloudFile(davDir, dataB)
+  return { dataA, dataB, dirA, dirB, davDir }
+}
+
+describe('sync-compare diffPaths', () => {
+  it('只列出不一樣的路徑；陣列長度、只有一邊有的鍵也列出來', () => {
+    expect(diffPaths({ a: 1, b: [1, 2] }, { a: 1, b: [1, 2] })).toEqual([])
+    expect(diffPaths({ a: 1, b: [1, 2], c: 1 }, { a: 2, b: [1], d: 1 })).toEqual(['a', 'b.length', 'c (only in A)', 'd (only in B)'])
+    // 鍵的先後不算差異
+    expect(diffPaths({ x: { p: 1, q: 2 } }, { x: { q: 2, p: 1 } })).toEqual([])
+  })
+})
+
+describe('sync-compare compareSandboxes', () => {
+  it('內容、共用同步資訊、雲端檔都一樣時 ok；只屬於這台的欄位和 deviceId／saveNo／clock 不算差異', async () => {
+    const { dirA, dirB, davDir } = await setup()
+    const r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: PASSWORD, expectTickets: 3 })
+    expect(r.problems).toEqual([])
+    expect(r.ok).toBe(true)
+    expect(r.content.identical).toBe(true)
+    expect(r.sharedMeta).toMatchObject({ identical: true, sameDataSet: true, counters: 1, deletionMarks: 1 })
+    expect(r.sides.map((s) => [s.tickets, s.ticketCounterTotal, s.baseMatchesContent])).toEqual([[3, 3, true], [3, 3, true]])
+    expect(r.tickets).toEqual({ equal: true, expected: 3, matchesExpected: true })
+    expect(r.cloud?.files.map((f) => [f.owner, f.decoded, f.contentEqualsA, f.sharedMetaEqualsA, f.equalsOwnersUpload])).toEqual([
+      ['A', true, true, true, true],
+      ['B', true, true, true, true],
+    ])
+    expect(formatReport(r)).toContain('RESULT: identical')
+  })
+
+  it('內容不一樣時列出路徑，但不印出內容本身', async () => {
+    const contentB = baseContent()
+    ;(contentB.subTasks as Content[])[0].title = 'secret-title-two'
+    const { dirA, dirB } = await setup({ contentB })
+    const r = await compareSandboxes(dirA, dirB)
+    expect(r.ok).toBe(false)
+    expect(r.content.diffPaths).toEqual(['subTasks[0].title'])
+    const text = formatReport(r)
+    expect(text).toContain('subTasks[0].title')
+    expect(text).not.toContain('secret-title')
+    expect(text).not.toContain('private words')
+  })
+
+  it('共用同步資訊（計數器、刪除記號）不一樣時列出路徑', async () => {
+    const { dirA, dirB } = await setup({
+      dataB: (d) => {
+        d._sync.counters['@settings.lotteryTickets'].c[DEV_B] = [2, `000000007-0000-${DEV_B}`]
+        ;(d._sync as { deleted: unknown }).deleted = {}
+      },
+    })
+    const r = await compareSandboxes(dirA, dirB)
+    expect(r.sharedMeta.identical).toBe(false)
+    expect(r.sharedMeta.diffPaths).toEqual([
+      'counters.@settings.lotteryTickets.c.bbbbbbbbbbbb[0]',
+      'counters.@settings.lotteryTickets.c.bbbbbbbbbbbb[1]',
+      'deleted.task:old (only in A)',
+    ])
+    // B 的券數（3）和它的計數器加總（4）對不上
+    expect(r.sides[1].ticketsMatchCounter).toBe(false)
+    expect(r.problems).toContain('B: lotteryTickets differs from its ticket counter total')
+  })
+
+  it('base 和內容不一樣（有還沒蓋戳記的修改）、券數和記帳不符時報出來', async () => {
+    const { dirA, dirB } = await setup({
+      dataB: (d) => {
+        d._sync.base = { ...d._sync.base, lotteryTickets: 9 }
+      },
+    })
+    const r = await compareSandboxes(dirA, dirB, { expectTickets: 5 })
+    expect(r.sides[1].baseMatchesContent).toBe(false)
+    expect(r.sides[1].baseDiffPaths).toEqual(['lotteryTickets'])
+    expect(r.tickets.matchesExpected).toBe(false)
+    expect(r.problems).toEqual(expect.arrayContaining(['B: _sync.base differs from content (unsaved or unstamped changes)', 'tickets differ from the expected ledger']))
+  })
+
+  it('雲端：自己的檔案和現在會上傳的不一樣、解不開、少了一台的檔案時報出來', async () => {
+    const { dataA, dirA, dirB, davDir } = await setup()
+    // A 的雲端檔是舊的（saveNo 不同）→ 再同步一次會上傳
+    await writeCloudFile(davDir, dataA, PASSWORD, (doc) => {
+      ;(doc._sync as { saveNo: number }).saveNo = 6
+    })
+    let r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: PASSWORD })
+    const fileA = r.cloud?.files.find((f) => f.owner === 'A')
+    expect(fileA).toMatchObject({ decoded: true, contentEqualsA: true, sharedMetaEqualsA: true, equalsOwnersUpload: false })
+    expect(fileA?.diffPaths).toContain('vs-A-upload:_sync.saveNo')
+    expect(r.ok).toBe(false)
+
+    r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: 'wrong-password' })
+    expect(r.cloud?.files.every((f) => !f.decoded && f.error === 'LSYNC_WRONG_PASSWORD')).toBe(true)
+
+    fs.rmSync(path.join(davDir, 'LifeSync', 'sync', `${DEV_B}.lsync`))
+    r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: PASSWORD })
+    expect(r.cloud?.ownFilesFound).toEqual({ A: true, B: false })
+    expect(r.problems).toContain("cloud: B's device file not found")
+  })
+
+  it('還沒轉換（沒有 _sync）時報出來', async () => {
+    const dirA = writeSandbox('lifesync-sandbox-a', baseContent())
+    const dirB = writeSandbox('lifesync-sandbox-b', baseContent())
+    const r = await compareSandboxes(dirA, dirB)
+    expect(r.content.identical).toBe(true)
+    expect(r.ok).toBe(false)
+    expect(r.problems).toEqual(expect.arrayContaining(['A: not converted (no _sync)', 'B: not converted (no _sync)']))
+  })
+})
+
+describe('sync-compare 參數與假雲端資料夾', () => {
+  it('parseArgs：兩個沙盒、選項；寫錯時丟 CompareArgsError', () => {
+    const a = path.join(root, 'a')
+    const b = path.join(root, 'b')
+    expect(parseArgs([a, b, '--cloud', 'x', '--expect-tickets', '-8'], root)).toEqual({
+      dirA: a,
+      dirB: b,
+      cloud: 'x',
+      config: path.join(root, 'lifesync-sync-test', 'config.json'),
+      expectTickets: -8,
+    })
+    for (const argv of [[a], [a, b, '--expect-tickets', 'x'], [a, b, '--cloud'], [a, b, '--what']]) {
+      expect(() => parseArgs(argv, root), argv.join(' ')).toThrow(CompareArgsError)
+    }
+  })
+
+  it('resolveMockDav：只接受暫存資料夾底下的 lifesync-mock-webdav-…（或它的 dav）', () => {
+    const mock = path.join(root, 'lifesync-mock-webdav-xyz')
+    fs.mkdirSync(path.join(mock, 'dav'), { recursive: true })
+    expect(resolveMockDav(mock, root)).toBe(path.join(mock, 'dav'))
+    expect(resolveMockDav(path.join(mock, 'dav'), root)).toBe(path.join(mock, 'dav'))
+    const other = path.join(root, 'other')
+    fs.mkdirSync(path.join(other, 'dav'), { recursive: true })
+    expect(resolveMockDav(other, root)).toBeNull()
+    expect(resolveMockDav(mock, os.homedir())).toBeNull()
+  })
+})

@@ -1,0 +1,352 @@
+// 新同步的「兩台一致嗎」檢查（階段 1 完成條件 3，第 1 階段計畫修訂 A7、A18）：
+// 比較兩個沙盒的資料檔，以及假雲端（npm run mock-webdav）上的同步檔，只印筆數、是非值和「哪個路徑不一樣」，不印內容。
+//
+// 用法（在專案資料夾執行）：
+//   node scripts/sync-compare.ts <沙盒A> <沙盒B> [--cloud <假雲端資料夾>] [--config <測試用雲端設定>] [--expect-tickets <張數>]
+//   --cloud：mock-webdav 印出的資料夾（lifesync-mock-webdav-…，或它底下的 dav）；不給就不看雲端
+//   --config：解開雲端檔用的測試用主密碼所在的設定檔；預設是 dev-sandbox.ts 建的那份（系統暫存資料夾\lifesync-sync-test\config.json）
+//   --expect-tickets：另外記帳算出的券數，兩邊都要等於它
+//
+// 比什麼：
+// - 內容：資料檔去掉只屬於這台的欄位（cloudConfig、rewardFolderPath、_sync）後，兩邊要一模一樣
+// - 共用的同步資訊：_sync 去掉只屬於這台的部分（base、deviceId、saveNo、clock）後，兩邊要一模一樣
+// - 每一邊：base 和內容一樣（沒有還沒蓋戳記的修改）、券數和券的計數器加總一樣
+// - 雲端：每一份裝置檔都解得開；內容、共用同步資訊和兩邊一樣；這台自己的雲端檔＝這台現在會上傳的內容（再同步一次不會上傳）
+// 結果全部一致時結束碼 0，否則 1；參數錯誤 2。
+//
+// 安全規則：沙盒只接受 dev-sandbox.ts 建的（isSandboxDir），雲端只接受系統暫存資料夾底下的 lifesync-mock-webdav-…；只讀不寫。
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { SYNC_TEST_CONFIG_DIR_NAME, isSandboxDir } from './dev-sandbox.ts';
+import { canonicalJson } from '../src/sync/canonical.ts';
+import { decodeLsync } from '../src/sync/cloudFile.ts';
+import { SYNC_DIR, parseSyncDirName } from '../src/sync/cloudLayout.ts';
+import { SYNC_META_KEY } from '../src/sync/format.ts';
+import { counterTotal } from '../src/sync/model.ts';
+import type { CounterState } from '../src/sync/model.ts';
+import { LOCAL_ONLY_TOP, SETTINGS_KEY } from '../src/sync/schema.ts';
+
+const DATA_FILE_NAME = 'lifesync-data.json';
+/** 只屬於這台、兩台本來就不一樣的同步資訊欄位 */
+export const PER_DEVICE_META_KEYS = ['base', 'deviceId', 'saveNo', 'clock'] as const;
+/** 最多列出幾個不一樣的路徑 */
+const MAX_PATHS = 40;
+
+type Json = unknown;
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** 兩個 JSON 值不一樣的路徑（只有路徑，沒有值）；陣列照位置比，長度不同也列出來 */
+export function diffPaths(a: Json, b: Json, at = '', out: string[] = [], names: readonly [string, string] = ['A', 'B']): string[] {
+  if (out.length >= MAX_PATHS) return out;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) out.push(`${at || '(root)'}.length`);
+    for (let i = 0; i < Math.min(a.length, b.length); i++) diffPaths(a[i], b[i], `${at}[${i}]`, out, names);
+    return out;
+  }
+  if (isObj(a) && isObj(b)) {
+    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+    for (const k of keys) {
+      const p = at ? `${at}.${k}` : k;
+      if (!(k in a)) out.push(`${p} (only in ${names[1]})`);
+      else if (!(k in b)) out.push(`${p} (only in ${names[0]})`);
+      else diffPaths(a[k], b[k], p, out, names);
+      if (out.length >= MAX_PATHS) break;
+    }
+    return out;
+  }
+  if (canonicalJson(a) !== canonicalJson(b)) out.push(at || '(root)');
+  return out;
+}
+
+const equal = (a: Json, b: Json) => canonicalJson(a) === canonicalJson(b);
+
+/** 資料檔的內容（去掉只屬於這台的欄位） */
+export function contentOf(data: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) if (!(LOCAL_ONLY_TOP as readonly string[]).includes(k)) out[k] = v;
+  return out;
+}
+
+/** 共用的同步資訊（去掉 base、deviceId、saveNo、clock） */
+export function sharedMetaOf(meta: unknown): Record<string, unknown> | null {
+  if (!isObj(meta)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta)) if (!(PER_DEVICE_META_KEYS as readonly string[]).includes(k)) out[k] = v;
+  return out;
+}
+
+/** 這台現在會上傳的雲端內容：base + _sync 去掉 base（engine.ts 的 cloudDocOf） */
+function uploadDocOf(meta: Record<string, unknown>): Record<string, unknown> {
+  const { base, ...shared } = meta;
+  return { ...(isObj(base) ? base : {}), [SYNC_META_KEY]: shared };
+}
+
+const TICKET_COUNTER = `${SETTINGS_KEY}.lotteryTickets`;
+
+export interface SideReport {
+  label: string;
+  converted: boolean;
+  deviceId: string | null;
+  tickets: unknown;
+  ticketCounterTotal: number | null;
+  ticketsMatchCounter: boolean;
+  baseMatchesContent: boolean;
+  baseDiffPaths: string[];
+}
+
+export interface CloudFileReport {
+  name: string;
+  deviceId: string | null;
+  owner: 'A' | 'B' | 'other';
+  decoded: boolean;
+  error?: string;
+  contentEqualsA?: boolean;
+  sharedMetaEqualsA?: boolean;
+  /** 這台自己的檔案：和這台現在會上傳的一樣（再同步一次不會上傳） */
+  equalsOwnersUpload?: boolean;
+  diffPaths?: string[];
+}
+
+export interface CompareReport {
+  ok: boolean;
+  content: { identical: boolean; topKeys: number; diffPaths: string[] };
+  sharedMeta: { identical: boolean; sameDataSet: boolean; diffPaths: string[]; recordStamps: number; counters: number; deletionMarks: number };
+  sides: [SideReport, SideReport];
+  tickets: { equal: boolean; expected: number | null; matchesExpected: boolean | null };
+  cloud: { checked: boolean; files: CloudFileReport[]; ownFilesFound: { A: boolean; B: boolean } } | null;
+  problems: string[];
+}
+
+export interface CompareOptions {
+  /** 假雲端的 dav 資料夾（裡面有 LifeSync/sync/） */
+  cloudDavDir?: string | null;
+  masterPassword?: string | null;
+  expectTickets?: number | null;
+}
+
+function readDataFile(dir: string): Record<string, unknown> {
+  const text = fs.readFileSync(path.join(dir, DATA_FILE_NAME), 'utf-8');
+  const data: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  if (!isObj(data)) throw new Error(`${DATA_FILE_NAME} is not a JSON object`);
+  return data;
+}
+
+function sideReport(label: string, data: Record<string, unknown>): SideReport {
+  const meta = data[SYNC_META_KEY];
+  const content = contentOf(data);
+  const m = isObj(meta) ? meta : null;
+  const counters = m && isObj(m.counters) ? (m.counters as Record<string, CounterState>) : null;
+  const ticketTotal = counters ? counterTotal(counters[TICKET_COUNTER]) : null;
+  const baseDiff = m ? diffPaths(m.base, content) : ['(no _sync)'];
+  return {
+    label,
+    converted: m !== null,
+    deviceId: m && typeof m.deviceId === 'string' ? m.deviceId : null,
+    tickets: content.lotteryTickets,
+    ticketCounterTotal: ticketTotal,
+    // 沒存過計數器（券從沒變過）時，加總就是 0；券數以內容為準
+    ticketsMatchCounter: ticketTotal !== null && (ticketTotal === content.lotteryTickets || (counters?.[TICKET_COUNTER] === undefined && content.lotteryTickets === 0)),
+    baseMatchesContent: baseDiff.length === 0,
+    baseDiffPaths: baseDiff,
+  };
+}
+
+export async function compareSandboxes(dirA: string, dirB: string, options: CompareOptions = {}): Promise<CompareReport> {
+  const problems: string[] = [];
+  const dataA = readDataFile(dirA);
+  const dataB = readDataFile(dirB);
+  const contentA = contentOf(dataA);
+  const contentB = contentOf(dataB);
+  const contentDiff = diffPaths(contentA, contentB);
+  const metaA = sharedMetaOf(dataA[SYNC_META_KEY]);
+  const metaB = sharedMetaOf(dataB[SYNC_META_KEY]);
+  const metaDiff = metaA && metaB ? diffPaths(metaA, metaB) : ['(not converted)'];
+  const sides: [SideReport, SideReport] = [sideReport('A', dataA), sideReport('B', dataB)];
+
+  if (contentDiff.length) problems.push(`content differs at ${contentDiff.length}${contentDiff.length >= MAX_PATHS ? '+' : ''} path(s)`);
+  if (metaDiff.length) problems.push(`shared sync meta differs at ${metaDiff.length}${metaDiff.length >= MAX_PATHS ? '+' : ''} path(s)`);
+  for (const s of sides) {
+    if (!s.converted) problems.push(`${s.label}: not converted (no _sync)`);
+    if (!s.baseMatchesContent) problems.push(`${s.label}: _sync.base differs from content (unsaved or unstamped changes)`);
+    if (!s.ticketsMatchCounter) problems.push(`${s.label}: lotteryTickets differs from its ticket counter total`);
+  }
+  const ticketsEqual = equal(sides[0].tickets, sides[1].tickets);
+  if (!ticketsEqual) problems.push('tickets differ between A and B');
+  const expected = options.expectTickets ?? null;
+  const matchesExpected = expected === null ? null : sides[0].tickets === expected && sides[1].tickets === expected;
+  if (matchesExpected === false) problems.push('tickets differ from the expected ledger');
+
+  let cloud: CompareReport['cloud'] = null;
+  if (options.cloudDavDir) {
+    const syncDir = path.join(options.cloudDavDir, ...SYNC_DIR.split('/').filter(Boolean));
+    const names = fs.existsSync(syncDir) ? fs.readdirSync(syncDir).sort() : [];
+    const files: CloudFileReport[] = [];
+    const uploads = { A: isObj(dataA[SYNC_META_KEY]) ? uploadDocOf(dataA[SYNC_META_KEY] as Record<string, unknown>) : null, B: isObj(dataB[SYNC_META_KEY]) ? uploadDocOf(dataB[SYNC_META_KEY] as Record<string, unknown>) : null };
+    for (const name of names) {
+      const parsed = parseSyncDirName(name);
+      if (!parsed || parsed.kind !== 'device') continue;
+      const deviceId = parsed.deviceId;
+      const owner = deviceId === sides[0].deviceId ? 'A' : deviceId === sides[1].deviceId ? 'B' : 'other';
+      const report: CloudFileReport = { name, deviceId, owner, decoded: false };
+      try {
+        if (!options.masterPassword) throw Object.assign(new Error('no master password'), { code: 'NO_PASSWORD' });
+        const { doc } = await decodeLsync(new Uint8Array(fs.readFileSync(path.join(syncDir, name))), options.masterPassword);
+        report.decoded = true;
+        const docContent = contentOf(doc);
+        report.contentEqualsA = equal(docContent, contentA);
+        report.sharedMetaEqualsA = equal(sharedMetaOf(doc[SYNC_META_KEY]), metaA);
+        const paths = [...diffPaths(docContent, contentA, '', [], ['file', 'A']).map((p) => `content:${p}`), ...diffPaths(sharedMetaOf(doc[SYNC_META_KEY]), metaA, '', [], ['file', 'A']).map((p) => `meta:${p}`)];
+        if (owner !== 'other') {
+          report.equalsOwnersUpload = equal(doc, uploads[owner]);
+          if (!report.equalsOwnersUpload) paths.push(...diffPaths(doc, uploads[owner], '', [], ['file', `${owner}-upload`]).map((p) => `vs-${owner}-upload:${p}`));
+        }
+        report.diffPaths = paths.slice(0, MAX_PATHS);
+      } catch (e) {
+        report.error = (e as { code?: string }).code ?? (e as Error).name;
+      }
+      if (!report.decoded) problems.push(`cloud ${name}: not decoded (${report.error})`);
+      else {
+        if (!report.contentEqualsA) problems.push(`cloud ${name}: content differs from A`);
+        if (!report.sharedMetaEqualsA) problems.push(`cloud ${name}: shared sync meta differs from A`);
+        if (report.equalsOwnersUpload === false) problems.push(`cloud ${name}: differs from what ${owner} would upload now (next sync would upload)`);
+      }
+      files.push(report);
+    }
+    const ownFilesFound = { A: files.some((f) => f.owner === 'A'), B: files.some((f) => f.owner === 'B') };
+    if (!ownFilesFound.A) problems.push("cloud: A's device file not found");
+    if (!ownFilesFound.B) problems.push("cloud: B's device file not found");
+    cloud = { checked: true, files, ownFilesFound };
+  }
+
+  const counters = metaA && isObj(metaA.counters) ? Object.keys(metaA.counters).length : 0;
+  return {
+    ok: problems.length === 0,
+    content: { identical: contentDiff.length === 0, topKeys: Object.keys(contentA).length, diffPaths: contentDiff },
+    sharedMeta: {
+      identical: metaDiff.length === 0,
+      sameDataSet: Boolean(metaA && metaB && metaA.dataSetId === metaB.dataSetId),
+      diffPaths: metaDiff,
+      recordStamps: metaA && isObj(metaA.stamps) ? Object.keys(metaA.stamps).length : 0,
+      counters,
+      deletionMarks: metaA && isObj(metaA.deleted) ? Object.keys(metaA.deleted).length : 0,
+    },
+    sides,
+    tickets: { equal: ticketsEqual, expected, matchesExpected },
+    cloud,
+    problems,
+  };
+}
+
+/** 假雲端資料夾：系統暫存資料夾底下的 lifesync-mock-webdav-…（或它的 dav） → dav 資料夾 */
+export function resolveMockDav(dir: string, tmpRoot = os.tmpdir()): string | null {
+  const resolved = path.resolve(dir);
+  const root = path.basename(resolved).toLowerCase() === 'dav' ? path.dirname(resolved) : resolved;
+  if (path.dirname(root).toLowerCase() !== path.resolve(tmpRoot).toLowerCase()) return null;
+  if (!path.basename(root).startsWith('lifesync-mock-webdav-')) return null;
+  const dav = path.join(root, 'dav');
+  return fs.existsSync(dav) && fs.statSync(dav).isDirectory() ? dav : null;
+}
+
+export function formatReport(r: CompareReport): string {
+  const lines: string[] = [];
+  const list = (paths: string[]) => (paths.length ? `\n    ${paths.join('\n    ')}` : '');
+  lines.push(`content identical: ${r.content.identical} (top-level keys ${r.content.topKeys})${list(r.content.diffPaths)}`);
+  lines.push(
+    `shared sync meta identical: ${r.sharedMeta.identical} (same data set ${r.sharedMeta.sameDataSet}; records with stamps ${r.sharedMeta.recordStamps}, counters ${r.sharedMeta.counters}, deletion marks ${r.sharedMeta.deletionMarks})${list(r.sharedMeta.diffPaths)}`,
+  );
+  for (const s of r.sides) {
+    lines.push(
+      `${s.label}: converted ${s.converted}, device ${s.deviceId ?? '-'}, tickets ${String(s.tickets)}, ticket counter total ${s.ticketCounterTotal ?? '-'}, base matches content ${s.baseMatchesContent}${list(s.baseMatchesContent ? [] : s.baseDiffPaths)}`,
+    );
+  }
+  lines.push(`tickets equal: ${r.tickets.equal}${r.tickets.expected !== null ? `; expected ${r.tickets.expected}: ${r.tickets.matchesExpected}` : ''}`);
+  if (r.cloud) {
+    lines.push(`cloud device files: ${r.cloud.files.length} (A's found ${r.cloud.ownFilesFound.A}, B's found ${r.cloud.ownFilesFound.B})`);
+    for (const f of r.cloud.files) {
+      lines.push(
+        `  ${f.name} [${f.owner}]: decoded ${f.decoded}${f.error ? ` (${f.error})` : ''}${f.decoded ? `, content = A ${f.contentEqualsA}, shared meta = A ${f.sharedMetaEqualsA}${f.equalsOwnersUpload !== undefined ? `, = ${f.owner}'s next upload ${f.equalsOwnersUpload}` : ''}` : ''}${list(f.diffPaths ?? [])}`,
+      );
+    }
+  } else lines.push('cloud: not checked (no --cloud)');
+  lines.push(r.ok ? 'RESULT: identical' : `RESULT: ${r.problems.length} problem(s)\n  - ${r.problems.join('\n  - ')}`);
+  return lines.join('\n');
+}
+
+export class CompareArgsError extends Error {}
+
+export interface CompareArgs {
+  dirA: string;
+  dirB: string;
+  cloud: string | null;
+  config: string;
+  expectTickets: number | null;
+}
+
+export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
+  const positional: string[] = [];
+  let cloud: string | null = null;
+  let config = path.join(tmpRoot, SYNC_TEST_CONFIG_DIR_NAME, 'config.json');
+  let expectTickets: number | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    const value = () => {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith('--')) throw new CompareArgsError(`${arg} needs a value`);
+      return v;
+    };
+    if (arg === '--cloud') cloud = value();
+    else if (arg === '--config') config = path.resolve(value());
+    else if (arg === '--expect-tickets') {
+      const v = value();
+      if (!/^-?\d+$/.test(v)) throw new CompareArgsError('--expect-tickets must be an integer');
+      expectTickets = Number(v);
+    } else if (arg.startsWith('--')) throw new CompareArgsError(`unknown option ${arg}`);
+    else positional.push(path.resolve(arg));
+  }
+  if (positional.length !== 2) throw new CompareArgsError('usage: node scripts/sync-compare.ts <sandboxA> <sandboxB> [--cloud <mock root>] [--config <file>] [--expect-tickets <n>]');
+  return { dirA: positional[0], dirB: positional[1], cloud, config, expectTickets };
+}
+
+async function main() {
+  let args: CompareArgs;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(2);
+  }
+  for (const dir of [args.dirA, args.dirB]) {
+    if (!isSandboxDir(dir)) {
+      console.error(`not a sandbox folder made by dev-sandbox.ts: ${dir}`);
+      process.exit(2);
+    }
+  }
+  let cloudDavDir: string | null = null;
+  let masterPassword: string | null = null;
+  if (args.cloud) {
+    cloudDavDir = resolveMockDav(args.cloud);
+    if (!cloudDavDir) {
+      console.error(`not a mock-webdav folder (lifesync-mock-webdav-… under ${os.tmpdir()}): ${args.cloud}`);
+      process.exit(2);
+    }
+    try {
+      const text = fs.readFileSync(args.config, 'utf-8');
+      const c: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+      masterPassword = isObj(c) && typeof c.masterPassword === 'string' ? c.masterPassword : null;
+    } catch {
+      masterPassword = null;
+    }
+  }
+  const report = await compareSandboxes(args.dirA, args.dirB, { cloudDavDir, masterPassword, expectTickets: args.expectTickets });
+  console.log(formatReport(report));
+  process.exit(report.ok ? 0 : 1);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e: unknown) => {
+    console.error(`sync-compare failed: ${(e as { code?: string }).code ?? (e as Error).name}`);
+    process.exit(2);
+  });
+}
