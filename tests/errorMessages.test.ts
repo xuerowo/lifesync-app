@@ -58,6 +58,12 @@ describe('cloudErrorReason', () => {
     ).toContain('英文半形');
   });
 
+  it('沙盒的連線對象防護擋下（HOST_NOT_ALLOWED，含重新導向時 node-fetch 包過的錯誤）：說明只准連本機', () => {
+    expect(cloudErrorReason(Object.assign(new Error('Host not allowed in this build: app.koofr.net'), { code: 'HOST_NOT_ALLOWED' }))).toContain('沙盒');
+    const wrapped = Object.assign(new Error('request to http://x/ failed, reason: Host not allowed'), { type: 'system', code: 'HOST_NOT_ALLOWED' });
+    expect(cloudErrorReason(wrapped)).toContain('只准連這台電腦上的測試伺服器');
+  });
+
   it('認不出來的錯誤回傳 null', () => {
     expect(cloudErrorReason(new Error('something odd'))).toBeNull();
     expect(cloudErrorReason(null)).toBeNull();

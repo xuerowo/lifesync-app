@@ -98,6 +98,10 @@ export function cloudErrorReason(error: unknown, { action }: { action?: CloudErr
   if (status !== null && status >= 500) return '雲端伺服器暫時出問題，請稍後再試。';
 
   const code = errorCodeOf(error);
+  // 沙盒的連線對象防護（electron/guardedWebdav.ts）擋下的：主機不是本機，或重新導向到別的主機
+  if (code === 'HOST_NOT_ALLOWED') {
+    return '這是沙盒（測試模式），只准連這台電腦上的測試伺服器（127.0.0.1 或 localhost）。這個網址（或伺服器要求轉去的網址）不是本機，所以沒有連線、也沒有送出任何資料。';
+  }
   if (code && CERT_CODE.test(code)) {
     return '伺服器的安全憑證有問題，為了安全沒有連上。請確認網址是否正確。';
   }

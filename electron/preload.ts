@@ -61,6 +61,9 @@ const electronAPI: ElectronAPI = {
     return () => ipcRenderer.removeListener('focus-diagnostics-request', handler);
   },
   sendFocusDiagnostics: (requestId, result) => ipcRenderer.send('focus-diagnostics-result', requestId, result),
+  // 新同步（沒開時主程序回 NEW_SYNC_DISABLED，什麼都不做）：WebDAV 動作、裝置身分
+  syncDav: (request) => ipcRenderer.invoke('sync-dav', request),
+  syncIdentityGet: () => ipcRenderer.invoke('sync-identity-get'),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

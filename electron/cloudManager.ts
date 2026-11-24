@@ -1,5 +1,5 @@
-import { createClient } from 'webdav';
 import type { WebDAVClient } from 'webdav';
+import { createGuardedClient } from './guardedWebdav.ts';
 import fs from 'fs/promises';
 import path from 'path';
 import { encryptBuffer, decryptBuffer } from './galleryCrypto.ts';
@@ -36,12 +36,13 @@ export function setAbortFlag(value: boolean): void {
 }
 
 /**
- * 建立 WebDAV 連線設定。帳號、密碼裡有中文或全形字時 createClient 會直接丟出錯誤，
+ * 建立 WebDAV 連線設定（一律經過 guardedWebdav.ts：安裝版照舊，沙盒只准連本機）。
+ * 帳號、密碼裡有中文或全形字時 createClient 會直接丟出錯誤，沙盒裡網址的主機不准連時也會丟錯，
  * 所以一定要在各處理程序的 try 裡面呼叫：丟到外面的錯誤，畫面上會變成英文的「Error invoking remote method」。
- * （網址格式錯誤時 createClient 不會出錯，要等真正連線時才會丟出 Invalid URL，也在 try 裡面。）
+ * （安裝版網址格式錯誤時 createClient 不會出錯，要等真正連線時才會丟出 Invalid URL，也在 try 裡面。）
  */
 function createCloudClient(config: CloudConfig): WebDAVClient {
-  return createClient(config.url, {
+  return createGuardedClient(config.url, {
     username: config.username,
     password: config.password,
   });
