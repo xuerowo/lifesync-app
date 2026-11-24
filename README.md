@@ -173,11 +173,20 @@ npm run sandbox -- --copy-installed      # 複製一份安裝版的資料進來
 npm run sandbox -- --copy <資料檔路徑>    # 複製指定的資料檔進來（原檔只讀不寫）
 npm run sandbox -- --reuse <沙盒資料夾>   # 沿用之前的沙盒
 npm run sandbox -- --browser             # 改用瀏覽器模式，可以和上面的參數一起用
+npm run sandbox -- --built               # 改用建置好的版本開視窗，可以同時開好幾個沙盒
+npm run sandbox -- --new-sync            # 開新同步功能的開關（目前還沒有作用）
+node scripts/dev-sandbox.ts --no-launch  # 只建立沙盒、印出資料夾位置，不開程式
 ```
 
 - 複製進來的資料會清掉雲端設定，避免不小心連到真正的雲端。
 - 只複製資料檔、不複製圖片，所以沙盒裡的獎勵圖片會顯示不出來。
 - 沙盒用完不會自動刪除，位置會印在畫面上。
+- `--built`：平常的沙盒會開一個「開發伺服器」（vite，改了程式畫面會自動更新），同時開兩個會互相搶著寫同一份程式檔。加上 `--built` 就不開開發伺服器，改用打包前的建置結果開視窗，每個沙盒的資料和視窗設定都各自分開，可以同時開兩個來測同步。
+  - 程式比上次建置新時，會先自動建置一次（和 `npm run dev` 一樣不做型別檢查，型別要另外跑 `npm run typecheck`）；同時開好幾個時只有第一個會建置，其他的等它建好直接用。
+  - 建置結果會複製一份到沙盒的 `.app-build` 資料夾再開，之後重新建置也不影響已經開著的視窗。改了程式要看到新版，就關掉視窗重開一次。
+  - 不能和 `--browser` 一起用。
+- `--new-sync`：啟動時多設一個 `LIFESYNC_NEW_SYNC=1` 的環境變數，之後新的同步功能會用它來決定要不要開啟；沒加這個參數時一律關閉。
+- `--no-launch`：給其他程式或自動測試用。只會印出沙盒資料夾的路徑（說明文字印在另一個輸出，不會混在一起），之後可以再用 `--reuse <沙盒資料夾>` 開啟。用 `npm run` 執行的話，npm 會多印幾行字，所以直接用 `node` 執行。
 - 原理：程式啟動時如果有 `LIFESYNC_DATA_DIR` 這個環境變數，就改用它指定的資料夾。環境變數是啟動程式前先設定好、讓程式讀取的一個值。
 
 ### 測試雲端時不碰真正的雲端：本機測試 WebDAV 伺服器
@@ -188,6 +197,16 @@ WebDAV 是雲端硬碟常用的檔案存取方式。這個指令在這台電腦�
 npm run mock-webdav                       # 開在 http://127.0.0.1:8765/（Android 模擬器裡用 http://10.0.2.2:8765/）
 npm run mock-webdav -- --root <資料夾>     # 沿用之前的資料夾（必須在系統暫存資料夾裡面）
 npm run mock-webdav -- --no-copy-move     # 模擬不支援伺服器端複製、改名的雲端
+```
+
+也可以故意製造問題，測試 App 遇到時怎麼處理（可以一次加好幾個；自動測試裡用 `faults` 選項或 `server.faults.add()`，寫法在 `scripts/mock-webdav.ts` 開頭）：
+
+```bash
+npm run mock-webdav -- --cut-put 4096               # 每次上傳收到 4096 個位元組就斷線（模擬上傳到一半斷掉）
+npm run mock-webdav -- --fail MOVE:once             # 第一次 MOVE（伺服器端改名）回 500 錯誤；不加 :once 就每次都失敗
+npm run mock-webdav -- --hide /sync/a.lsync         # 列資料夾內容時故意不列出這個檔案（直接讀還是讀得到）
+npm run mock-webdav -- --latency 500                # 每個請求都慢 0.5 秒
+npm run mock-webdav -- --redirect /sync/a.lsync=http://example.com/x   # 叫 App 轉去別的網站（App 應該不跟著轉）
 ```
 
 - 帳號 `lifesync-test`、密碼 `mock-only-not-a-real-password`，是寫死的測試值。

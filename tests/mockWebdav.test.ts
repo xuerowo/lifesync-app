@@ -42,8 +42,8 @@ describe('路徑處理', () => {
     expect(() => assertInsideTempDir(path.resolve('/elsewhere'), tmp)).toThrow();
   });
   it('命令列參數', () => {
-    expect(parseArgs([])).toEqual({ port: 8765, root: null, allowCopyMove: true });
-    expect(parseArgs(['--port', '0', '--no-copy-move'])).toEqual({ port: 0, root: null, allowCopyMove: false });
+    expect(parseArgs([])).toEqual({ port: 8765, root: null, allowCopyMove: true, faults: [] });
+    expect(parseArgs(['--port', '0', '--no-copy-move'])).toEqual({ port: 0, root: null, allowCopyMove: false, faults: [] });
     expect(() => parseArgs(['--host', '0.0.0.0'])).toThrow();
   });
 });
