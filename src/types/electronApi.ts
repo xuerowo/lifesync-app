@@ -322,6 +322,11 @@ export interface ElectronAPI {
   /** 主程序要關窗了（視窗已經藏起來）：存檔、同步，做完呼叫 syncCloseReady */
   onSyncBeforeClose(callback: () => void): Unsubscribe;
   syncCloseReady(): void;
+  /**
+   * 畫面要關窗（取代 window.close()）：請主程序照標題列的 X 一樣關，先做關窗前同步（A59）。
+   * 回傳 true＝主程序接手；新同步沒開時主程序沒有處理程序，會丟錯（畫面這時照原本的 window.close() 關）
+   */
+  syncRequestClose(): Promise<boolean>;
 }
 
 declare global {

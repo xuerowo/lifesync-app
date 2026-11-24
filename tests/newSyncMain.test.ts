@@ -10,6 +10,7 @@ import {
   CLOSE_FORCE_AFTER_MS,
   CLOSE_SYNC_TIMEOUT_MS,
   SAVEPOINT_DIR_NAME,
+  SYNC_REQUEST_CLOSE_CHANNEL,
   SYNC_TEST_CONFIG_ENV,
   createSavepointFileStore,
   handleSavepointRequest,
@@ -81,27 +82,112 @@ class FakeWindow extends EventEmitter {
 
 const fakeIpc = () => {
   const ipc = new EventEmitter();
-  return { ipc, on: vi.fn((channel: string, fn: (...args: unknown[]) => void) => ipc.on(channel, fn)) };
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  return {
+    ipc,
+    handlers,
+    on: vi.fn((channel: string, fn: (...args: unknown[]) => void) => ipc.on(channel, fn)),
+    handle: vi.fn((channel: string, fn: (...args: unknown[]) => unknown) => {
+      // 和真的 ipcMain.handle 一樣：同一個頻道登記兩次會丟錯
+      if (handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`);
+      handlers.set(channel, fn);
+    }),
+    removeHandler: vi.fn((channel: string) => {
+      handlers.delete(channel);
+    }),
+  };
 };
 
 describe('關窗前同步（A11）', () => {
   it('沒開時什麼都不註冊：關窗不被攔、不藏視窗、不送訊息', () => {
     const win = new FakeWindow();
-    const { on } = fakeIpc();
-    expect(setupCloseSync(win as unknown as CloseSyncWindow, { on } as never, { enabled: false })).toBeNull();
+    const fake = fakeIpc();
+    const { on } = fake;
+    expect(setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: false })).toBeNull();
     expect(win.listenerCount('close')).toBe(0);
     expect(win.listenerCount('query-session-end')).toBe(0);
     expect(on).not.toHaveBeenCalled();
+    // 畫面的 window.close() 也照舊：沒有 sync-request-close 的處理程序（畫面那邊也不會改道）
+    expect(fake.handle).not.toHaveBeenCalled();
+    expect(fake.removeHandler).not.toHaveBeenCalled();
+    expect(fake.handlers.size).toBe(0);
     expect(win.userClose()).toBe(false);
     expect(win.hidden).toBe(false);
     expect(win.sent).toEqual([]);
   });
 
+  it('畫面自己呼叫 window.close()（sync-request-close）：和按 X 一樣先藏視窗、同步，做完才關（A59）', () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const fake = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: true })!;
+    const requestClose = fake.handlers.get(SYNC_REQUEST_CLOSE_CHANNEL)!;
+    expect(requestClose).toBeTypeOf('function');
+    // 別的視窗送來的不理，畫面會自己照原本的方式關
+    expect(requestClose({ sender: {} })).toBe(false);
+    expect(win.hidden).toBe(false);
+
+    expect(requestClose({ sender: win.webContents })).toBe(true);
+    expect(win.hidden).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+    expect(handle.phase).toBe('syncing');
+    expect(win.destroyed).toBe(false);
+    // 等待期間再要求一次：不重複送
+    expect(requestClose({ sender: win.webContents })).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+    fake.ipc.emit('sync-close-ready', { sender: win.webContents });
+    expect(win.destroyed).toBe(true);
+    // 已經關了：回 false
+    expect(requestClose({ sender: win.webContents })).toBe(false);
+  });
+
+  it('畫面要求關窗後一直沒回：一樣等滿上限就關、卡住就強制關；Windows 登出關機時不等', () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const realClose = win.close.bind(win);
+    let stuck = false;
+    win.close = () => {
+      if (stuck) {
+        win.closed += 1;
+        return;
+      }
+      realClose();
+    };
+    const fake = fakeIpc();
+    setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: true });
+    expect(fake.handlers.get(SYNC_REQUEST_CLOSE_CHANNEL)!({ sender: win.webContents })).toBe(true);
+    stuck = true;
+    vi.advanceTimersByTime(CLOSE_SYNC_TIMEOUT_MS);
+    expect(win.destroyed).toBe(false);
+    vi.advanceTimersByTime(CLOSE_FORCE_AFTER_MS);
+    expect(win.destroyed).toBe(true);
+
+    const b = new FakeWindow();
+    const fb = fakeIpc();
+    setupCloseSync(b as unknown as CloseSyncWindow, fb as never, { enabled: true });
+    b.emit('session-end');
+    expect(fb.handlers.get(SYNC_REQUEST_CLOSE_CHANNEL)!({ sender: b.webContents })).toBe(true);
+    expect(b.sent).toEqual([]);
+    expect(b.destroyed).toBe(true);
+  });
+
+  it('再建一次視窗（重新登記）不會因為同一個頻道登記兩次而出錯，改由新視窗處理', () => {
+    const fake = fakeIpc();
+    const a = new FakeWindow();
+    const b = new FakeWindow();
+    setupCloseSync(a as unknown as CloseSyncWindow, fake as never, { enabled: true });
+    expect(() => setupCloseSync(b as unknown as CloseSyncWindow, fake as never, { enabled: true })).not.toThrow();
+    const requestClose = fake.handlers.get(SYNC_REQUEST_CLOSE_CHANNEL)!;
+    expect(requestClose({ sender: a.webContents })).toBe(false);
+    expect(requestClose({ sender: b.webContents })).toBe(true);
+    expect(b.hidden).toBe(true);
+  });
+
   it('打開時：先藏視窗、請畫面同步；畫面回報做完就真的關', () => {
     vi.useFakeTimers();
     const win = new FakeWindow();
-    const { ipc, on } = fakeIpc();
-    const handle = setupCloseSync(win as unknown as CloseSyncWindow, { on } as never, { enabled: true })!;
+    const { ipc, on, ...rest } = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, { on, ...rest } as never, { enabled: true })!;
     expect(win.userClose()).toBe(true);
     expect(win.hidden).toBe(true);
     expect(win.sent).toEqual(['sync-before-close']);

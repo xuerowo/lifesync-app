@@ -10,7 +10,8 @@
 //   不受 React 延後處理更新、StrictMode 重跑更新函式的影響
 // - 存檔排隊（一次一個）：身分檔存檔號碼先加一（A4）→ prepareSave → 寫資料檔 → 成功而且沒被取代才 commit
 // - 同步引擎（src/sync/engine.ts）要的 host、身分檔、雲端（測試用設定，只准本機假雲端）、本機存檔點
-// - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒）
+// - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒；
+//   畫面自己呼叫 window.close() 也一樣，見 windowCloseRoute.ts）
 // - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步 → 快照 → 換上 → 存檔 → 同步
 // - 讀檔失敗後「載入最近備份」：一定換代號；備份裡有舊版程式改過、還沒蓋戳記的地方時先看雲端，免得重複算（A56）；
 //   沒有 _sync 的舊備份加入雲端那組後再整份還原（S2-11）。詳見 src/sync/backupRestore.ts
@@ -20,6 +21,8 @@ import { createElectronBackend } from './appData.ts';
 import type { AppLoadResult } from './appData.ts';
 import { createElectronSyncTransport } from './electronSyncTransport.ts';
 import type { SyncTransport } from './syncTransport.ts';
+import { routeWindowCloseThroughMain } from './windowCloseRoute.ts';
+import type { ClosableTarget } from './windowCloseRoute.ts';
 import { saveResultError } from '../domain/saveRetry.ts';
 import { FORMAT_TOO_NEW_LOAD_WARNING, INVALID_SYNC_META_WARNING } from '../domain/newSyncText.ts';
 import { isImportableData, mergeIncomingData } from '../shared/cloudSecrets.ts';
@@ -69,6 +72,7 @@ export type DesktopSyncApi = Pick<
   | 'syncSavepointLocal'
   | 'onSyncBeforeClose'
   | 'syncCloseReady'
+  | 'syncRequestClose'
   | 'cloudDownload'
 >;
 
@@ -97,6 +101,8 @@ export interface DesktopSyncDeps {
   windowTarget?: EventTargetLike | null;
   /** 切回視窗事件（預設 document；沒有時不裝） */
   documentTarget?: DocumentLike | null;
+  /** 畫面的 window.close() 改成請主程序關、先同步（預設 window；沒有時不換，見 windowCloseRoute.ts） */
+  closeTarget?: ClosableTarget | null;
   /** SyncSession 的時間、裝置代號產生器（測試用） */
   sessionOptions?: SessionOptions;
   /** 最後一次修改後幾毫秒同步（預設 30 秒） */
@@ -280,6 +286,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   const backupCheckMs = deps.backupCheckMs ?? DEFAULT_BACKUP_CHECK_MS;
   const windowTarget = deps.windowTarget !== undefined ? deps.windowTarget : typeof window !== 'undefined' ? window : null;
   const documentTarget = deps.documentTarget !== undefined ? deps.documentTarget : typeof document !== 'undefined' ? document : null;
+  const closeTarget = deps.closeTarget !== undefined ? deps.closeTarget : typeof window !== 'undefined' ? window : null;
   const createTransport = deps.createTransport ?? ((connection: SyncDavConnection) => createElectronSyncTransport(connection, api));
   const backend = createElectronBackend(api);
   const enqueue = createQueue();
@@ -774,6 +781,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       if (!closeHooked) {
         closeHooked = true;
         api.onSyncBeforeClose(() => void closeFlow());
+        // 畫面自己呼叫 window.close() 時也走同一個關窗前同步（A59）
+        if (closeTarget) routeWindowCloseThroughMain(closeTarget, () => api.syncRequestClose());
       }
     },
     load: () => loadWith(() => backend.load()),

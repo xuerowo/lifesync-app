@@ -51,6 +51,12 @@ export function readSyncTestConfig(env: NodeJS.ProcessEnv, enabled: boolean): Sy
 /** 主程序 → 畫面：要關窗了，先存檔、同步，做完送 sync-close-ready */
 export const SYNC_BEFORE_CLOSE_CHANNEL = 'sync-before-close';
 export const SYNC_CLOSE_READY_CHANNEL = 'sync-close-ready';
+/**
+ * 畫面 → 主程序：畫面自己呼叫了 window.close()（A59）。Electron 的 window.close() 不會發視窗的 close 事件，
+ * 會跳過關窗前同步；所以新同步打開時，畫面把 window.close() 改成送這個請求，由主程序照標題列的 X 一樣關（win.close()）。
+ * 回傳 true＝主程序接手了；false 或沒有處理程序（拒絕）時，畫面照原本的 window.close() 關。
+ */
+export const SYNC_REQUEST_CLOSE_CHANNEL = 'sync-request-close';
 
 /** 等畫面同步的上限（A11：3～5 秒） */
 export const CLOSE_SYNC_TIMEOUT_MS = 4000;
@@ -79,13 +85,15 @@ export interface CloseSyncOptions {
 /**
  * 新同步打開時，攔下視窗的關閉：先把視窗藏起來（用戶覺得已經關了），請畫面存檔並同步，
  * 畫面回 sync-close-ready 或等滿 timeoutMs 就真的關（關的時候畫面的 beforeunload 照舊做最後一次同步存檔）。
+ * - 每一種關法都走這裡：標題列的 X、Alt+F4、工作列關閉、app.quit()（都會發 close 事件），
+ *   以及畫面自己呼叫的 window.close()（畫面改送 sync-request-close，這裡用 win.close() 照樣關）
  * - Windows 登出、關機（query-session-end、session-end）時不攔，免得擋住關機
  * - 畫面已經當掉、或關不掉（卡住）時，再過 forceAfterMs 強制關，絕不讓程式關不掉
  * 沒打開時什麼都不註冊，回傳 null（關窗和改版前完全一樣）。
  */
 export function setupCloseSync(
   win: CloseSyncWindow,
-  ipcMain: Pick<IpcMain, 'on'>,
+  ipcMain: Pick<IpcMain, 'on' | 'handle' | 'removeHandler'>,
   { enabled, timeoutMs = CLOSE_SYNC_TIMEOUT_MS, forceAfterMs = CLOSE_FORCE_AFTER_MS, setTimer = setTimeout, clearTimer = (t) => clearTimeout(t as ReturnType<typeof setTimeout>) }: CloseSyncOptions,
 ): { readonly phase: 'open' | 'syncing' | 'closing' } | null {
   if (!enabled) return null;
@@ -133,6 +141,13 @@ export function setupCloseSync(
   ipcMain.on(SYNC_CLOSE_READY_CHANNEL, (event: Pick<IpcMainEvent, 'sender'>) => {
     if (phase !== 'syncing' || event.sender !== (win.webContents as unknown)) return;
     reallyClose();
+  });
+  // 畫面的 window.close()：照標題列的 X 一樣關（上面的 close 事件會接手）。同一個頻道只能有一個處理程序，先拿掉舊的
+  ipcMain.removeHandler(SYNC_REQUEST_CLOSE_CHANNEL);
+  ipcMain.handle(SYNC_REQUEST_CLOSE_CHANNEL, (event: Pick<IpcMainEvent, 'sender'>) => {
+    if (event.sender !== (win.webContents as unknown) || win.isDestroyed()) return false;
+    win.close();
+    return true;
   });
   return {
     get phase() {

@@ -77,6 +77,7 @@ const electronAPI: ElectronAPI = {
     return () => ipcRenderer.removeListener('sync-before-close', handler);
   },
   syncCloseReady: () => ipcRenderer.send('sync-close-ready'),
+  syncRequestClose: () => ipcRenderer.invoke('sync-request-close'),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

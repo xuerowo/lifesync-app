@@ -175,6 +175,10 @@ function fakeDesktop(options: { disk?: Record<string, unknown> | null; identity?
     syncCloseReady: () => {
       self.calls.push('closeReady');
     },
+    syncRequestClose: async () => {
+      self.calls.push('requestClose');
+      return true;
+    },
     cloudDownload: async () => ({ success: false, error: 'not used' }),
   };
   return self;
@@ -242,8 +246,12 @@ describe('新同步沒開：不建立控制器', () => {
         };
       },
     });
-    expect(await detectDesktopSync(api)).toBeNull();
+    const originalClose = () => {};
+    const win = { close: originalClose };
+    expect(await detectDesktopSync(api, { closeTarget: win })).toBeNull();
     expect(called).toEqual(['syncIdentityGet']);
+    // 畫面的 window.close() 不動（A59 的改道只在打開時）
+    expect(win.close).toBe(originalClose);
   });
 
   it('打開了但身分檔有問題：照樣建立控制器（讀檔時顯示讀檔失敗，不會用舊方式寫檔）', async () => {
@@ -430,6 +438,42 @@ describe('同步（本機假雲端）', () => {
     expect(fake.calls).toContain('closeReady');
     // 關窗前還沒存的修改已經寫進資料檔
     expect((fake.disk as unknown as LifeSyncData).subTasks[0].title).toBe('關窗前改的');
+  });
+
+  it('畫面自己呼叫 window.close()：改成請主程序關（走同一個關窗前同步）；主程序沒接手或出錯時照原本的方式關（A59）', async () => {
+    const fake = fakeDesktop({ disk: smallData(6) as unknown as Record<string, unknown> });
+    let directCloses = 0;
+    const win = {
+      close() {
+        directCloses += 1;
+      },
+    };
+    makeDevice(fake, { closeTarget: win });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+
+    win.close();
+    await settle();
+    expect(fake.calls.filter((c) => c === 'requestClose')).toHaveLength(1);
+    expect(directCloses).toBe(0);
+
+    fake.api.syncRequestClose = async () => false;
+    win.close();
+    await settle();
+    expect(directCloses).toBe(1);
+
+    // 新同步沒開的主程序沒有處理程序：invoke 會丟錯
+    fake.api.syncRequestClose = async () => {
+      throw new Error("No handler registered for 'sync-request-close'");
+    };
+    win.close();
+    await settle();
+    expect(directCloses).toBe(2);
+
+    fake.api.syncRequestClose = () => {
+      throw new Error('bridge gone');
+    };
+    win.close();
+    expect(directCloses).toBe(3);
   });
 
   it('關窗前的同步存檔（beforeunload）：先加存檔號碼再寫', async () => {
