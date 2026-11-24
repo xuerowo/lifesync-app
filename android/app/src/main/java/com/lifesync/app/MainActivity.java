@@ -3,6 +3,7 @@ package com.lifesync.app;
 import android.os.Bundle;
 
 import com.getcapacitor.BridgeActivity;
+import com.lifesync.app.alarm.PomodoroAlarmPlugin;
 import com.lifesync.app.gallery.GalleryCryptoPlugin;
 import com.lifesync.app.webdav.WebDavPlugin;
 
@@ -14,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         // 而且一定要在 super.onCreate 之前；npm 安裝的外掛由 `cap sync` 自動登記，不用寫在這裡。
         registerPlugin(WebDavPlugin.class);
         registerPlugin(GalleryCryptoPlugin.class);
+        registerPlugin(PomodoroAlarmPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

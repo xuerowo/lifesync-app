@@ -40,9 +40,26 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- 專注計時的鬧鐘觸發、鈴聲通知的按鈕（alarm/AlarmReceiver.kt）；只收自己的 PendingIntent，不對外開放 -->
+        <receiver
+            android:name=".alarm.AlarmReceiver"
+            android:exported="false" />
+
     </application>
 
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- 專注計時的鬧鐘（手機同步設計第 9 節）：
+         - USE_EXACT_ALARM：Android 13 以上安裝時自動給、用戶不能收回（只有 Google Play 的政策限制它）。
+         - SCHEDULE_EXACT_ALARM 只給 Android 12（32）用：那一版沒有 USE_EXACT_ALARM，要用戶到設定開。
+         - POST_NOTIFICATIONS：Android 13 起顯示通知要用戶允許（倒數、鈴聲都是通知）。 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>
