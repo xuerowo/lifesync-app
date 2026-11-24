@@ -85,6 +85,7 @@ describe('提示文字', () => {
     ['EACCES', 'EACCES: permission denied', '沒有寫入備份資料夾的權限'],
     ['ENOSPC', 'ENOSPC: no space left on device', '磁碟空間不足'],
     ['EBUSY', 'EBUSY: resource busy or locked', '正被別的程式'],
+    ['FORMAT_TOO_NEW', '資料檔是比較新版本的程式存的', '請先把 LifeSync 更新到最新版'],
   ])('常見錯誤碼 %s：先寫白話原因，原始訊息放在技術細節', (code, raw, expected) => {
     const failure: SnapshotFailure = { ok: false, code, error: raw };
     const msg = snapshotFailedMessage(failure);

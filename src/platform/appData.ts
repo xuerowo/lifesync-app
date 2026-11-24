@@ -20,7 +20,7 @@ export type AppLoadResult =
 export interface AppDataBackend {
   /** 讀取資料。不丟錯，一律回傳 { ok, ... } */
   load(): Promise<AppLoadResult>;
-  /** 存檔。失敗時丟出帶 code 的錯誤（code 是 SAVE_BLOCKED 時畫面不自動重試） */
+  /** 存檔。失敗時丟出帶 code 的錯誤（code 是 SAVE_BLOCKED、FORMAT_TOO_NEW 時畫面不自動重試） */
   save(data: LifeSyncData): Promise<void>;
 }
 
@@ -106,7 +106,7 @@ export const createBrowserBackend = (fetchImpl: typeof fetch = (...args) => fetc
       try {
         const body = errorBodyFields(await response.json());
         if (body.error) message = body.error;
-        // server.ts 拒絕存檔時會帶 SAVE_BLOCKED
+        // server.ts 拒絕存檔時會帶 SAVE_BLOCKED 或 FORMAT_TOO_NEW
         if (body.code) code = body.code;
       } catch {
         // 回應不是 JSON，沿用 HTTP 狀態碼

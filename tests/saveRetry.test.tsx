@@ -122,6 +122,41 @@ describe('describeSaveError（手機的說法）', () => {
   });
 });
 
+describe('FORMAT_TOO_NEW（資料檔是比較新版本的程式存的）', () => {
+  it('當成被擋下：不自動重試，沒有重試按鈕', () => {
+    const f = toSaveFailure({ code: 'FORMAT_TOO_NEW', message: 'x' }, 1);
+    expect(f.blocked).toBe(true);
+    expect(f.retryInMs).toBeNull();
+    expect(describeSaveError(f)!.canRetry).toBe(false);
+    expect(describeSaveError(f, 'phone')!.canRetry).toBe(false);
+  });
+
+  it('電腦的說法：請更新程式；不說「讀不到資料檔」', () => {
+    const text = describeSaveError(toSaveFailure({ code: 'FORMAT_TOO_NEW', message: 'x' }, 1))!;
+    const all = [text.title, ...text.lines].join('');
+    expect(text.title).toContain('暫停');
+    expect(all).toContain('比較新版本');
+    expect(all).toContain('更新到最新版');
+    expect(all).not.toContain('沒有成功讀到');
+  });
+
+  it('手機的說法：請更新 App；不說「硬碟」「關閉程式」', () => {
+    const text = describeSaveError(toSaveFailure({ code: 'FORMAT_TOO_NEW', message: 'x' }, 1), 'phone')!;
+    const all = [text.title, ...text.lines].join('');
+    expect(all).toContain('LifeSync App 更新到最新版');
+    expect(all).not.toContain('硬碟');
+    expect(all).not.toContain('關閉程式');
+  });
+
+  it('紅色提示沒有「立即重試」', () => {
+    const html = renderToStaticMarkup(
+      <SaveErrorBanner saveError={toSaveFailure({ code: 'FORMAT_TOO_NEW', message: 'x' }, 1)} onRetry={() => {}} device="computer" />,
+    );
+    expect(html).toContain('FORMAT_TOO_NEW');
+    expect(html).not.toContain('立即重試');
+  });
+});
+
 describe('SaveErrorBanner', () => {
   it('沒有錯誤時什麼都不顯示', () => {
     expect(renderToStaticMarkup(<SaveErrorBanner saveError={null} onRetry={() => {}} />)).toBe('');

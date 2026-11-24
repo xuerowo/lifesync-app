@@ -2,6 +2,7 @@
 // 主程序（electron/main.ts 匯出完整備份）與畫面端（設定頁的匯入、還原、雲端上傳下載）共用。
 // 這個檔案不可 import 瀏覽器或 Electron 專用模組，型別只能用 import type（server.ts 用 Node 直接執行）。
 import { createDefaultData, normalizeData } from './defaultData.ts';
+import { stripSyncMeta } from '../sync/format.ts';
 import type { CloudConfig, LifeSyncData } from '../types/data.ts';
 
 /** cloudConfig 裡屬於機密、不可寫進備份檔的欄位（WebDAV 密碼與加密用的主密碼） */
@@ -24,6 +25,15 @@ export function stripCloudSecrets<T>(data: T): T {
   return { ...data, cloudConfig };
 }
 
+/**
+ * 要離開這台裝置的資料（本地完整備份、舊的整份雲端上傳）：密碼欄位清空，並去掉 _sync。
+ * _sync 是這台裝置自己的同步資訊（含上次存檔的整份內容），不跟著備份流出去。
+ * 不修改傳入的物件；沒有 _sync 時結果和 stripCloudSecrets 完全相同。
+ */
+export function toOutgoingData<T>(data: T): T {
+  return stripSyncMeta(stripCloudSecrets(data));
+}
+
 // 認得出是 LifeSync 資料的欄位：現在的欄位，加上舊版才有的 diaries、rewards（normalizeData 會轉換）
 const KNOWN_DATA_FIELDS = new Set<string>([...Object.keys(createDefaultData()), 'diaries', 'rewards']);
 
@@ -43,6 +53,8 @@ export function isImportableData(incoming: unknown): incoming is Record<string, 
  * 外來資料有的欄位就取代，沒有的保留；但雲端設定一律保留這台電腦目前的
  * （網址、帳號、密碼、主密碼、是否啟用都不換），因為外來那份的密碼可能是空的、舊的，
  * 或是另一台電腦加密過、這台解不開的字串。
+ * 外來資料裡的 _sync 也一律不用：那是別台裝置（或以前）的同步資訊，換進來會弄亂這台的同步狀態；
+ * 目前資料裡有 _sync 就保留目前的。
  * 外來資料不是物件時丟錯，呼叫端應視為匯入失敗。
  */
 export function mergeIncomingData(current: LifeSyncData | null | undefined, incoming: unknown): LifeSyncData {
@@ -50,7 +62,7 @@ export function mergeIncomingData(current: LifeSyncData | null | undefined, inco
     throw new Error('檔案內容不是 LifeSync 的資料格式');
   }
   const base: Record<string, unknown> = isPlainObject(current) ? current : {};
-  const merged: Record<string, unknown> = { ...base, ...incoming };
+  const merged: Record<string, unknown> = { ...base, ...stripSyncMeta(incoming) };
   if (isPlainObject(base.cloudConfig)) {
     merged.cloudConfig = base.cloudConfig;
   } else {

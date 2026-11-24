@@ -13,6 +13,7 @@ import type {
   SecretField,
 } from '../src/types/electronApi.ts';
 import { nodeError } from './nodeError.ts';
+import { carryOverSyncMeta, FORMAT_TOO_NEW, readSyncFormat, syncMetaOf } from '../src/sync/format.ts';
 
 export const DATA_FILE_NAME = 'lifesync-data.json';
 export const BACKUP_DIR_NAME = 'backups';
@@ -102,6 +103,18 @@ export interface StorageOptions {
 
 export type Storage = ReturnType<typeof createStorage>;
 
+/** serialize 的結果：處理過密碼的物件和它的 JSON（還沒補上 _sync） */
+interface Serialized {
+  out: Record<string, unknown>;
+  json: string;
+}
+
+/** 真正要寫進檔案的內容，和其中的 _sync（寫入成功後就是資料檔上的 _sync） */
+interface PreparedWrite {
+  json: string;
+  sync: unknown;
+}
+
 export function createStorage({
   dataDir,
   encrypt = (s) => s,
@@ -118,6 +131,11 @@ export function createStorage({
 
   // 最近一次 load 的結果；只有 'ok' 或 'new' 時才允許存檔
   let lastLoadStatus: LoadStatus | null = null;
+  // 讀到的資料檔格式比這版程式新（_sync.formatVersion 太大）：照常讀進來，但不允許存檔
+  let formatTooNew = false;
+  // 資料檔上目前的 _sync（最近一次讀檔，或最近一次成功、而且沒有被較新的存檔取代的寫入）；沒有就是 undefined。
+  // 要存的內容沒有 _sync 時，寫入那一刻用它補上（見 resolveSyncMeta）
+  let committedSync: unknown = undefined;
   // 解不開的加密密碼：欄位名 → 原本的加密字串（存檔時原樣寫回）
   let retained: Partial<Record<SecretField, string>> = {};
   let tmpCounter = 0;
@@ -125,7 +143,7 @@ export function createStorage({
   let generation = 0;
   let committedGeneration = 0;
   // 最近一次同步存檔的內容，用來補救「非同步改名進行中時發生同步存檔」的極少數情況
-  let lastSyncCommit: { gen: number; json: string } | null = null;
+  let lastSyncCommit: { gen: number; prepared: PreparedWrite } | null = null;
   // 所有非同步操作依序排隊，一次只做一件
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -141,12 +159,16 @@ export function createStorage({
     if (!canSave()) {
       throw makeError('SAVE_BLOCKED', `資料沒有成功載入（${loadStatusText(lastLoadStatus)}），已停止存檔以免覆蓋原檔`);
     }
+    if (formatTooNew) {
+      throw makeError(FORMAT_TOO_NEW, '資料檔是比較新版本的程式存的，這一版看不懂其中的同步資訊，已停止存檔以免把它弄壞');
+    }
   };
 
   const tmpPathFor = (target: string) => `${target}.${process.pid}.${++tmpCounter}.tmp`;
 
-  // 把要寫入的資料轉成 JSON：處理密碼加密，不修改傳入物件
-  const serialize = (data: unknown): string => {
+  // 把要寫入的資料轉成 JSON：處理密碼加密，不修改傳入物件。
+  // 回傳 JSON 和轉換後的物件；_sync 的補上要等到真正寫入的那一刻（resolveSyncMeta）才決定
+  const serialize = (data: unknown): Serialized => {
     if (!isPlainObject(data)) throw makeError('INVALID_DATA', '要存檔的資料格式不正確');
     const out = { ...data };
     if (isPlainObject(data.cloudConfig)) {
@@ -164,7 +186,17 @@ export function createStorage({
       }
       out.cloudConfig = cloudConfig;
     }
-    return JSON.stringify(out, null, 2);
+    return { out, json: JSON.stringify(out, null, 2) };
+  };
+
+  // 真正寫入前才呼叫（非同步存檔在排隊輪到它時、同步存檔馬上）：
+  // 要存的內容沒有 _sync、但資料檔上目前有，就原封不動帶過去（例如覆蓋前快照先存的畫面資料）。
+  // 一定要在寫入那一刻才決定：排在前面、還沒寫完的存檔可能會換掉資料檔上的 _sync。
+  // 沒有 _sync 可補時（現在的使用者資料都是這樣）直接用 serialize 算好的 JSON，一個字都不變。
+  const resolveSyncMeta = ({ out, json }: Serialized): PreparedWrite => {
+    const withSync = carryOverSyncMeta(out, committedSync);
+    if (withSync === out) return { json, sync: syncMetaOf(out) };
+    return { json: JSON.stringify(withSync, null, 2), sync: committedSync };
   };
 
   // ---- 備份相關 ----
@@ -258,7 +290,7 @@ export function createStorage({
     }
   };
 
-  const writeAtomicSync = (json: string, gen: number): WriteResult => {
+  const writeAtomicSync = ({ json, sync }: PreparedWrite, gen: number): WriteResult => {
     if (committedGeneration > gen) return { success: true, superseded: true };
     fs.mkdirSync(dataDir, { recursive: true });
     ensureDailyBackupSync();
@@ -275,6 +307,7 @@ export function createStorage({
       throw e;
     }
     committedGeneration = Math.max(committedGeneration, gen);
+    committedSync = sync;
     return { success: true };
   };
 
@@ -290,13 +323,13 @@ export function createStorage({
     }
   };
 
-  const writeAtomic = async (json: string, gen: number): Promise<WriteResult> => {
+  const writeAtomic = async (prepared: PreparedWrite, gen: number): Promise<WriteResult> => {
     if (committedGeneration > gen) return { success: true, superseded: true };
     await fsp.mkdir(dataDir, { recursive: true });
     ensureDailyBackupSync();
     const tmp = tmpPathFor(dataFile);
     try {
-      await writeFileDurable(tmp, json);
+      await writeFileDurable(tmp, prepared.json);
       for (let attempt = 0; ; attempt++) {
         // 改名前再檢查一次：期間若已有較新的寫入（例如關窗前的同步存檔）完成，就放棄這次
         if (committedGeneration > gen) {
@@ -317,10 +350,11 @@ export function createStorage({
     }
     if (committedGeneration > gen && lastSyncCommit && lastSyncCommit.gen === committedGeneration) {
       // 改名進行中時發生了同步存檔，無法確定哪一個改名較晚完成，所以把較新的內容再寫一次
-      writeAtomicSync(lastSyncCommit.json, lastSyncCommit.gen);
+      writeAtomicSync(lastSyncCommit.prepared, lastSyncCommit.gen);
       return { success: true, superseded: true };
     }
     committedGeneration = Math.max(committedGeneration, gen);
+    committedSync = prepared.sync;
     return { success: true };
   };
 
@@ -328,11 +362,13 @@ export function createStorage({
 
   const loadError = (code: string, error: string): LoadFailure => {
     lastLoadStatus = 'error';
+    committedSync = undefined;
     return { status: 'error', code, error };
   };
 
   const doLoad = async (): Promise<LoadResult> => {
     retained = {};
+    formatTooNew = false;
     let text: string;
     try {
       text = await fsp.readFile(dataFile, 'utf-8');
@@ -343,6 +379,7 @@ export function createStorage({
           return loadError('MISSING_WITH_BACKUPS', '找不到資料檔，但備份資料夾中有備份檔');
         }
         lastLoadStatus = 'new';
+        committedSync = undefined;
         return { status: 'new', data: createDefaultData(), secretsUnavailable: [] };
       }
       return loadError(e.code || 'READ_ERROR', e.message);
@@ -373,6 +410,9 @@ export function createStorage({
       }
     }
 
+    // 格式比這版新也照常讀進來（使用者看得到自己的資料），只是之後一律拒絕存檔
+    formatTooNew = readSyncFormat(parsed).tooNew;
+    committedSync = syncMetaOf(parsed);
     lastLoadStatus = 'ok';
     return { status: 'ok', data, secretsUnavailable };
   };
@@ -383,20 +423,20 @@ export function createStorage({
 
   const save = async (data: unknown): Promise<WriteResult> => {
     assertCanSave();
-    const json = serialize(data);
+    const serialized = serialize(data);
     const gen = ++generation;
     return enqueue(async () => {
       assertCanSave();
-      return writeAtomic(json, gen);
+      return writeAtomic(resolveSyncMeta(serialized), gen);
     });
   };
 
   const saveSync = (data: unknown): WriteResult => {
     assertCanSave();
-    const json = serialize(data);
+    const prepared = resolveSyncMeta(serialize(data));
     const gen = ++generation;
-    const result = writeAtomicSync(json, gen);
-    if (!result.superseded) lastSyncCommit = { gen, json };
+    const result = writeAtomicSync(prepared, gen);
+    if (!result.superseded) lastSyncCommit = { gen, prepared };
     return result;
   };
 

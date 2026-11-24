@@ -104,6 +104,7 @@ const SNAPSHOT_ERROR_REASONS: Record<string, string> = {
   ENOSPC: '磁碟空間不足。請先清出一些空間再試。',
   SNAPSHOT_BLOCKED: '目前的資料檔讀不出來，所以沒有替它備份。',
   SAVE_BLOCKED: '資料沒有成功載入，程式已暫停存檔。',
+  FORMAT_TOO_NEW: '資料檔是比較新版本的 LifeSync 存的，這一版程式不能存檔，所以也沒辦法先把畫面上的資料存好再備份。請先把 LifeSync 更新到最新版。',
 };
 
 /**

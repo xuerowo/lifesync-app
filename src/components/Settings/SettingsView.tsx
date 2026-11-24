@@ -4,7 +4,7 @@ import { useAppData } from '../../contexts/useAppData.ts';
 import { isTestBuild } from '../../platform/buildInfo.ts';
 import { detectPlatform } from '../../platform/detect.ts';
 import { encryptData, decryptData } from '../../utils/crypto.ts';
-import { mergeIncomingData, stripCloudSecrets, isImportableData } from '../../shared/cloudSecrets.ts';
+import { mergeIncomingData, toOutgoingData, isImportableData } from '../../shared/cloudSecrets.ts';
 import {
   SNAPSHOT_REASONS, CONFIRM_BACKUP_RESTORE, CONFIRM_CLOUD_RESTORE, confirmJsonImportMessage,
   snapshotBeforeOverwrite, snapshotFailedMessage, snapshotSavedNote, canSnapshot
@@ -246,8 +246,9 @@ const SettingsView = () => {
     setIsSyncing(true);
     setSyncProgress({ message: '正在加密並上傳……' });
     try {
-      // 上傳的內容不放密碼：下載時一律保留本機的雲端設定，用不到；也少一份可能外流的密碼
-      const encrypted = await encryptData(JSON.stringify(stripCloudSecrets(data)), data.cloudConfig.masterPassword);
+      // 上傳的內容不放密碼：下載時一律保留本機的雲端設定，用不到；也少一份可能外流的密碼。
+      // 也不放這台電腦自己的同步資訊 _sync
+      const encrypted = await encryptData(JSON.stringify(toOutgoingData(data)), data.cloudConfig.masterPassword);
       const result = await window.electronAPI.cloudUpload({
         config: data.cloudConfig,
         fileName: 'lifesync_backup_e2ee.dat',

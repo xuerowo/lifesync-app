@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { stripCloudSecrets, mergeIncomingData, isImportableData } from '../src/shared/cloudSecrets.ts';
-import { createDefaultData } from '../src/shared/defaultData.ts';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { stripCloudSecrets, mergeIncomingData, isImportableData, toOutgoingData } from '../src/shared/cloudSecrets.ts';
+import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 import type { CloudConfig, LifeSyncData } from '../src/types/data.ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const withCloud = (cloud: Partial<CloudConfig>, extra: Partial<LifeSyncData> = {}): LifeSyncData => ({
   ...createDefaultData(),
@@ -106,5 +111,52 @@ describe('mergeIncomingData：匯入、還原、下載時保留本機的雲端�
     const merged = mergeIncomingData(current, exported);
     expect(merged.cloudConfig.password).toBe('my-pw');
     expect(merged.cloudConfig.masterPassword).toBe('my-mp');
+  });
+});
+
+describe('_sync（這台裝置自己的同步資訊）不跟著匯入、還原進來，也不跟著匯出、上傳出去', () => {
+  const mySync = { formatVersion: 1, deviceId: 'mine', clock: 'c-mine' };
+  const otherSync = { formatVersion: 1, deviceId: 'other', clock: 'c-other', base: { lotteryTickets: 1 } };
+  const current = { ...withCloud({ password: 'my-pw' }, { lotteryTickets: 5 }), _sync: mySync } as LifeSyncData;
+
+  it('匯入的資料帶著 _sync：一律不用，保留目前的', () => {
+    const merged = mergeIncomingData(current, { lotteryTickets: 9, _sync: otherSync }) as LifeSyncData & Record<string, unknown>;
+    expect(merged.lotteryTickets).toBe(9);
+    expect(merged._sync).toBe(mySync);
+  });
+
+  it('目前沒有 _sync、匯入的有：結果也沒有 _sync', () => {
+    const merged = mergeIncomingData(withCloud({}), { lotteryTickets: 9, _sync: otherSync });
+    expect(merged).not.toHaveProperty('_sync');
+  });
+
+  it('都沒有 _sync 時（現在的使用者資料）結果和以前完全相同', () => {
+    const plainCurrent = withCloud({ password: 'my-pw' }, { lotteryTickets: 5 });
+    const incoming = { lotteryTickets: 9, rules: [{ id: 'r' }] };
+    const merged = mergeIncomingData(plainCurrent, incoming);
+    expect(JSON.stringify(merged)).toBe(JSON.stringify(normalizeData({ ...plainCurrent, ...incoming, cloudConfig: plainCurrent.cloudConfig })));
+  });
+
+  it('toOutgoingData：去掉 _sync 和密碼，不修改傳入的物件', () => {
+    const out = toOutgoingData(current) as LifeSyncData & Record<string, unknown>;
+    expect(out).not.toHaveProperty('_sync');
+    expect(out.cloudConfig.password).toBe('');
+    expect((current as LifeSyncData & Record<string, unknown>)._sync).toBe(mySync);
+    expect(current.cloudConfig.password).toBe('my-pw');
+  });
+
+  it('toOutgoingData：沒有 _sync 時和 stripCloudSecrets 寫出的內容一個字都不差', () => {
+    const plainData = withCloud({ password: 'pw', masterPassword: 'mp' }, { lotteryTickets: 3 });
+    expect(JSON.stringify(toOutgoingData(plainData), null, 2)).toBe(JSON.stringify(stripCloudSecrets(plainData), null, 2));
+  });
+
+  it('完整備份匯出（主程序）和舊的整份雲端上傳（設定頁）都經過 toOutgoingData', () => {
+    const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf-8');
+    const settings = fs.readFileSync(path.join(root, 'src/components/Settings/SettingsView.tsx'), 'utf-8');
+    expect(main).toMatch(/JSON\.stringify\(toOutgoingData\(data\), null, 2\)/);
+    expect(settings).toMatch(/encryptData\(JSON\.stringify\(toOutgoingData\(data\)\)/);
+    // 不可繞過 toOutgoingData 直接只去密碼（那樣會把 _sync 帶出去）
+    expect(main).not.toContain('stripCloudSecrets(');
+    expect(settings).not.toContain('stripCloudSecrets(');
   });
 });

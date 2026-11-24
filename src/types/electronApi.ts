@@ -64,7 +64,8 @@ export type RestoreBackupResult = (LoadSuccess & RestoreInfo) | (LoadFailure & P
 
 /**
  * save-data 的結果。失敗時不丟錯、回傳 code（丟錯經過 IPC 之後錯誤碼會不見）：
- * SAVE_BLOCKED 表示上次讀檔失敗、存檔被擋下（重試也沒用）。
+ * SAVE_BLOCKED 表示上次讀檔失敗、存檔被擋下（重試也沒用）；
+ * FORMAT_TOO_NEW 表示資料檔是較新版本的程式存的，這版不能寫（要更新程式，重試也沒用）。
  * superseded：這次的內容已經被更新的存檔取代，沒有寫入（不算失敗）。
  */
 export type SaveResult =

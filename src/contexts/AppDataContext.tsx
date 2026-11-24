@@ -212,7 +212,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   useEffect(() => installFlushOnBackground(() => { pendingSaveRef.current.flush(); }), []);
 
   // 存檔失敗後自動重試：2、5、10、30 秒，之後每 60 秒一次。
-  // 主程序擋下的存檔（SAVE_BLOCKED，資料沒有成功載入）重試也沒用，不自動重試。
+  // 被擋下的存檔（SAVE_BLOCKED：資料沒有成功載入；FORMAT_TOO_NEW：資料檔是較新版本的程式存的）重試也沒用，不自動重試。
   useEffect(() => {
     if (!saveError || saveError.retryInMs == null) return;
     const timer = setTimeout(() => setSaveRetryNonce((n) => n + 1), saveError.retryInMs);

@@ -8,7 +8,7 @@ import { setupCloudHandlers, setAbortFlag } from './cloudManager.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
-import { isImportableData, stripCloudSecrets } from '../src/shared/cloudSecrets.ts';
+import { isImportableData, toOutgoingData } from '../src/shared/cloudSecrets.ts';
 import { decideWindowOpen } from './windowOpen.ts';
 import { setupSingleInstance } from './singleInstance.ts';
 import { buildMessageBoxOptions, confirmResultFromResponse } from './nativeDialogs.ts';
@@ -327,7 +327,7 @@ ipcMain.handle('restore-latest-backup', async (): Promise<RestoreBackupResult> =
 });
 
 // 保存數據。失敗時回傳 { success: false, code, error }，不用丟錯：
-// 丟錯經過 IPC 之後錯誤碼會不見，畫面就分不出「讀檔失敗而被擋下（SAVE_BLOCKED，不該重試）」和一般的寫入失敗。
+// 丟錯經過 IPC 之後錯誤碼會不見，畫面就分不出「被擋下（SAVE_BLOCKED、FORMAT_TOO_NEW，不該重試）」和一般的寫入失敗。
 ipcMain.handle('save-data', async (event, data: LifeSyncData): Promise<SaveResult> => {
   try {
     return await storage.save(data);
@@ -599,8 +599,9 @@ ipcMain.handle('export-full-backup', async (event, { targetDir, data }: ExportFu
 
     await fs.mkdir(galleryBackupDir, { recursive: true });
 
-    // 1. 保存 JSON（不含 WebDAV 密碼與主密碼：備份檔外流時不會連帶洩漏雲端帳號和解密鑰匙）
-    await fs.writeFile(path.join(partialDir, 'lifesync-data.json'), JSON.stringify(stripCloudSecrets(data), null, 2), 'utf-8');
+    // 1. 保存 JSON（不含 WebDAV 密碼與主密碼：備份檔外流時不會連帶洩漏雲端帳號和解密鑰匙；
+    //    也不含這台電腦自己的同步資訊 _sync）
+    await fs.writeFile(path.join(partialDir, 'lifesync-data.json'), JSON.stringify(toOutgoingData(data), null, 2), 'utf-8');
 
     // 2. 複製圖庫（圖庫資料夾不存在＝沒有圖片；複製途中出錯則整份備份視為失敗）
     let files: string[] = [];

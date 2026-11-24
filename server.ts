@@ -7,6 +7,7 @@ import { resolveDevServerImagePath } from './electron/galleryFiles.ts';
 import { nodeError } from './electron/nodeError.ts';
 import { folderPathFromBody, MISSING_FOLDER_PATH_MESSAGE } from './electron/scanFolderRequest.ts';
 import { describeFileError } from './src/shared/errorMessages.ts';
+import { FORMAT_TOO_NEW } from './src/sync/format.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,7 +64,8 @@ app.post('/api/data', async (req, res) => {
     res.json({ success: true, message: '資料已儲存' });
   } catch (error) {
     const e = nodeError(error);
-    if (e.code === 'SAVE_BLOCKED') {
+    // 讀檔失敗（SAVE_BLOCKED）或資料檔格式比這版新（FORMAT_TOO_NEW）：帶上錯誤碼，畫面才知道不要自動重試
+    if (e.code === 'SAVE_BLOCKED' || e.code === FORMAT_TOO_NEW) {
       console.error('已拒絕存檔:', e.message);
       return res.status(409).json({ error: e.message, code: e.code });
     }

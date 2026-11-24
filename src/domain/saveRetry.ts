@@ -4,12 +4,13 @@
  */
 
 import type { SaveResult } from '../types/electronApi.ts';
+import { FORMAT_TOO_NEW } from '../sync/format.ts';
 
 /** 存檔失敗時記下的狀態（toSaveFailure 產生） */
 export interface SaveFailure {
   code: string;
   error: string;
-  /** 存檔被主程序擋下（不自動重試） */
+  /** 存檔被擋下（SAVE_BLOCKED、FORMAT_TOO_NEW），重試也沒用，不自動重試 */
   blocked: boolean;
   /** 包含這一次，連續失敗了幾次 */
   failures: number;
@@ -30,6 +31,9 @@ export const SAVE_RETRY_DELAYS_MS = [2000, 5000, 10000, 30000, 60000];
 
 /** 主程序因為「資料沒有成功載入」而拒絕存檔。這種情況重試也沒用，不自動重試 */
 export const SAVE_BLOCKED = 'SAVE_BLOCKED';
+
+/** 這兩種拒絕存檔重試也沒用：資料沒有成功載入、資料檔格式比這版程式新（FORMAT_TOO_NEW，要更新程式） */
+const BLOCKED_CODES = new Set([SAVE_BLOCKED, FORMAT_TOO_NEW]);
 
 /**
  * 連續失敗 failureCount 次之後，下一次自動重試要等多久（毫秒）。
@@ -73,7 +77,7 @@ export function toSaveFailure(error: unknown, failureCount: number, now: Date = 
   const fields: { code?: unknown; message?: unknown } = error && typeof error === 'object' ? error : {};
   const code = typeof fields.code === 'string' && fields.code ? fields.code : 'SAVE_FAILED';
   const message = textOf(fields.message || error || '存檔失敗');
-  const blocked = code === SAVE_BLOCKED;
+  const blocked = BLOCKED_CODES.has(code);
   return {
     code,
     error: message,
@@ -117,6 +121,21 @@ export function describeSaveError(
 ): SaveErrorText | null {
   if (!saveError) return null;
   const phone = device === 'phone';
+  if (saveError.code === FORMAT_TOO_NEW) {
+    return {
+      title: '存檔已暫停，最近的修改沒有存到',
+      lines: phone
+        ? [
+          '手機裡的資料是比較新版本的 LifeSync App 存的，這一版 App 看不懂其中一部分，為了不把它弄壞，暫停了存檔。',
+          '請先把 LifeSync App 更新到最新版，再重新打開。更新之前，在這裡做的修改都不會存下來。',
+        ]
+        : [
+          '硬碟上的資料檔是比較新版本的 LifeSync 存的，這一版程式看不懂其中一部分，為了不把它弄壞，暫停了存檔。',
+          '請先把 LifeSync 更新到最新版，再重新開啟程式。更新之前，在這裡做的修改都不會存下來。',
+        ],
+      canRetry: false,
+    };
+  }
   if (saveError.blocked) {
     return {
       title: '存檔已暫停，最近的修改沒有存到',

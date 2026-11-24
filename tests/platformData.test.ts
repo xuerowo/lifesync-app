@@ -254,6 +254,70 @@ describe('createCapacitorDataStore', () => {
   });
 });
 
+describe('createCapacitorDataStore：_sync 的格式版本保護與原封不動帶過去', () => {
+  const X0 = { formatVersion: 1, deviceId: 'phone', clock: 'c0' };
+  const X1 = { formatVersion: 1, deviceId: 'phone', clock: 'c1' };
+  const savedJson = (files: FakeFiles) => JSON.parse(files.store.get(DATA_FILE_NAME)!);
+  // 沒有 _sync 的畫面資料
+  const plain = (patch: Partial<LifeSyncData> = {}) => withData(patch);
+  const synced = (sync: unknown, patch: Partial<LifeSyncData> = {}) => ({ ...withData(patch), _sync: sync }) as LifeSyncData;
+
+  it('格式比這版新：照常讀進來，但存檔被 FORMAT_TOO_NEW 擋下，原檔不變', async () => {
+    const original = JSON.stringify({ ...withData({ lotteryTickets: 3 }), _sync: { formatVersion: 2 } });
+    const files = fakeFiles({ [DATA_FILE_NAME]: original });
+    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
+    const result = await store.load();
+    expect(result.ok && result.data.lotteryTickets).toBe(3);
+    await expect(store.save(plain({ lotteryTickets: 4 }))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' });
+    await expect(store.save(synced({ formatVersion: 1 }))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' });
+    expect(files.store.get(DATA_FILE_NAME)).toBe(original);
+    expect(files.calls.some((c) => c.startsWith('write'))).toBe(false);
+  });
+
+  it('沒有 _sync 的資料：寫出的內容和以前完全相同', async () => {
+    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(createDefaultData()) });
+    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
+    await store.load();
+    const data = plain({ lotteryTickets: 2 });
+    await store.save(data);
+    expect(files.store.get(DATA_FILE_NAME)).toBe(serializeForPhone(data));
+    expect(files.store.get(DATA_FILE_NAME)).not.toContain('_sync');
+  });
+
+  it('要存的內容沒有 _sync：資料檔上的 _sync 原封不動保留；自己有 _sync 時用它的', async () => {
+    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
+    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
+    await store.load();
+    await store.save(plain({ lotteryTickets: 2 }));
+    expect(savedJson(files)).toMatchObject({ lotteryTickets: 2, _sync: X0 });
+    expect(files.store.get(DATA_FILE_NAME)).toBe(serializeForPhone(synced(X0, { lotteryTickets: 2 })));
+    await store.save(synced(X1, { lotteryTickets: 3 }));
+    expect(savedJson(files)._sync).toEqual(X1);
+    await store.save(plain({ lotteryTickets: 4 }));
+    expect(savedJson(files)).toMatchObject({ lotteryTickets: 4, _sync: X1 });
+  });
+
+  it('排在前面的存檔換了 _sync：後面沒有 _sync 的存檔帶的是換過的那份', async () => {
+    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
+    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
+    await store.load();
+    await Promise.all([store.save(synced(X1, { lotteryTickets: 1 })), store.save(plain({ lotteryTickets: 2 }))]);
+    expect(savedJson(files)).toMatchObject({ lotteryTickets: 2, _sync: X1 });
+  });
+
+  it('寫入失敗的存檔，不算資料檔上的 _sync', async () => {
+    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
+    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
+    await store.load();
+    const realRename = files.rename;
+    files.rename = async () => { throw new Error('rename failed'); };
+    await expect(store.save(synced(X1))).rejects.toMatchObject({ code: 'WRITE_FAILED' });
+    files.rename = realRename;
+    await store.save(plain({ lotteryTickets: 5 }));
+    expect(savedJson(files)).toMatchObject({ lotteryTickets: 5, _sync: X0 });
+  });
+});
+
 describe('serializeForPhone', () => {
   it('沒有 cloudConfig 物件時原樣輸出；不是物件時丟出 INVALID_DATA', () => {
     const data = { lotteryTickets: 1 } as unknown as LifeSyncData;

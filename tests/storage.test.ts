@@ -629,3 +629,168 @@ describe('密碼加密', () => {
     expect((await loosen(createStorage({ dataDir: dir })).load()).data.cloudConfig.password).toBe('plain')
   })
 })
+
+describe('_sync：格式版本保護與原封不動帶過去', () => {
+  const X0 = { formatVersion: 1, deviceId: 'disk', clock: 'c0' }
+  const X1 = { formatVersion: 1, deviceId: 'disk', clock: 'c1' }
+  // 畫面送來、沒有 _sync 的資料（新同步打開時畫面上的資料就是這樣）
+  const withoutSync = (data: LifeSyncData & Record<string, unknown>, patch: Record<string, unknown> = {}) => {
+    const { _sync: _omitted, ...rest } = data
+    return { ...rest, ...patch }
+  }
+
+  it('格式比這版新：照常讀進來，但 save、saveSync、覆蓋前快照都被 FORMAT_TOO_NEW 擋下，原檔一個字都不變', async () => {
+    writeJson(dataFile, { lotteryTickets: 3, _sync: { formatVersion: 2, future: true } })
+    const before = fs.readFileSync(dataFile, 'utf-8')
+    const storage = makeStorage()
+    const res = await storage.load()
+    expect(res.status).toBe('ok')
+    expect(res.data.lotteryTickets).toBe(3)
+    expect(res.data._sync).toEqual({ formatVersion: 2, future: true })
+
+    await expect(storage.save({ ...res.data, lotteryTickets: 4 })).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
+    await expect(storage.save(withoutSync(res.data))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
+    expect(() => storage.saveSync(res.data)).toThrow(expect.objectContaining({ code: 'FORMAT_TOO_NEW' }))
+    await expect(storage.snapshotCurrent('x', res.data)).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
+    expect(fs.readFileSync(dataFile, 'utf-8')).toBe(before)
+    expect(listDir(backupDir)).toEqual([])
+    // 只拍現有檔案（不存檔）的快照照常可以拍
+    expect(readJson(await storage.snapshotCurrent('x')).lotteryTickets).toBe(3)
+  })
+
+  it('排隊中的存檔在重新讀到太新的檔案後也被擋下', async () => {
+    writeJson(dataFile, { lotteryTickets: 1 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const pendingLoad = storage.load()
+    writeJson(dataFile, { lotteryTickets: 2, _sync: { formatVersion: 99 } })
+    const queued = storage.save({ ...data, lotteryTickets: 5 })
+    await pendingLoad
+    await expect(queued).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
+    expect(readJson(dataFile).lotteryTickets).toBe(2)
+  })
+
+  it('認不得的 _sync（例如沒有版本號）也擋下', async () => {
+    writeJson(dataFile, { lotteryTickets: 1, _sync: { deviceId: 'x' } })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    await expect(storage.save(data)).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
+  })
+
+  it('改讀格式正常的檔案後就能存檔', async () => {
+    writeJson(dataFile, { _sync: { formatVersion: 2 } })
+    const storage = makeStorage()
+    await storage.load()
+    writeJson(dataFile, { lotteryTickets: 1, _sync: X0 })
+    const { data } = await storage.load()
+    await storage.save({ ...data, lotteryTickets: 2 })
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X0 })
+  })
+
+  it('沒有 _sync 的資料（現在的使用者資料）：寫出的內容和以前完全相同', async () => {
+    writeJson(dataFile, { lotteryTickets: 1 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const next = { ...data, lotteryTickets: 2 }
+    const expected = JSON.stringify({ ...next, cloudConfig: { ...next.cloudConfig } }, null, 2)
+    await storage.save(next)
+    expect(fs.readFileSync(dataFile, 'utf-8')).toBe(expected)
+    storage.saveSync(next)
+    expect(fs.readFileSync(dataFile, 'utf-8')).toBe(expected)
+    expect(expected).not.toContain('_sync')
+  })
+
+  it('要存的內容沒有 _sync：資料檔上的 _sync 原封不動保留（save、saveSync、覆蓋前快照都一樣）', async () => {
+    writeJson(dataFile, { lotteryTickets: 1, _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    expect(data._sync).toEqual(X0)
+
+    await storage.save(withoutSync(data, { lotteryTickets: 2 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X0 })
+    storage.saveSync(withoutSync(data, { lotteryTickets: 3 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 3, _sync: X0 })
+    const snap = await storage.snapshotCurrent('x', withoutSync(data, { lotteryTickets: 4 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 4, _sync: X0 })
+    expect(readJson(snap)._sync).toEqual(X0)
+    // 帶過去的 JSON 和「本來就有 _sync」時寫出的一模一樣
+    storage.saveSync(withoutSync(data, { lotteryTickets: 5 }))
+    const carried = fs.readFileSync(dataFile, 'utf-8')
+    storage.saveSync({ ...withoutSync(data, { lotteryTickets: 5 }), _sync: X0 })
+    expect(fs.readFileSync(dataFile, 'utf-8')).toBe(carried)
+  })
+
+  it('要存的內容自己有 _sync：用它的；之後沒有 _sync 的存檔帶過去的是這份新的', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    await storage.save({ ...data, _sync: X1 })
+    expect(readJson(dataFile)._sync).toEqual(X1)
+    await storage.save(withoutSync(data))
+    expect(readJson(dataFile)._sync).toEqual(X1)
+  })
+
+  it('排在前面、還沒寫完的存檔換了 _sync：後面沒有 _sync 的存檔帶的是換過的那份', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const first = storage.save({ ...data, lotteryTickets: 1, _sync: X1 })
+    const second = storage.save(withoutSync(data, { lotteryTickets: 2 }))
+    await Promise.all([first, second])
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X1 })
+  })
+
+  it('被較新的存檔取代的寫入，不算資料檔上的 _sync', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const older = storage.save({ ...data, lotteryTickets: 1, _sync: X1 })
+    storage.saveSync(withoutSync(data, { lotteryTickets: 2 }))
+    expect((await older).superseded).toBe(true)
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X0 })
+    await storage.save(withoutSync(data, { lotteryTickets: 3 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 3, _sync: X0 })
+  })
+
+  it('非同步改名進行中發生 saveSync（改名較晚完成、被重寫蓋回）：資料檔上的 _sync 仍是 saveSync 那份', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const realRename = fsp.rename
+    let syncDone = false
+    vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      if (!syncDone && String(to).endsWith(DATA_FILE_NAME)) { // 存檔程式傳的都是字串路徑
+        syncDone = true
+        storage.saveSync(withoutSync(data, { lotteryTickets: 20 }))
+      }
+      return realRename(from, to)
+    })
+    const result = await storage.save({ ...data, lotteryTickets: 10, _sync: X1 })
+    expect(result.superseded).toBe(true)
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 20, _sync: X0 })
+    vi.restoreAllMocks()
+    await storage.save(withoutSync(data, { lotteryTickets: 30 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 30, _sync: X0 })
+  })
+
+  it('寫入失敗的存檔，不算資料檔上的 _sync', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    const spy = vi.spyOn(fsp, 'rename').mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'EXDEV' }))
+    await expect(storage.save({ ...data, _sync: X1 })).rejects.toBeTruthy()
+    spy.mockRestore()
+    await storage.save(withoutSync(data, { lotteryTickets: 2 }))
+    expect(readJson(dataFile)).toMatchObject({ lotteryTickets: 2, _sync: X0 })
+  })
+
+  it('重新讀檔後，帶過去的是新讀到的那份；讀到沒有 _sync 的檔案就不再補', async () => {
+    writeJson(dataFile, { _sync: X0 })
+    const storage = makeStorage()
+    const { data } = await storage.load()
+    writeJson(dataFile, { lotteryTickets: 1 })
+    await storage.load()
+    await storage.save(withoutSync(data, { lotteryTickets: 2 }))
+    expect(readJson(dataFile)).not.toHaveProperty('_sync')
+  })
+})
