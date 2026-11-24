@@ -176,6 +176,7 @@ npm run sandbox -- --browser             # 改用瀏覽器模式，可以和上�
 npm run sandbox -- --built               # 改用建置好的版本開視窗，可以同時開好幾個沙盒
 npm run sandbox -- --new-sync            # 打開新同步功能（開發中，畫面上還沒有入口）
 node scripts/dev-sandbox.ts --no-launch  # 只建立沙盒、印出資料夾位置，不開程式
+npm run sandbox -- --built --debug-port 9301   # 讓自動測試能從外面操作畫面（見下面說明）
 ```
 
 - 複製進來的資料會清掉雲端設定，避免不小心連到真正的雲端。
@@ -187,6 +188,7 @@ node scripts/dev-sandbox.ts --no-launch  # 只建立沙盒、印出資料夾位�
   - 不能和 `--browser` 一起用。
 - `--new-sync`：啟動時多設一個 `LIFESYNC_NEW_SYNC=1` 的環境變數，打開開發中的新同步功能（`electron/syncIdentity.ts`、`electron/syncDavHandlers.ts`）。只有在沙盒裡、而且加了這個參數才會打開；沒加時一律關閉，也不會建立新同步的裝置身分檔（`lifesync-sync-device.json`）。
 - 沙盒裡的雲端功能（包括舊的上傳、下載、圖庫）只准連這台電腦上的測試伺服器（`127.0.0.1`、`localhost`），連其他網址或被伺服器轉到其他網址時會被擋下（`electron/guardedWebdav.ts`）；安裝版不受影響。
+- `--debug-port <連接埠>`：只能和 `--built` 一起用。開視窗時多加 Electron 的 `--remote-debugging-port`（遠端除錯連接埠，只聽這台電腦），自動測試可以透過它（CDP，Chrome 的除錯協定）點按鈕、打字、讀畫面，例如兩個沙盒交錯操作測同步。
 - `--no-launch`：給其他程式或自動測試用。只會印出沙盒資料夾的路徑（說明文字印在另一個輸出，不會混在一起），之後可以再用 `--reuse <沙盒資料夾>` 開啟。用 `npm run` 執行的話，npm 會多印幾行字，所以直接用 `node` 執行。
 - 原理：程式啟動時如果有 `LIFESYNC_DATA_DIR` 這個環境變數，就改用它指定的資料夾。環境變數是啟動程式前先設定好、讓程式讀取的一個值。
 
