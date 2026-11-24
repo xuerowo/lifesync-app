@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { RotateCw, X, CheckCircle2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { formatForDateTimeLocal } from '../../utils/index.ts';
 import { effectiveOdds } from '../../domain/lottery.ts';
 import type { Rarity } from '../../types/data.ts';
@@ -17,6 +18,7 @@ interface HistoryEditorProps {
 
 const HistoryEditor = ({ editingHistory, setEditingHistory }: HistoryEditorProps) => {
   const { updateData } = useAppData();
+  useBackHandler(true, () => setEditingHistory(null)); // Android 返回鍵＝按 X
   const [localItem, setLocalItem] = useState<EditingRewardHistory>({ taskTitle: '', ...editingHistory });
   const isNew = !editingHistory.id;
 

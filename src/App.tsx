@@ -7,6 +7,8 @@ import {
 // Context & Hooks
 import { useAppData } from './contexts/useAppData.ts';
 import { usePomodoroAutoAdvance } from './hooks/usePomodoroAutoAdvance.ts';
+import { useBackHandler, useBackNavigation } from './hooks/useBackHandler.ts';
+import { DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB, backNavStep } from './platform/backStack.ts';
 
 // Utils & Constants
 import { generateTeethPath } from './utils/index.ts';
@@ -52,9 +54,9 @@ const App = () => {
   const secretsNoticeText = describeSecretsUnavailable(secretsUnavailable);
 
   // --- UI State ---
-  const [activeTab, setActiveTab] = useState(() => localStorage.getItem('activeTab') || 'indicators');
-  const [rewardSubTab, setRewardSubTab] = useState(() => localStorage.getItem('rewardSubTab') || 'lottery');
-  const [taskSubTab, setTaskSubTab] = useState(() => localStorage.getItem('taskSubTab') || 'list');
+  const [activeTab, setActiveTab] = useState(() => localStorage.getItem('activeTab') || DEFAULT_TAB);
+  const [rewardSubTab, setRewardSubTab] = useState(() => localStorage.getItem('rewardSubTab') || DEFAULT_REWARD_SUB_TAB);
+  const [taskSubTab, setTaskSubTab] = useState(() => localStorage.getItem('taskSubTab') || DEFAULT_TASK_SUB_TAB);
   const [calendarDate, setCalendarDate] = useState(new Date());
   
   const [rewardToShow, setRewardToShow] = useState<RewardToShow | null>(null);
@@ -115,6 +117,21 @@ const App = () => {
   useEffect(() => {
     localStorage.setItem('taskSubTab', taskSubTab);
   }, [taskSubTab]);
+
+  // Android 返回鍵（規則見 platform/backStack.ts）。沒有開著的視窗時：先回第一個小分頁，再回「維度」，最後離開
+  useBackNavigation(() => {
+    // 載入中、讀檔失敗的畫面沒有分頁可退，直接離開
+    if (isLoading) return false;
+    const step = backNavStep({ activeTab, taskSubTab, rewardSubTab });
+    if (step.kind === 'taskSubTab') setTaskSubTab(step.to);
+    else if (step.kind === 'rewardSubTab') setRewardSubTab(step.to);
+    else if (step.kind === 'tab') setActiveTab(step.to);
+    return step.kind !== 'leave';
+  });
+  // 單抽畫面：翻開後返回＝「稍後領取」；還沒翻開（卡包、開包動畫）沒有安全的關法，返回鍵不做事
+  useBackHandler(!!rewardToShow && !rewardToShow.isMulti, rewardStage === 'revealed' ? () => setRewardToShow(null) : null);
+  // 放大的圖片：返回＝關閉（從抽卡畫面點開的，因為比較晚打開，會先關圖片）
+  useBackHandler(!!lightboxImage, () => setLightboxImage(null));
 
   // 舊版「每秒 +1」累計用的欄位已經換算進時間軸，不再需要
   useEffect(() => {
