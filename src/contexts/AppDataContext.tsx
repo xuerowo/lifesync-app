@@ -1,111 +1,23 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { getTodayStr, getLocalISOString } from '../utils/index.ts';
-import { createDefaultData, normalizeData } from '../shared/defaultData.ts';
+import { createDefaultData } from '../shared/defaultData.ts';
 import { completionRewardTickets, computeActivePriorityTasks, createRecentGuard, isOneTimeTask, isStoppedTask, priorityAfterCompletion, renumberPriorityTasks, restoreStoppedSubTask as restoreStoppedSubTaskChanges, stopSubTask as stopSubTaskChanges } from '../domain/tasks.ts';
 import { localStampedIsoFromUtcIso, parseLocalDate } from '../domain/dates.ts';
 import { archivePlan, countIndicatorProgress, restorePlan } from '../domain/plans.ts';
-import { saveResultError, toSaveFailure } from '../domain/saveRetry.ts';
+import { toSaveFailure } from '../domain/saveRetry.ts';
 import { revertStoppedTaskRecord } from '../domain/taskHistory.ts';
 import { withoutReenteredSecret } from '../domain/loadError.ts';
 import { AppDataContext } from './useAppData.ts';
+import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
+import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
 import type { SaveFailure } from '../domain/saveRetry.ts';
 import type { ArchivedSubTask, LifeSyncData, PomodoroRecord, SubTask, TaskHistoryRecord } from '../types/data.ts';
-import type { CloudProgress, LoadFailure, LoadResult, RestoreBackupResult, RestoreInfo, SecretField } from '../types/electronApi.ts';
+import type { CloudProgress, LoadFailure, RestoreBackupResult, RestoreInfo, SecretField } from '../types/electronApi.ts';
 import type {
   AppDataContextValue, CompleteSubTaskOptions, DataUpdater, LoadBusy, LoadErrorState, RevertTaskCompletionOptions, TicketNotification,
 } from './useAppData.ts';
-
-/** 畫面用的讀取結果：成功時帶資料，失敗時帶原因 */
-type AppLoadResult =
-  | { ok: true; data: LifeSyncData; secretsUnavailable: SecretField[] }
-  | { ok: false; code?: string; error?: string; dataFile?: string };
-
-/** server.ts 錯誤回應（JSON）裡的 error、code */
-const errorBodyFields = (body: unknown): { error?: string; code?: string } =>
-  // 照理是字串；萬一不是，和原本的 JS（body?.error、body?.code）一樣原樣使用，as 只是型別上的說法。
-  // 不是物件（null、數字、字串）時原本讀到的也是 undefined，所以換成空物件結果相同
-  (body != null && typeof body === 'object' ? body : {}) as { error?: string; code?: string };
-
-/** 丟出來的錯誤的 message（原本的 error?.message） */
-const messageOf = (error: unknown): string | undefined =>
-  // 照理是字串；萬一不是，和原本的 JS 一樣原樣使用（as 只是型別上的說法）
-  (error != null && typeof error === 'object' ? (error as { message?: string }).message : undefined);
-
-// 把主程序回傳的 { status, data, secretsUnavailable, code, error } 轉成畫面用的讀取結果
-const toLoadResult = (res: LoadResult | RestoreBackupResult | null | undefined): AppLoadResult => {
-  if (!res || res.status === 'error') {
-    return { ok: false, code: res?.code, error: res?.error, dataFile: res?.dataFile };
-  }
-  return {
-    ok: true,
-    // 主程序已經補齊欄位、解密密碼
-    data: res.data,
-    secretsUnavailable: Array.isArray(res.secretsUnavailable) ? res.secretsUnavailable : [],
-  };
-};
-
-/** 存檔（Electron 走 IPC；瀏覽器模式走 server.ts）。失敗時丟出帶 code 的錯誤 */
-const persistData = async (data: LifeSyncData): Promise<void> => {
-  if (window.electronAPI) {
-    // 密碼由主程序負責加密
-    const error = saveResultError(await window.electronAPI.saveData(data));
-    if (error) throw error;
-    return;
-  }
-  let response;
-  try {
-    response = await fetch('/api/data', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    });
-  } catch (error) {
-    throw Object.assign(new Error(messageOf(error) || '連不到資料伺服器'), { code: 'SERVER_UNREACHABLE' });
-  }
-  if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    let code = `HTTP_${response.status}`;
-    try {
-      const body = errorBodyFields(await response.json());
-      if (body.error) message = body.error;
-      // server.ts 拒絕存檔時會帶 SAVE_BLOCKED
-      if (body.code) code = body.code;
-    } catch {
-      // 回應不是 JSON，沿用 HTTP 狀態碼
-    }
-    throw Object.assign(new Error(message), { code });
-  }
-};
-
-/** 讀取資料（Electron 走 IPC；瀏覽器模式走 server.ts）。不丟錯，一律回傳 { ok, ... } */
-const fetchAppData = async (): Promise<AppLoadResult> => {
-  try {
-    if (window.electronAPI) {
-      return toLoadResult(await window.electronAPI.getData());
-    }
-    const response = await fetch('/api/data');
-    if (!response.ok) {
-      let message = `HTTP ${response.status}`;
-      let code = `HTTP_${response.status}`;
-      try {
-        const body = errorBodyFields(await response.json());
-        if (body.error) message = body.error;
-        // server.ts 會帶上讀檔失敗的原因（例如 PARSE_ERROR），畫面才能說明得具體
-        if (body.code) code = body.code;
-      } catch {
-        // 回應不是 JSON，沿用 HTTP 狀態碼
-      }
-      return { ok: false, code, error: message };
-    }
-    // 伺服器回傳的內容還沒檢查過，normalizeData 整理之後才是 LifeSyncData
-    const raw: unknown = await response.json();
-    return { ok: true, data: normalizeData(raw), secretsUnavailable: [] };
-  } catch (error) {
-    return { ok: false, code: 'LOAD_FAILED', error: messageOf(error) };
-  }
-};
 
 export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [ticketNotification, setTicketNotification] = useState<TicketNotification | null>(null);
