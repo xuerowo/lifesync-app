@@ -1,0 +1,312 @@
+// 新同步在主程序這一側（第 9 部分）：關窗前同步、測試用雲端設定、本機存檔點、身分檔的新 IPC、存檔後記下 lastCommittedClock。
+// 重點是「沒開時（安裝版）完全不註冊、不讀寫任何檔案、關窗照舊」（A11、A19）。
+// 一律在系統暫存資料夾裡的新資料夾測，不碰真實的 userData；內容都是編的測試資料。
+import { EventEmitter } from 'events';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CLOSE_FORCE_AFTER_MS,
+  CLOSE_SYNC_TIMEOUT_MS,
+  SAVEPOINT_DIR_NAME,
+  SYNC_TEST_CONFIG_ENV,
+  createSavepointFileStore,
+  handleSavepointRequest,
+  readSyncTestConfig,
+  setupCloseSync,
+  setupNewSyncMainHandlers,
+} from '../electron/newSyncMain.ts';
+import type { CloseSyncWindow } from '../electron/newSyncMain.ts';
+import {
+  createSyncIdentityStore,
+  recordCommittedWrite,
+  rotateIdentityForIpc,
+  setupSyncIdentityHandlers,
+  SYNC_IDENTITY_FILE_NAME,
+  updateIdentityForIpc,
+} from '../electron/syncIdentity.ts';
+import { createStorage } from '../electron/storage.ts';
+import { savepointFileName } from '../src/sync/cloudLayout.ts';
+
+let dir: string;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-newsync-main-'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ── 關窗前同步 ──
+
+class FakeWindow extends EventEmitter {
+  hidden = false;
+  closed = 0;
+  destroyed = false;
+  sent: string[] = [];
+  contentsCrashed = false;
+  webContents = {
+    send: (channel: string) => {
+      this.sent.push(channel);
+    },
+    isDestroyed: () => this.destroyed,
+    isCrashed: () => this.contentsCrashed,
+  };
+  hide() {
+    this.hidden = true;
+  }
+  close() {
+    this.closed += 1;
+    // 真的 BrowserWindow.close() 會再發一次 close 事件
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    this.emit('close', event);
+    if (!event.prevented) this.destroyed = true;
+  }
+  destroy() {
+    this.destroyed = true;
+  }
+  isDestroyed() {
+    return this.destroyed;
+  }
+  /** 用戶按 X：回傳有沒有被攔下 */
+  userClose(): boolean {
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    this.emit('close', event);
+    if (!event.prevented) this.destroyed = true;
+    return event.prevented;
+  }
+}
+
+const fakeIpc = () => {
+  const ipc = new EventEmitter();
+  return { ipc, on: vi.fn((channel: string, fn: (...args: unknown[]) => void) => ipc.on(channel, fn)) };
+};
+
+describe('關窗前同步（A11）', () => {
+  it('沒開時什麼都不註冊：關窗不被攔、不藏視窗、不送訊息', () => {
+    const win = new FakeWindow();
+    const { on } = fakeIpc();
+    expect(setupCloseSync(win as unknown as CloseSyncWindow, { on } as never, { enabled: false })).toBeNull();
+    expect(win.listenerCount('close')).toBe(0);
+    expect(win.listenerCount('query-session-end')).toBe(0);
+    expect(on).not.toHaveBeenCalled();
+    expect(win.userClose()).toBe(false);
+    expect(win.hidden).toBe(false);
+    expect(win.sent).toEqual([]);
+  });
+
+  it('打開時：先藏視窗、請畫面同步；畫面回報做完就真的關', () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const { ipc, on } = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, { on } as never, { enabled: true })!;
+    expect(win.userClose()).toBe(true);
+    expect(win.hidden).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+    expect(handle.phase).toBe('syncing');
+    // 等待期間再按一次 X：不重複送
+    expect(win.userClose()).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+    // 別的視窗送來的不算
+    ipc.emit('sync-close-ready', { sender: {} });
+    expect(win.closed).toBe(0);
+    ipc.emit('sync-close-ready', { sender: win.webContents });
+    expect(win.closed).toBe(1);
+    expect(win.destroyed).toBe(true);
+    expect(handle.phase).toBe('closing');
+  });
+
+  it('畫面一直沒回：等滿上限就關；連關都關不掉（畫面卡住）就再過一段時間強制關', () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    // 模擬卡住：close() 什麼都沒發生
+    win.close = () => {
+      win.closed += 1;
+    };
+    setupCloseSync(win as unknown as CloseSyncWindow, fakeIpc() as never, { enabled: true });
+    win.userClose();
+    vi.advanceTimersByTime(CLOSE_SYNC_TIMEOUT_MS - 1);
+    expect(win.closed).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(win.closed).toBe(1);
+    expect(win.destroyed).toBe(false);
+    vi.advanceTimersByTime(CLOSE_FORCE_AFTER_MS);
+    expect(win.destroyed).toBe(true);
+    expect(CLOSE_SYNC_TIMEOUT_MS).toBeGreaterThanOrEqual(3000);
+    expect(CLOSE_SYNC_TIMEOUT_MS).toBeLessThanOrEqual(5000);
+  });
+
+  it('Windows 登出、關機時不攔；畫面已經當掉時直接關', () => {
+    const a = new FakeWindow();
+    setupCloseSync(a as unknown as CloseSyncWindow, fakeIpc() as never, { enabled: true });
+    a.emit('query-session-end');
+    expect(a.userClose()).toBe(false);
+    expect(a.sent).toEqual([]);
+
+    const b = new FakeWindow();
+    b.contentsCrashed = true;
+    setupCloseSync(b as unknown as CloseSyncWindow, fakeIpc() as never, { enabled: true });
+    b.userClose();
+    expect(b.sent).toEqual([]);
+    expect(b.closed).toBe(1);
+    expect(b.destroyed).toBe(true);
+  });
+});
+
+// ── 測試用雲端設定 ──
+
+describe('沙盒的測試用雲端設定', () => {
+  const write = (value: unknown) => {
+    const file = path.join(dir, 'config.json');
+    fs.writeFileSync(file, JSON.stringify(value));
+    return { [SYNC_TEST_CONFIG_ENV]: file };
+  };
+  const good = { url: 'http://127.0.0.1:8765/', username: 'u', password: 'p', masterPassword: 'test-master' };
+
+  it('沒開時不讀檔，回 NEW_SYNC_DISABLED', () => {
+    const read = vi.spyOn(fs, 'readFileSync');
+    expect(readSyncTestConfig(write(good), false)).toMatchObject({ ok: false, code: 'NEW_SYNC_DISABLED' });
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('打開時讀得到設定；沒設環境變數、壞檔、不是本機的網址、沒有主密碼都拒絕', () => {
+    expect(readSyncTestConfig(write(good), true)).toEqual({ ok: true, config: good });
+    expect(readSyncTestConfig(write({ ...good, url: 'http://localhost:9000/dav' }), true)).toMatchObject({ ok: true });
+    expect(readSyncTestConfig({}, true)).toMatchObject({ ok: false, code: 'NO_TEST_CONFIG' });
+    fs.writeFileSync(path.join(dir, 'bad.json'), '{');
+    expect(readSyncTestConfig({ [SYNC_TEST_CONFIG_ENV]: path.join(dir, 'bad.json') }, true)).toMatchObject({ ok: false, code: 'BAD_TEST_CONFIG' });
+    for (const url of ['https://app.koofr.net/dav/Koofr', 'http://192.168.1.5:8765/', 'ftp://127.0.0.1/', '']) {
+      expect(readSyncTestConfig(write({ ...good, url }), true)).toMatchObject({ ok: false, code: 'BAD_TEST_CONFIG' });
+    }
+    expect(readSyncTestConfig(write({ ...good, masterPassword: '' }), true)).toMatchObject({ ok: false, code: 'BAD_TEST_CONFIG' });
+  });
+
+  it('沒開時不註冊任何 IPC，也不建立存檔點資料夾', () => {
+    const handle = vi.fn();
+    expect(setupNewSyncMainHandlers({ handle } as never, { enabled: false, env: {}, dataDir: dir })).toBe(false);
+    expect(handle).not.toHaveBeenCalled();
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(setupNewSyncMainHandlers({ handle } as never, { enabled: true, env: {}, dataDir: dir })).toBe(true);
+    expect(handle.mock.calls.map((c) => c[0])).toEqual(['sync-test-config-get', 'sync-savepoint-local']);
+  });
+});
+
+// ── 本機存檔點資料夾 ──
+
+describe('本機存檔點資料夾', () => {
+  const name1 = savepointFileName('a1b2c3d4e5f6', new Date('2026-11-20T01:02:03Z'), 'manual');
+  const name2 = savepointFileName('a1b2c3d4e5f6', new Date('2026-11-21T01:02:03Z'), 'auto');
+
+  it('寫入、列出（含等待上傳記號）、讀回、改記號、刪除', () => {
+    const store = createSavepointFileStore(path.join(dir, SAVEPOINT_DIR_NAME));
+    expect(store.list()).toEqual([]);
+    store.write(name1, new Uint8Array([1, 2, 3]), true);
+    store.write(name2, new Uint8Array([4]), false);
+    expect(store.list().sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: name1, pending: true },
+      { name: name2, pending: false },
+    ]);
+    expect([...store.read(name1)!]).toEqual([1, 2, 3]);
+    store.setPending(name1, false);
+    expect(store.list().find((e) => e.name === name1)!.pending).toBe(false);
+    store.delete(name1);
+    store.delete(name1);
+    expect(store.read(name1)).toBeNull();
+    expect(store.list().map((e) => e.name)).toEqual([name2]);
+    // 資料夾裡只有存檔點本身（沒有留下暫存檔）
+    expect(fs.readdirSync(store.dir)).toEqual([name2]);
+  });
+
+  it('不是存檔點檔名（例如想跳出資料夾）一律拒絕', () => {
+    const store = createSavepointFileStore(path.join(dir, SAVEPOINT_DIR_NAME));
+    for (const bad of ['..\\lifesync-data.json', '../x.lsync', 'lifesync-data.json', '', 42]) {
+      expect(handleSavepointRequest(store, { op: 'write', name: bad, bytes: new Uint8Array([1]), pending: false })).toMatchObject({ ok: false, code: 'BAD_NAME' });
+      expect(handleSavepointRequest(store, { op: 'delete', name: bad })).toMatchObject({ ok: false });
+    }
+    expect(handleSavepointRequest(store, { op: 'write', name: name1, bytes: 'not bytes', pending: false })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    expect(handleSavepointRequest(store, { op: 'nope' })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+});
+
+// ── 身分檔的新 IPC ──
+
+describe('身分檔的新 IPC', () => {
+  const register = (enabled: boolean) => {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const listeners = new Map<string, (...args: unknown[]) => unknown>();
+    const store = createSyncIdentityStore({ dir, enabled });
+    setupSyncIdentityHandlers(
+      { handle: (c: string, fn: (...args: unknown[]) => unknown) => handlers.set(c, fn), on: (c: string, fn: (...args: unknown[]) => unknown) => listeners.set(c, fn) } as never,
+      store,
+    );
+    return { handlers, listeners, store };
+  };
+
+  it('沒開時只有 sync-identity-get（和改版前一樣）', () => {
+    const { handlers, listeners } = register(false);
+    expect([...handlers.keys()]).toEqual(['sync-identity-get']);
+    expect([...listeners.keys()]).toEqual([]);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('打開時：加存檔號碼（含同步版本）、更新、換代號', async () => {
+    const { handlers, listeners, store } = register(true);
+    expect([...handlers.keys()].sort()).toEqual(['sync-identity-bump', 'sync-identity-get', 'sync-identity-rotate', 'sync-identity-update']);
+    expect(await handlers.get('sync-identity-bump')!()).toEqual({ ok: true, saveNumber: 1 });
+    const event: { returnValue?: unknown } = {};
+    listeners.get('sync-identity-bump-sync')!(event);
+    expect(event.returnValue).toEqual({ ok: true, saveNumber: 2 });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, SYNC_IDENTITY_FILE_NAME), 'utf8')).saveNumber).toBe(2);
+
+    // 畫面不能改 lastCommittedClock；格式不對的值回 IDENTITY_ERROR
+    const updated = updateIdentityForIpc(store, { lastUploadedHash: 'abc', lastCommittedClock: 'forged', serverOffsetMs: 12 });
+    expect(updated).toMatchObject({ ok: true, identity: { lastUploadedHash: 'abc', lastCommittedClock: null, serverOffsetMs: 12 } });
+    expect(updateIdentityForIpc(store, { serverOffsetMs: 'x' })).toMatchObject({ ok: false, code: 'IDENTITY_ERROR' });
+
+    // 換成指定的新代號（開檔時決定的）；格式不對或和現在一樣時不換
+    const before = store.get().deviceId;
+    expect(rotateIdentityForIpc(store, 'not-an-id')).toMatchObject({ ok: false, code: 'IDENTITY_ERROR' });
+    expect(rotateIdentityForIpc(store, before)).toMatchObject({ ok: false, code: 'IDENTITY_ERROR' });
+    expect(store.get().deviceId).toBe(before);
+    const rotated = await handlers.get('sync-identity-rotate')!({}, '00aa11bb22cc');
+    expect(rotated).toMatchObject({ ok: true, previousDeviceId: before, identity: { deviceId: '00aa11bb22cc', saveNumber: 2, lastUploadedHash: null } });
+    // 不給代號時隨機產生
+    expect(rotateIdentityForIpc(store, undefined)).toMatchObject({ ok: true, previousDeviceId: '00aa11bb22cc' });
+  });
+
+  it('lastCommittedClock 只在帶 _sync 的內容寫成功、沒被取代時記下', () => {
+    const off = createSyncIdentityStore({ dir: path.join(dir, 'off'), enabled: false });
+    expect(recordCommittedWrite(off, { _sync: { clock: 'c1' } }, { success: true })).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'off'))).toBe(false);
+
+    const store = createSyncIdentityStore({ dir, enabled: true });
+    expect(recordCommittedWrite(store, { notes: [] }, { success: true })).toBe(false);
+    expect(recordCommittedWrite(store, { _sync: { clock: 'c1' } }, { success: true, superseded: true })).toBe(false);
+    expect(recordCommittedWrite(store, { _sync: { clock: 'c1' } }, { success: false })).toBe(false);
+    expect(store.get().lastCommittedClock).toBeNull();
+    expect(recordCommittedWrite(store, { _sync: { clock: 'c2' } }, { success: true })).toBe(true);
+    expect(store.get().lastCommittedClock).toBe('c2');
+  });
+});
+
+// ── 資料檔的寫法（A34） ──
+
+describe('資料檔的寫法', () => {
+  it('沒有 _sync 時一個位元組都不變（和 JSON.stringify 縮排兩格相同）；有 _sync 時寫成最後一行', async () => {
+    const storage = createStorage({ dataDir: dir });
+    await storage.load();
+    const plain = { notes: [{ id: 'n1', title: '測試' }], lotteryTickets: 3, cloudConfig: { url: '', password: '', masterPassword: '' } };
+    await storage.save(plain);
+    expect(fs.readFileSync(storage.dataFile, 'utf8')).toBe(JSON.stringify(plain, null, 2));
+
+    const withSync = { ...plain, _sync: { formatVersion: 1, clock: 'x', base: { notes: [] } } };
+    await storage.save(withSync);
+    const text = fs.readFileSync(storage.dataFile, 'utf8');
+    expect(JSON.parse(text)).toEqual(withSync);
+    const lines = text.split('\n');
+    expect(lines[lines.length - 2]).toBe(`  "_sync": ${JSON.stringify(withSync._sync)}`);
+  });
+});

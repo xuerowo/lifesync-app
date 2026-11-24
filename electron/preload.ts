@@ -64,6 +64,19 @@ const electronAPI: ElectronAPI = {
   // 新同步（沒開時主程序回 NEW_SYNC_DISABLED，什麼都不做）：WebDAV 動作、裝置身分
   syncDav: (request) => ipcRenderer.invoke('sync-dav', request),
   syncIdentityGet: () => ipcRenderer.invoke('sync-identity-get'),
+  // 以下只在新同步打開時主程序才有處理程序（electron/syncIdentity.ts、electron/newSyncMain.ts）
+  syncIdentityBump: () => ipcRenderer.invoke('sync-identity-bump'),
+  syncIdentityBumpSync: () => ipcRenderer.sendSync('sync-identity-bump-sync'),
+  syncIdentityUpdate: (patch) => ipcRenderer.invoke('sync-identity-update', patch),
+  syncIdentityRotate: (deviceId) => ipcRenderer.invoke('sync-identity-rotate', deviceId),
+  syncTestConfigGet: () => ipcRenderer.invoke('sync-test-config-get'),
+  syncSavepointLocal: (request) => ipcRenderer.invoke('sync-savepoint-local', request),
+  onSyncBeforeClose: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('sync-before-close', handler);
+    return () => ipcRenderer.removeListener('sync-before-close', handler);
+  },
+  syncCloseReady: () => ipcRenderer.send('sync-close-ready'),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

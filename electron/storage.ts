@@ -14,6 +14,7 @@ import type {
 } from '../src/types/electronApi.ts';
 import { nodeError } from './nodeError.ts';
 import { carryOverSyncMeta, FORMAT_TOO_NEW, readSyncFormat, syncMetaOf } from '../src/sync/format.ts';
+import { stringifyDataFile } from '../src/sync/size.ts';
 
 export const DATA_FILE_NAME = 'lifesync-data.json';
 export const BACKUP_DIR_NAME = 'backups';
@@ -186,7 +187,8 @@ export function createStorage({
       }
       out.cloudConfig = cloudConfig;
     }
-    return { out, json: JSON.stringify(out, null, 2) };
+    // _sync 寫成一行（A34）；沒有 _sync 時和 JSON.stringify(out, null, 2) 一模一樣
+    return { out, json: stringifyDataFile(out) };
   };
 
   // 真正寫入前才呼叫（非同步存檔在排隊輪到它時、同步存檔馬上）：
@@ -196,7 +198,7 @@ export function createStorage({
   const resolveSyncMeta = ({ out, json }: Serialized): PreparedWrite => {
     const withSync = carryOverSyncMeta(out, committedSync);
     if (withSync === out) return { json, sync: syncMetaOf(out) };
-    return { json: JSON.stringify(withSync, null, 2), sync: committedSync };
+    return { json: stringifyDataFile(withSync), sync: committedSync };
   };
 
   // ---- 備份相關 ----

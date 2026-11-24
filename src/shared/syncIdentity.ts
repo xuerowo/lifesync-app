@@ -54,8 +54,21 @@ export function parseSyncIdentity(value: unknown): SyncDeviceIdentity | null {
   };
 }
 
+/** 身分檔 IPC 失敗時的回傳值 */
+export type SyncIdentityFailure = { ok: false; code: 'NEW_SYNC_DISABLED' | 'IDENTITY_ERROR'; error: string };
+
 /** IPC sync-identity-get 的回傳值 */
-export type SyncIdentityGetResult =
-  | { ok: true; identity: SyncDeviceIdentity }
-  | { ok: false; code: 'NEW_SYNC_DISABLED' | 'IDENTITY_ERROR'; error: string };
+export type SyncIdentityGetResult = { ok: true; identity: SyncDeviceIdentity } | SyncIdentityFailure;
+
+/** IPC sync-identity-bump（invoke）、sync-identity-bump-sync（關窗前用的同步版本）：存檔號碼加一並寫進身分檔之後的號碼 */
+export type SyncIdentityBumpResult = { ok: true; saveNumber: number } | SyncIdentityFailure;
+
+/** IPC sync-identity-update：更新後的身分 */
+export type SyncIdentityUpdateResult = { ok: true; identity: SyncDeviceIdentity } | SyncIdentityFailure;
+
+/** IPC sync-identity-rotate：換了代號之後的身分和原本的代號 */
+export type SyncIdentityRotateResult = { ok: true; identity: SyncDeviceIdentity; previousDeviceId: string } | SyncIdentityFailure;
+
+/** 新的裝置代號格式對不對（12 位小寫十六進位） */
+export const isSyncDeviceId = (value: unknown): value is string => typeof value === 'string' && DEVICE_ID_RE.test(value);
 

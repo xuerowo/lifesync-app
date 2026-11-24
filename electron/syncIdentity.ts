@@ -7,7 +7,8 @@
 // - saveNumber：每次寫資料檔「之前」先加一並寫進這個檔（bumpSaveNumber），資料檔的 _sync 帶同一個號碼。
 //   開檔時兩邊對不上（資料檔是別台複製來的、從備份還原、手動複製……）就換新的 deviceId（rotate）。
 //   多換一次沒有壞處，少換一次會掉資料。
-// - lastCommittedClock、lastUploadedHash、serverOffsetMs：同步引擎記錄用（之後的階段接上）。
+// - lastCommittedClock：主程序在帶 _sync 的資料檔寫入成功（而且沒有被更新的寫入取代）後記下（recordCommittedWrite）。
+// - lastUploadedHash、serverOffsetMs：同步引擎（畫面，經過 IPC sync-identity-update）記錄用。
 //
 // 階段 1 的開關：只有同時設了 LIFESYNC_DATA_DIR（沙盒）和 LIFESYNC_NEW_SYNC=1（npm run sandbox -- --new-sync）
 // 才算打開。沒打開時這個檔永遠不會被建立或讀取，IPC 一律回 NEW_SYNC_DISABLED。
@@ -20,8 +21,16 @@ import fs from 'fs';
 import path from 'path';
 import type { IpcMain } from 'electron';
 import { nodeError } from './nodeError.ts';
-import { parseSyncIdentity, SYNC_IDENTITY_FILE_NAME, SYNC_IDENTITY_VERSION } from '../src/shared/syncIdentity.ts';
-import type { SyncDeviceIdentity, SyncIdentityGetResult, SyncIdentityPatch } from '../src/shared/syncIdentity.ts';
+import { isSyncDeviceId, parseSyncIdentity, SYNC_IDENTITY_FILE_NAME, SYNC_IDENTITY_VERSION } from '../src/shared/syncIdentity.ts';
+import type {
+  SyncDeviceIdentity,
+  SyncIdentityBumpResult,
+  SyncIdentityFailure,
+  SyncIdentityGetResult,
+  SyncIdentityPatch,
+  SyncIdentityRotateResult,
+  SyncIdentityUpdateResult,
+} from '../src/shared/syncIdentity.ts';
 
 export { SYNC_IDENTITY_FILE_NAME };
 export type { SyncDeviceIdentity, SyncIdentityGetResult, SyncIdentityPatch };
@@ -59,8 +68,12 @@ export interface SyncIdentityStore {
   bumpSaveNumber(): number;
   /** 更新同步引擎的欄位（立刻寫入） */
   update(patch: SyncIdentityPatch): SyncDeviceIdentity;
-  /** 換新的 deviceId（資料檔是複製來的、從備份還原時）；存檔號碼照常往上，不歸零；lastUploadedHash 清掉 */
-  rotate(): { identity: SyncDeviceIdentity; previousDeviceId: string };
+  /**
+   * 換新的 deviceId（資料檔是複製來的、從備份還原時）；存檔號碼照常往上，不歸零；lastUploadedHash 清掉。
+   * deviceId：畫面開檔時已經決定好的新代號（SyncSession.fromLoaded 的 rotation，A33）；不給就隨機產生。
+   * 給的代號格式不對、或和目前的相同時丟 RangeError，身分檔不變。
+   */
+  rotate(deviceId?: string): { identity: SyncDeviceIdentity; previousDeviceId: string };
 }
 
 export interface SyncIdentityStoreOptions {
@@ -218,9 +231,12 @@ export function createSyncIdentityStore({
       writeAtomic(next);
       return next;
     },
-    rotate() {
+    rotate(requested) {
       const base = get();
-      let deviceId = randomDeviceId();
+      if (requested !== undefined && (!isSyncDeviceId(requested) || requested === base.deviceId)) {
+        throw new RangeError(`Invalid new device id: ${String(requested)}`);
+      }
+      let deviceId = requested ?? randomDeviceId();
       while (deviceId === base.deviceId) deviceId = randomDeviceId();
       const next: SyncDeviceIdentity = { ...base, deviceId, lastUploadedHash: null };
       writeAtomic(next);
@@ -229,16 +245,71 @@ export function createSyncIdentityStore({
   };
 }
 
-export function getSyncIdentityForIpc(store: SyncIdentityStore): SyncIdentityGetResult {
+/** 呼叫 store 的一個方法，轉成 IPC 的回傳格式（不丟錯；丟錯經過 IPC 之後錯誤碼會不見） */
+function forIpc<T extends object>(store: SyncIdentityStore, fn: () => T): ({ ok: true } & T) | SyncIdentityFailure {
   if (!store.enabled) return { ok: false, code: 'NEW_SYNC_DISABLED', error: new NewSyncDisabledError().message };
   try {
-    return { ok: true, identity: store.get() };
+    return { ok: true, ...fn() };
   } catch (e) {
     return { ok: false, code: 'IDENTITY_ERROR', error: nodeError(e).message ?? String(e) };
   }
 }
 
-/** 註冊 IPC sync-identity-get。新同步沒開時照樣註冊，但只回 NEW_SYNC_DISABLED，不碰任何檔案 */
-export function setupSyncIdentityHandlers(ipcMain: Pick<IpcMain, 'handle'>, store: SyncIdentityStore): void {
+export function getSyncIdentityForIpc(store: SyncIdentityStore): SyncIdentityGetResult {
+  return forIpc(store, () => ({ identity: store.get() }));
+}
+
+/** 寫資料檔之前：存檔號碼加一並寫進身分檔（A4）；寫不進去時回 IDENTITY_ERROR，呼叫端不能寫資料檔 */
+export const bumpSaveNumberForIpc = (store: SyncIdentityStore): SyncIdentityBumpResult =>
+  forIpc(store, () => ({ saveNumber: store.bumpSaveNumber() }));
+
+/** 同步引擎更新 lastUploadedHash、serverOffsetMs（畫面傳來的值；格式不對時 update 丟錯，回 IDENTITY_ERROR） */
+export function updateIdentityForIpc(store: SyncIdentityStore, patch: unknown): SyncIdentityUpdateResult {
+  return forIpc(store, () => {
+    const p = (patch !== null && typeof patch === 'object' ? patch : {}) as Record<string, unknown>;
+    const clean: SyncIdentityPatch = {};
+    if (p.lastUploadedHash !== undefined) clean.lastUploadedHash = p.lastUploadedHash as string | null;
+    if (p.serverOffsetMs !== undefined) clean.serverOffsetMs = p.serverOffsetMs as number;
+    // lastCommittedClock 只由主程序在資料檔寫成功後更新（recordCommittedWrite），畫面不能改
+    return { identity: store.update(clean) };
+  });
+}
+
+/** 換新的裝置代號（畫面開檔時決定的新代號，或同步時由引擎要求、隨機產生） */
+export function rotateIdentityForIpc(store: SyncIdentityStore, deviceId: unknown): SyncIdentityRotateResult {
+  return forIpc(store, () => store.rotate(deviceId === undefined || deviceId === null ? undefined : String(deviceId)));
+}
+
+/**
+ * 資料檔寫入成功、而且沒有被更新的寫入取代之後（A4）：要寫的內容帶 _sync 時，把它的時鐘記成 lastCommittedClock。
+ * 新同步沒開、內容沒有 _sync、寫入失敗或被取代時什麼都不做（回傳 false）。記不下來只寫一行警告，不影響存檔結果。
+ */
+export function recordCommittedWrite(store: SyncIdentityStore, payload: unknown, result: { success: boolean; superseded?: boolean }): boolean {
+  if (!store.enabled || !result.success || result.superseded) return false;
+  const meta = payload !== null && typeof payload === 'object' ? (payload as Record<string, unknown>)._sync : undefined;
+  const clock = meta !== null && typeof meta === 'object' ? (meta as Record<string, unknown>).clock : undefined;
+  if (typeof clock !== 'string') return false;
+  try {
+    store.update({ lastCommittedClock: clock });
+    return true;
+  } catch (e) {
+    console.warn('[sync-identity] 記不下 lastCommittedClock:', nodeError(e).message);
+    return false;
+  }
+}
+
+/**
+ * 註冊身分檔的 IPC。sync-identity-get 一律註冊（沒開時只回 NEW_SYNC_DISABLED，不碰任何檔案）；
+ * 其他（加存檔號碼、更新、換代號）只在新同步打開時才註冊，沒開時主程序的 IPC 和改版前完全一樣。
+ */
+export function setupSyncIdentityHandlers(ipcMain: Pick<IpcMain, 'handle' | 'on'>, store: SyncIdentityStore): void {
   ipcMain.handle('sync-identity-get', () => getSyncIdentityForIpc(store));
+  if (!store.enabled) return;
+  ipcMain.handle('sync-identity-bump', () => bumpSaveNumberForIpc(store));
+  // 關窗前的同步存檔要用同步版本（畫面在 beforeunload 裡不能等非同步的回覆）
+  ipcMain.on('sync-identity-bump-sync', (event) => {
+    event.returnValue = bumpSaveNumberForIpc(store);
+  });
+  ipcMain.handle('sync-identity-update', (_event, patch: unknown) => updateIdentityForIpc(store, patch));
+  ipcMain.handle('sync-identity-rotate', (_event, deviceId: unknown) => rotateIdentityForIpc(store, deviceId));
 }

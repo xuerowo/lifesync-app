@@ -9,7 +9,14 @@
 
 import type { CloudConfig, LifeSyncData } from './data.ts';
 import type { SyncDavRequest, SyncDavResponse } from '../shared/syncDav.ts';
-import type { SyncIdentityGetResult } from '../shared/syncIdentity.ts';
+import type {
+  SyncIdentityBumpResult,
+  SyncIdentityGetResult,
+  SyncIdentityPatch,
+  SyncIdentityRotateResult,
+  SyncIdentityUpdateResult,
+} from '../shared/syncIdentity.ts';
+import type { SavepointLocalRequest, SavepointLocalResponse, SyncTestConfigResult } from '../shared/newSyncIpc.ts';
 
 /** cloudConfig 裡加密存放的欄位：WebDAV 密碼、資料加密主密碼 */
 export type SecretField = 'password' | 'masterPassword';
@@ -299,6 +306,22 @@ export interface ElectronAPI {
   syncDav(request: SyncDavRequest): Promise<SyncDavResponse>;
   /** 新同步的裝置身分（electron/syncIdentity.ts）；新同步沒開時回 NEW_SYNC_DISABLED，不建立任何檔案 */
   syncIdentityGet(): Promise<SyncIdentityGetResult>;
+  // 下面幾個只在新同步打開時（沙盒加 --new-sync）主程序才有處理程序；畫面只在 syncIdentityGet 成功後才呼叫
+  /** 寫帶 _sync 的資料檔之前：存檔號碼加一並寫進身分檔（A4），回傳新的號碼 */
+  syncIdentityBump(): Promise<SyncIdentityBumpResult>;
+  /** 同上，關窗前（beforeunload）用的同步版本 */
+  syncIdentityBumpSync(): SyncIdentityBumpResult;
+  /** 同步引擎記錄 lastUploadedHash、serverOffsetMs */
+  syncIdentityUpdate(patch: SyncIdentityPatch): Promise<SyncIdentityUpdateResult>;
+  /** 換新的裝置代號（deviceId：開檔時已經決定好的新代號；不給就隨機產生） */
+  syncIdentityRotate(deviceId?: string): Promise<SyncIdentityRotateResult>;
+  /** 沙盒的測試用雲端設定（本機假雲端） */
+  syncTestConfigGet(): Promise<SyncTestConfigResult>;
+  /** 本機存檔點資料夾（資料資料夾裡的 sync-savepoints） */
+  syncSavepointLocal(request: SavepointLocalRequest): Promise<SavepointLocalResponse>;
+  /** 主程序要關窗了（視窗已經藏起來）：存檔、同步，做完呼叫 syncCloseReady */
+  onSyncBeforeClose(callback: () => void): Unsubscribe;
+  syncCloseReady(): void;
 }
 
 declare global {

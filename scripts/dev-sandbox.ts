@@ -7,7 +7,8 @@
 //   npm run sandbox -- --reuse <沙盒資料夾>   沿用之前建立的沙盒（例如關窗後再開，確認資料有存到）
 //   npm run sandbox -- --browser             改用瀏覽器模式（server.ts + 網頁），可和上面的參數一起用
 //   npm run sandbox -- --built               不開 vite 開發伺服器，改用建置好的版本開 Electron（可以同時開好幾個）
-//   npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1（新同步功能的開關，electron/syncIdentity.ts 的 isNewSyncEnabled 讀它）
+//   npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1（新同步功能的開關，electron/syncIdentity.ts 的 isNewSyncEnabled 讀它），
+//                                            並指向測試用雲端設定（系統暫存資料夾的 lifesync-sync-test\config.json，見 ensureSyncTestConfig）
 //   node scripts/dev-sandbox.ts --no-launch  只建立沙盒資料夾、印出路徑就結束，不啟動任何程式
 //
 // 複製進來的資料會清掉雲端設定（網址、帳號、密碼、主密碼，並關閉雲端），避免誤連真實雲端。
@@ -28,6 +29,8 @@ import type { ChildProcess } from 'child_process';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import { nodeError } from '../electron/nodeError.ts';
+import { SYNC_TEST_CONFIG_ENV } from '../electron/newSyncMain.ts';
+import { DEFAULT_PORT as MOCK_DEFAULT_PORT, LISTEN_HOST as MOCK_LISTEN_HOST, MOCK_PASSWORD, MOCK_USERNAME } from './mock-webdav.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -42,7 +45,7 @@ const HELP = `用法：
   npm run sandbox -- --reuse <沙盒資料夾>   沿用之前建立的沙盒
   npm run sandbox -- --browser             改用瀏覽器模式（server.ts + 網頁）
   npm run sandbox -- --built               改用建置好的版本開 Electron，可以同時開好幾個沙盒
-  npm run sandbox -- --new-sync            啟動時加上 LIFESYNC_NEW_SYNC=1
+  npm run sandbox -- --new-sync            打開新同步（測試中），連本機假雲端（另外執行 npm run mock-webdav）
   node scripts/dev-sandbox.ts --no-launch  只建立沙盒、印出路徑，不啟動程式`;
 
 function fail(message: string): never {
@@ -181,11 +184,46 @@ function copyDataInto(copyFrom: string, sandboxDir: string) {
  * VITE_DEV_SERVER_URL（Electron 會改去連開發伺服器）、ELECTRON_RUN_AS_NODE（Electron 會變成單純的 Node）、
  * LIFESYNC_NO_ELECTRON（vite 不會開 Electron；瀏覽器模式另外設定）。
  */
-export function buildChildEnv(baseEnv: NodeJS.ProcessEnv, sandboxDir: string, options: { newSync: boolean }): NodeJS.ProcessEnv {
+export function buildChildEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  sandboxDir: string,
+  options: { newSync: boolean; syncTestConfig?: string | null },
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv, LIFESYNC_DATA_DIR: sandboxDir };
-  for (const key of ['VITE_DEV_SERVER_URL', 'ELECTRON_RUN_AS_NODE', 'LIFESYNC_NO_ELECTRON', 'LIFESYNC_NEW_SYNC']) delete env[key];
-  if (options.newSync) env.LIFESYNC_NEW_SYNC = '1';
+  for (const key of ['VITE_DEV_SERVER_URL', 'ELECTRON_RUN_AS_NODE', 'LIFESYNC_NO_ELECTRON', 'LIFESYNC_NEW_SYNC', SYNC_TEST_CONFIG_ENV]) delete env[key];
+  if (options.newSync) {
+    env.LIFESYNC_NEW_SYNC = '1';
+    if (options.syncTestConfig) env[SYNC_TEST_CONFIG_ENV] = options.syncTestConfig;
+  }
   return env;
+}
+
+/** 新同步的測試用雲端設定放在系統暫存資料夾的這個子資料夾（專案以外；每個沙盒共用，才能互相同步） */
+export const SYNC_TEST_CONFIG_DIR_NAME = 'lifesync-sync-test';
+
+/**
+ * --new-sync：確保有一份測試用雲端設定，回傳檔案路徑。
+ * 內容是本機假雲端（npm run mock-webdav，http://127.0.0.1:8765/）的網址、帳號、密碼，加上一組隨機產生的測試用主密碼
+ * （不是用戶真正的主密碼，手機同步設計第 10 節）。已經有就沿用，好幾個沙盒才會用同一組主密碼、互相同步。
+ */
+export function ensureSyncTestConfig(tmpRoot = os.tmpdir()): string {
+  const dir = path.join(tmpRoot, SYNC_TEST_CONFIG_DIR_NAME);
+  const file = path.join(dir, 'config.json');
+  if (fs.existsSync(file)) return file;
+  fs.mkdirSync(dir, { recursive: true });
+  const config = {
+    url: `http://${MOCK_LISTEN_HOST}:${MOCK_DEFAULT_PORT}/`,
+    username: MOCK_USERNAME,
+    password: MOCK_PASSWORD,
+    masterPassword: `test-${crypto.randomBytes(12).toString('hex')}`,
+  };
+  // 'wx'：同時開兩個沙盒時只有一個寫得進去，另一個沿用它寫的
+  try {
+    fs.writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf-8', flag: 'wx' });
+  } catch (e) {
+    if (nodeError(e).code !== 'EEXIST') throw e;
+  }
+  return file;
 }
 
 /** 會影響建置結果的檔案和資料夾（相對專案資料夾） */
@@ -357,9 +395,9 @@ async function prepareBuiltApp(sandboxDir: string): Promise<string> {
   );
 }
 
-function startChildren(sandboxDir: string, options: SandboxOptions, appDir: string | null) {
+function startChildren(sandboxDir: string, options: SandboxOptions, appDir: string | null, syncTestConfig: string | null) {
   const isWindows = process.platform === 'win32';
-  const baseEnv = buildChildEnv(process.env, sandboxDir, options);
+  const baseEnv = buildChildEnv(process.env, sandboxDir, { newSync: options.newSync, syncTestConfig });
   const children: ChildProcess[] = [];
 
   const run = (label: string, command: string, args: string[], env: NodeJS.ProcessEnv, useShell: boolean) => {
@@ -456,6 +494,16 @@ async function main() {
     return;
   }
 
+  let syncTestConfig: string | null = null;
+  if (options.newSync) {
+    try {
+      syncTestConfig = ensureSyncTestConfig();
+    } catch (e) {
+      fail(`無法建立新同步的測試用雲端設定：${nodeError(e).message}`);
+    }
+    info(`[sandbox] 新同步的測試用雲端設定：${syncTestConfig}（連本機假雲端，請另外執行 npm run mock-webdav）`);
+  }
+
   let appDir: string | null = null;
   if (options.built) {
     try {
@@ -464,7 +512,7 @@ async function main() {
       fail(`無法準備建置好的版本：${nodeError(e).message}`);
     }
   }
-  startChildren(sandboxDir, options, appDir);
+  startChildren(sandboxDir, options, appDir, syncTestConfig);
 }
 
 // 直接執行時才啟動；被測試 import 時只提供函式

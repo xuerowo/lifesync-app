@@ -10,6 +10,7 @@ import {
   BUILD_OUTPUTS,
   buildChildEnv,
   createSandbox,
+  ensureSyncTestConfig,
   isBuildUpToDate,
   isSandboxDir,
   parseArgs,
@@ -17,6 +18,7 @@ import {
   snapshotBuild,
   withBuildLock,
 } from '../scripts/dev-sandbox.ts'
+import { MOCK_PASSWORD, MOCK_USERNAME } from '../scripts/mock-webdav.ts'
 
 let root: string
 
@@ -134,6 +136,25 @@ describe('dev-sandbox buildChildEnv', () => {
       { newSync: false },
     )
     expect(Object.keys(env)).toEqual(['LIFESYNC_DATA_DIR'])
+  })
+
+  it('測試用雲端設定只在 --new-sync 時指過去；外面殘留的一律拿掉', () => {
+    const base = { LIFESYNC_SYNC_TEST_CONFIG: 'C:\\elsewhere.json' }
+    expect('LIFESYNC_SYNC_TEST_CONFIG' in buildChildEnv(base, 'C:\\sandbox', { newSync: false, syncTestConfig: 'C:\\t.json' })).toBe(false)
+    expect('LIFESYNC_SYNC_TEST_CONFIG' in buildChildEnv(base, 'C:\\sandbox', { newSync: true })).toBe(false)
+    expect(buildChildEnv(base, 'C:\\sandbox', { newSync: true, syncTestConfig: 'C:\\t.json' }).LIFESYNC_SYNC_TEST_CONFIG).toBe('C:\\t.json')
+  })
+})
+
+describe('dev-sandbox ensureSyncTestConfig', () => {
+  it('第一次建立：本機假雲端的網址和帳號、隨機的測試用主密碼；之後沿用同一份', () => {
+    const file = ensureSyncTestConfig(root)
+    expect(path.dirname(file)).toBe(path.join(root, 'lifesync-sync-test'))
+    const config = JSON.parse(fs.readFileSync(file, 'utf-8'))
+    expect(config).toMatchObject({ url: 'http://127.0.0.1:8765/', username: MOCK_USERNAME, password: MOCK_PASSWORD })
+    expect(config.masterPassword).toMatch(/^test-[0-9a-f]{24}$/)
+    expect(ensureSyncTestConfig(root)).toBe(file)
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).masterPassword).toBe(config.masterPassword)
   })
 })
 

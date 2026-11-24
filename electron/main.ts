@@ -6,7 +6,8 @@ import { existsSync } from 'fs';
 import type { IpcMainEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import { setupCloudHandlers, setAbortFlag } from './cloudManager.ts';
 import { setupSyncDavHandlers } from './syncDavHandlers.ts';
-import { createSyncIdentityStore, isNewSyncEnabled, setupSyncIdentityHandlers } from './syncIdentity.ts';
+import { createSyncIdentityStore, isNewSyncEnabled, recordCommittedWrite, setupSyncIdentityHandlers } from './syncIdentity.ts';
+import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -226,6 +227,9 @@ function createWindow() {
 
   focusDiagnostics.attach(mainWindow);
 
+  // 新同步打開時（只在沙盒加 --new-sync）：關窗先藏起視窗、讓畫面存檔並同步，最多等幾秒（A11）。沒開時什麼都不註冊
+  setupCloseSync(mainWindow, ipcMain, { enabled: NEW_SYNC_ENABLED });
+
   if (process.env.LIFESYNC_DEBUG === '1') attachDebugOutput(mainWindow.webContents);
 
   // 開發環境使用 Vite 開發伺服器，生產環境加載打包後的 index.html
@@ -293,6 +297,8 @@ const NEW_SYNC_ENABLED = isNewSyncEnabled(process.env);
 const syncIdentity = createSyncIdentityStore({ dir: app.getPath('userData'), enabled: NEW_SYNC_ENABLED });
 setupSyncIdentityHandlers(ipcMain, syncIdentity);
 setupSyncDavHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED });
+// 沙盒的測試用雲端設定、本機存檔點資料夾（沒開時不註冊）
+setupNewSyncMainHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED, env: process.env, dataDir: DATA_DIR });
 
 // 讀取數據：回傳 { status: 'ok' | 'new' | 'error', ... }
 ipcMain.handle('get-data', async (): Promise<LoadResult> => {
@@ -320,6 +326,15 @@ ipcMain.handle('restore-latest-backup', async (): Promise<RestoreBackupResult> =
       return { ...result, dataFile: storage.dataFile, backupDir: storage.backupDir };
     }
     console.warn('[storage] 已從備份還原:', result.restoredFrom, '壞檔保留為:', result.preservedAs);
+    // 新同步打開時：從備份還原一律換新的裝置代號（A4）。備份裡的同步資訊開檔時一定和身分檔對不上、會再換一次，
+    // 不會和還原前的寫入共用同一格計數器
+    if (NEW_SYNC_ENABLED) {
+      try {
+        syncIdentity.rotate();
+      } catch (caught) {
+        console.error('[sync-identity] 還原後換裝置代號失敗:', nodeError(caught).message);
+      }
+    }
     return result;
   } catch (caught) {
     const e = nodeError(caught);
@@ -338,7 +353,10 @@ ipcMain.handle('restore-latest-backup', async (): Promise<RestoreBackupResult> =
 // 丟錯經過 IPC 之後錯誤碼會不見，畫面就分不出「被擋下（SAVE_BLOCKED、FORMAT_TOO_NEW，不該重試）」和一般的寫入失敗。
 ipcMain.handle('save-data', async (event, data: LifeSyncData): Promise<SaveResult> => {
   try {
-    return await storage.save(data);
+    const result = await storage.save(data);
+    // 新同步打開時：帶 _sync 的內容寫成功、沒有被取代，才記下 lastCommittedClock（A4）
+    if (NEW_SYNC_ENABLED) recordCommittedWrite(syncIdentity, data, result);
+    return result;
   } catch (caught) {
     const e = nodeError(caught);
     console.error('[storage] 存檔失敗:', e.code, e.message);
@@ -349,7 +367,8 @@ ipcMain.handle('save-data', async (event, data: LifeSyncData): Promise<SaveResul
 // 關窗或重新整理前的同步存檔
 ipcMain.on('save-data-sync', (event, data: LifeSyncData) => {
   try {
-    storage.saveSync(data);
+    const result = storage.saveSync(data);
+    if (NEW_SYNC_ENABLED) recordCommittedWrite(syncIdentity, data, result);
     event.returnValue = { success: true } satisfies SaveSyncResult;
   } catch (caught) {
     const e = nodeError(caught);
