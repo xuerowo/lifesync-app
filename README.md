@@ -180,6 +180,20 @@ npm run sandbox -- --browser             # 改用瀏覽器模式，可以和上�
 - 沙盒用完不會自動刪除，位置會印在畫面上。
 - 原理：程式啟動時如果有 `LIFESYNC_DATA_DIR` 這個環境變數，就改用它指定的資料夾。環境變數是啟動程式前先設定好、讓程式讀取的一個值。
 
+### 測試雲端時不碰真正的雲端：本機測試 WebDAV 伺服器
+
+WebDAV 是雲端硬碟常用的檔案存取方式。這個指令在這台電腦上開一個假的雲端，檔案放在系統暫存資料夾：
+
+```bash
+npm run mock-webdav                       # 開在 http://127.0.0.1:8765/（Android 模擬器裡用 http://10.0.2.2:8765/）
+npm run mock-webdav -- --root <資料夾>     # 沿用之前的資料夾（必須在系統暫存資料夾裡面）
+npm run mock-webdav -- --no-copy-move     # 模擬不支援伺服器端複製、改名的雲端
+```
+
+- 帳號 `lifesync-test`、密碼 `mock-only-not-a-real-password`，是寫死的測試值。
+- 只接受這台電腦自己的連線，同一個 Wi-Fi 的手機連不進來。
+- Android 測試版只准連這類本機測試伺服器，其他網址一律擋下、不送出（`android/app/src/main/java/com/lifesync/app/webdav/`）。
+
 ### 檢查
 
 ```bash

@@ -23,7 +23,8 @@
     "build:android": "tsc -b && vite build --mode android && cap sync android",
     "android:gradle": "node scripts/android-gradle.ts",
     "android:apk": "npm run build:android && node scripts/android-gradle.ts assembleDevDebug",
-    "android:test": "node scripts/android-gradle.ts testDevDebugUnitTest"
+    "android:test": "node scripts/android-gradle.ts testDevDebugUnitTest",
+    "mock-webdav": "node scripts/mock-webdav.ts"
   },
   "devDependencies": {
     "@capacitor/android": "^8.6.2",
