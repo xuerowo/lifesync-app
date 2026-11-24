@@ -185,6 +185,7 @@ npm run sandbox -- --browser             # 改用瀏覽器模式，可以和上�
 ```bash
 npm test          # 自動測試
 npm run lint      # 檢查程式寫法（目前還有幾個舊問題沒整理完）
+npm run android:test   # Android 原生程式（Kotlin）的自動測試，在電腦上跑，不需要模擬器
 ```
 
 手動檢查清單在開發筆記裡，每一項都寫了怎麼操作、應該看到什麼。

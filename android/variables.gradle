@@ -13,4 +13,8 @@ ext {
     androidxJunitVersion = '1.3.0'
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '14.0.1'
+    // 和 @capacitor/filesystem 用的 Kotlin 同一版（它在 rootProject.ext.kotlin_version 有設定時會跟著用）
+    kotlin_version = '2.2.20'
+    // 5.5 起的 Android 版要求 compileSdk 37；Capacitor 8 是 36，換 Capacitor 9 時再升
+    okhttpVersion = '5.4.0'
 }

@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
 
 android {
     namespace = "com.lifesync.app"
@@ -56,6 +57,11 @@ androidComponents {
     }
 }
 
+kotlin {
+    // 和 capacitor.build.gradle 的 Java 21 一致
+    jvmToolchain(21)
+}
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
@@ -69,6 +75,12 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
+    // WebDAV 外掛的連線（只在 webdav/GuardedHttpClient.kt 建立，見 tests/androidHttpGuard.test.ts）
+    implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
+
+    // 電腦上跑的單元測試（npm run android:test）
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation "com.squareup.okhttp3:mockwebserver3:$okhttpVersion"
 }
 
 apply from: 'capacitor.build.gradle'

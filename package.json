@@ -22,7 +22,8 @@
     "sandbox": "node scripts/dev-sandbox.ts",
     "build:android": "tsc -b && vite build --mode android && cap sync android",
     "android:gradle": "node scripts/android-gradle.ts",
-    "android:apk": "npm run build:android && node scripts/android-gradle.ts assembleDevDebug"
+    "android:apk": "npm run build:android && node scripts/android-gradle.ts assembleDevDebug",
+    "android:test": "node scripts/android-gradle.ts testDevDebugUnitTest"
   },
   "devDependencies": {
     "@capacitor/android": "^8.6.2",
