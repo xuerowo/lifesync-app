@@ -1,0 +1,560 @@
+// 同步引擎（src/sync/engine.ts）對本機假雲端（scripts/mock-webdav.ts）的整段流程：
+// 第一台轉換、第二台加入、另一組資料擋下、主密碼不對不轉換、複製資料夾後換代號、雲端不支援 COPY/MOVE、
+// 每一步出錯後重試會收斂、舊版依時間保留、時間差提醒、沒變的檔不重新下載、兩台輪流同步會收斂。
+// 內容都是編的測試資料；只連 127.0.0.1 上的假雲端。
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startMockWebDav } from '../scripts/mock-webdav.ts';
+import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
+import { canonicalJson } from '../src/sync/canonical.ts';
+import { decodeLsync } from '../src/sync/cloudFile.ts';
+import { parseVersionFileName, selectVersionsToKeep } from '../src/sync/cloudLayout.ts';
+import { convertLegacy } from '../src/sync/convert.ts';
+import type { SyncOutcome } from '../src/sync/engine.ts';
+import { SYNC_META_KEY } from '../src/sync/format.ts';
+import { createClock } from '../src/sync/hlc.ts';
+import { syncContentOf } from '../src/sync/index.ts';
+import type { LifeSyncData } from '../src/types/data.ts';
+import { TEST_MASTER_PASSWORD, TestDevice, memoryIdentity } from './syncEngineHarness.ts';
+import { smallData } from './syncFixtures.ts';
+
+let tmpRoot: string;
+let server: MockWebDavServer;
+
+beforeAll(async () => {
+  tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-sync-engine-'));
+  server = await startMockWebDav({ root: tmpRoot, port: 0 });
+});
+afterAll(async () => {
+  await server?.close();
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+beforeEach(() => {
+  fs.rmSync(server.davDir, { recursive: true, force: true });
+  fs.mkdirSync(server.davDir, { recursive: true });
+  // 舊的雲端檔案：新同步絕對不能碰
+  fs.writeFileSync(path.join(server.davDir, 'lifesync_backup_e2ee.dat'), 'old backup');
+  fs.mkdirSync(path.join(server.davDir, 'gallery'));
+  fs.writeFileSync(path.join(server.davDir, 'gallery', 'cat.jpg'), 'cat');
+});
+afterEach(() => server.faults.clear());
+
+const T = 60_000;
+
+/** 雲端某個資料夾裡的檔名（照字母排） */
+const cloudFiles = (dir: string, s: MockWebDavServer = server): string[] => {
+  const full = path.join(s.davDir, ...dir.split('/').filter(Boolean));
+  return fs.existsSync(full) ? fs.readdirSync(full).sort() : [];
+};
+
+const readCloud = (file: string, s: MockWebDavServer = server) => fs.readFileSync(path.join(s.davDir, ...file.split('/').filter(Boolean)));
+
+function expectSynced(outcome: SyncOutcome): Extract<SyncOutcome, { status: 'synced' }> {
+  expect(outcome.status, JSON.stringify(outcome)).toBe('synced');
+  return outcome as Extract<SyncOutcome, { status: 'synced' }>;
+}
+
+/** 帶一組假的雲端設定（含密碼），確認不會被上傳 */
+const withCloudConfig = (data: LifeSyncData): LifeSyncData =>
+  ({ ...data, cloudConfig: { url: 'https://example.invalid/dav', username: 'someone', password: 'fake-cloud-password' } }) as LifeSyncData;
+
+const device = (data: LifeSyncData | Record<string, unknown> = smallData(), extra: Partial<ConstructorParameters<typeof TestDevice>[0]> = {}, s = server) =>
+  new TestDevice({ serverUrl: s.url, data, ...extra });
+
+const renameFirstTask = (title: string) => (d: LifeSyncData): LifeSyncData => ({
+  ...d,
+  subTasks: d.subTasks.map((t, i) => (i === 0 ? { ...t, title } : t)),
+});
+
+const addNote = (id: string, title: string) => (d: LifeSyncData): LifeSyncData => ({
+  ...d,
+  notes: [...d.notes, { id, title, content: `${title} 的內容`, createdAt: '2026-11-20T00:00:00.000Z' }],
+});
+
+const addTickets = (n: number) => (d: LifeSyncData): LifeSyncData => ({ ...d, lotteryTickets: (d.lotteryTickets || 0) + n });
+
+/** 兩台輪流同步直到內容一樣（最多 4 輪） */
+async function converge(...devices: TestDevice[]): Promise<void> {
+  for (let round = 0; round < 4; round++) {
+    for (const d of devices) expectSynced(await d.engine.sync());
+    if (devices.every((d) => canonicalJson(d.content()) === canonicalJson(devices[0].content()))) return;
+  }
+  throw new Error('devices did not converge');
+}
+
+describe('first device and joining', () => {
+  it('converts the first device when the cloud has no sync files, uploads only shared content', async () => {
+    const a = device(withCloudConfig(smallData(1)));
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.started).toBe('convert');
+    expect(a.session).not.toBeNull();
+    expect(cloudFiles('LifeSync')).toEqual(['sync']);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, 'versions']);
+    const { doc, header } = await decodeLsync(readCloud(`LifeSync/sync/${a.deviceId}.lsync`), TEST_MASTER_PASSWORD);
+    expect(header.dataSetId).toBe(a.session!.head.dataSetId);
+    expect('cloudConfig' in doc).toBe(false);
+    expect(JSON.stringify(doc)).not.toContain('fake-cloud-password');
+    expect(syncContentOf(doc)).toEqual(a.content());
+    expect(a.identity.value.lastUploadedHash).toMatch(/^[0-9a-f]{64}$/);
+    // 舊的雲端檔案沒被碰
+    expect(fs.readFileSync(path.join(server.davDir, 'lifesync_backup_e2ee.dat'), 'utf8')).toBe('old backup');
+    expect(cloudFiles('gallery')).toEqual(['cat.jpg']);
+    // 只用 /LifeSync/ 底下的路徑
+    expect(a.transport.log.every((r) => r.path.startsWith('/LifeSync/'))).toBe(true);
+
+    // 沒有變動：不上傳；第三次連自己的檔都不必再下載
+    expectSynced(await a.engine.sync());
+    a.transport.resetCounts();
+    const third = expectSynced(await a.engine.sync());
+    expect(a.transport.counts.put).toBe(0);
+    expect(a.transport.counts.get).toBe(0);
+    expect(third.stats.uploaded).toBe(false);
+  }, T);
+
+  it('a second device joins the existing data set (local data snapshotted, then replaced)', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(withCloudConfig(smallData(2)));
+    const joined = expectSynced(await b.engine.sync());
+    expect(joined.started).toBe('join');
+    expect(b.snapshots).toHaveLength(1);
+    expect(b.session!.head.dataSetId).toBe(a.session!.head.dataSetId);
+    expect(b.deviceId).not.toBe(a.deviceId);
+    expect(b.content()).toEqual(a.content());
+    // 這台只屬於自己的設定留著
+    expect((b.data.cloudConfig as { password: string }).password).toBe('fake-cloud-password');
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${b.deviceId}.lsync`, 'versions'].sort());
+
+    a.edit(renameFirstTask('A 改的名字'));
+    b.edit(addNote('note-from-b', 'B 的筆記'));
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).subTasks[0].title).toBe('A 改的名字');
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'note-from-b')).toBe(true);
+  }, T);
+
+  it('lets the host decline a join (e.g. to ask the user first) without touching anything', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2), { adoptAnswer: () => 'declined' });
+    const before = b.data;
+    const outcome = await b.engine.sync();
+    expect(outcome).toMatchObject({ status: 'blocked', reason: 'adoptDeclined' });
+    expect(b.session).toBeNull();
+    expect(b.data).toBe(before);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, 'versions']);
+  }, T);
+
+  it('a wrong master password blocks joining and never creates a second data set', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2), { password: 'not-the-master-password' });
+    const outcome = await b.engine.sync();
+    expect(outcome).toMatchObject({ status: 'blocked', reason: 'wrongPassword' });
+    expect(outcome.notices).toContainEqual({ kind: 'undecryptableFile', file: `/LifeSync/sync/${a.deviceId}.lsync`, code: 'LSYNC_WRONG_PASSWORD' });
+    expect(b.session).toBeNull();
+    expect(b.adopts).toHaveLength(0);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, 'versions']);
+    // 再試一次也一樣
+    expect(await b.engine.sync()).toMatchObject({ status: 'blocked', reason: 'wrongPassword' });
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, 'versions']);
+  }, T);
+
+  it('an unreadable file in the listing blocks conversion/joining (decided from the listing, not from what decrypts)', async () => {
+    fs.mkdirSync(path.join(server.davDir, 'LifeSync', 'sync', 'versions'), { recursive: true });
+    fs.writeFileSync(path.join(server.davDir, 'LifeSync', 'sync', '0123456789ab.lsync'), 'LSYNC garbage');
+    const a = device(smallData(1));
+    const outcome = await a.engine.sync();
+    expect(outcome).toMatchObject({ status: 'blocked', reason: 'cloudUnreadable' });
+    expect(a.session).toBeNull();
+    expect(cloudFiles('LifeSync/sync')).toEqual(['0123456789ab.lsync', 'versions']);
+  }, T);
+
+  it("another device's first upload in progress (recent temp file only) blocks conversion; an old leftover does not", async () => {
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
+    const tmp = path.join(dir, '0123456789ab.lsync.tmp');
+    fs.writeFileSync(tmp, 'partial');
+    const a = device(smallData(1));
+    expect(await a.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudBusy' });
+    expect(a.session).toBeNull();
+    const old = new Date(Date.now() - 60 * 60_000);
+    fs.utimesSync(tmp, old, old);
+    expect(expectSynced(await a.engine.sync()).started).toBe('convert');
+  }, T);
+
+  it('a failed listing blocks conversion', async () => {
+    server.faults.add({ method: 'PROPFIND', action: { type: 'status', status: 500 } });
+    const a = device(smallData(1));
+    const outcome = await a.engine.sync();
+    expect(outcome).toMatchObject({ status: 'error', step: 'list', code: 'SERVER_ERROR' });
+    expect(a.session).toBeNull();
+  }, T);
+});
+
+describe('different data sets', () => {
+  /** 在別處轉換過、屬於另一組資料的裝置（資料檔 + 身分檔） */
+  function convertedElsewhere(data: LifeSyncData): TestDevice {
+    const idn = memoryIdentity();
+    const conv = convertLegacy(data, idn.value.deviceId, createClock({ deviceId: idn.value.deviceId }));
+    const payload = { ...conv.content, [SYNC_META_KEY]: conv.meta };
+    return new TestDevice({ serverUrl: server.url, fromFile: { payload, identity: idn.value } });
+  }
+
+  it('blocks a device of another data set, then resolves by the user choice', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    expect(c.session!.head.dataSetId).not.toBe(a.session!.head.dataSetId);
+
+    const blocked = await c.engine.sync();
+    expect(blocked).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+    expect(blocked.notices).toContainEqual({ kind: 'differentDataSet', file: `/LifeSync/sync/${a.deviceId}.lsync`, dataSetId: a.session!.head.dataSetId });
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, 'versions']);
+    expectSynced(await a.engine.sync());
+
+    // C 選「用這台的」：A 那組的檔移到 versions/（留著），C 上傳
+    const kept = expectSynced(await c.engine.resolveDataSetConflict('useLocal'));
+    expect(kept.stats.uploaded).toBe(true);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${c.deviceId}.lsync`, 'versions'].sort());
+    expect(cloudFiles('LifeSync/sync/versions')).toEqual([expect.stringMatching(new RegExp(`^${a.deviceId}\\.prev-`))]);
+
+    // A 這時看到另一組 → 擋下；A 選「用雲端的」：拍快照、換成 C 那組、換新代號
+    expect(await a.engine.sync()).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+    const oldA = a.deviceId;
+    const switched = expectSynced(await a.engine.resolveDataSetConflict('useCloud'));
+    expect(switched.started).toBe('join');
+    expect(a.snapshots).toHaveLength(1);
+    expect(a.deviceId).not.toBe(oldA);
+    expect(a.session!.head.dataSetId).toBe(c.session!.head.dataSetId);
+    expect(a.content()).toEqual(c.content());
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${c.deviceId}.lsync`, 'versions'].sort());
+    await converge(a, c);
+  }, T);
+});
+
+describe('identity copies (A4)', () => {
+  it('rotates when the cloud file under this device id was written by a copy with a higher save number', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const copy = a.cloneTo(server.url);
+    copy.edit(renameFirstTask('複製那台改的'));
+    copy.edit(addNote('note-copy', '複製那台的筆記'));
+    expectSynced(await copy.engine.sync());
+
+    const oldId = a.deviceId;
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.rotated).toMatchObject({ reason: 'cloudSaveNoAhead', oldDeviceId: oldId });
+    expect(a.deviceId).not.toBe(oldId);
+    expect(a.session!.head.retired).toContain(oldId);
+    expect(outcome.notices).toContainEqual(expect.objectContaining({ kind: 'regressionRotated', oldDeviceId: oldId, newDeviceId: a.deviceId }));
+    expect((a.data as unknown as LifeSyncData).subTasks[0].title).toBe('複製那台改的');
+    // 舊代號的檔留著（之後當成別台的檔），新代號另外一個檔
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${oldId}.lsync`, `${a.deviceId}.lsync`, 'versions'].sort());
+    await converge(a, copy);
+  }, T);
+
+  it('rotates when the cloud file under this device id is not the one this device last uploaded', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const copy = a.cloneTo(server.url);
+    // 原本那台存檔比較多次（存檔序號比較大），複製那台上傳的檔序號比較小、但不是原本那台上傳的
+    a.edit(addTickets(2));
+    a.edit(addTickets(3));
+    copy.edit(renameFirstTask('複製那台改的'));
+    expectSynced(await copy.engine.sync());
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.rotated?.reason).toBe('cloudFileNotOurs');
+    await converge(a, copy);
+    expect((a.data as unknown as LifeSyncData).lotteryTickets).toBe((smallData(1).lotteryTickets || 0) + 5);
+  }, T);
+
+  it('does not rotate after a MOVE that failed but actually completed in this run', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    a.edit(renameFirstTask('第一次'));
+    // MOVE 回 500，但測試裡在回應之前把檔案換好，模擬「其實成功了」
+    server.faults.add({ method: 'MOVE', times: 1, action: { type: 'status', status: 500 } });
+    const failed = await a.engine.sync();
+    expect(failed).toMatchObject({ status: 'error', step: 'upload' });
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.renameSync(path.join(dir, `${a.deviceId}.lsync.tmp`), path.join(dir, `${a.deviceId}.lsync`));
+    const id = a.deviceId;
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.rotated).toBeUndefined();
+    expect(a.deviceId).toBe(id);
+  }, T);
+});
+
+describe('servers without COPY/MOVE', () => {
+  it('falls back to direct PUT and download+reupload for versions', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-sync-engine-nocopy-'));
+    const plain = await startMockWebDav({ root, port: 0, allowCopyMove: false });
+    try {
+      let t = Date.UTC(2026, 10, 20, 8, 0, 0);
+      const now = () => t;
+      const a = device(smallData(1), { now }, plain);
+      expectSynced(await a.engine.sync());
+      expect(a.engine.support).toEqual({ move: false });
+      expect(cloudFiles('LifeSync/sync', plain)).toEqual([`${a.deviceId}.lsync`, 'versions']);
+      const firstUpload = readCloud(`LifeSync/sync/${a.deviceId}.lsync`, plain);
+
+      a.edit(renameFirstTask('十一分鐘後'));
+      t += 11 * 60 * 1000;
+      const second = expectSynced(await a.engine.sync());
+      expect(second.stats.versionsCreated).toBe(1);
+      expect(a.engine.support).toEqual({ move: false, copy: false });
+      const versions = cloudFiles('LifeSync/sync/versions', plain);
+      expect(versions).toEqual([`${a.deviceId}.prev-20261120-081100Z.lsync`]);
+      expect(readCloud(`LifeSync/sync/versions/${versions[0]}`, plain).equals(firstUpload)).toBe(true);
+      // 沒有留下暫存檔；試過一次不支援之後就不再試 MOVE
+      expect(cloudFiles('LifeSync/sync', plain).some((n) => n.endsWith('.tmp'))).toBe(false);
+      a.transport.resetCounts();
+      a.edit(renameFirstTask('再改一次'));
+      expectSynced(await a.engine.sync());
+      expect(a.transport.counts.move).toBe(0);
+      expect(a.transport.counts.copy).toBe(0);
+
+      const b = device(smallData(2), { now }, plain);
+      expect(expectSynced(await b.engine.sync()).started).toBe('join');
+      b.edit(addNote('note-b', 'B'));
+      await converge(a, b);
+    } finally {
+      await plain.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, T);
+
+  it('probe() records which methods the server supports and cleans up its own probe files', async () => {
+    const a = device(smallData(1));
+    const result = await a.engine.probe();
+    expect(result).toMatchObject({ mkcol: true, put: true, propfind: true, copy: true, move: true, delete: true, errors: [] });
+    expect(cloudFiles('LifeSync/sync')).toEqual(['versions']);
+    expect(a.engine.support).toEqual({ copy: true, move: true });
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-sync-engine-probe-'));
+    const plain = await startMockWebDav({ root, port: 0, allowCopyMove: false });
+    try {
+      const b = device(smallData(1), {}, plain);
+      const r = await b.engine.probe();
+      expect(r).toMatchObject({ mkcol: true, put: true, propfind: true, copy: false, move: false, delete: true });
+      expect(cloudFiles('LifeSync/sync', plain)).toEqual(['versions']);
+      expect(b.engine.support).toEqual({ copy: false, move: false });
+    } finally {
+      await plain.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, T);
+});
+
+describe('faults at each step, then retry converges', () => {
+  async function pair(): Promise<[TestDevice, TestDevice]> {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2));
+    expectSynced(await b.engine.sync());
+    return [a, b];
+  }
+
+  it('upload cut mid-body', async () => {
+    const [a, b] = await pair();
+    a.edit(renameFirstTask('斷線前'));
+    server.faults.add({ method: 'PUT', path: /\.lsync\.tmp$/, times: 1, action: { type: 'cut', afterBytes: 200 } });
+    const failed = await a.engine.sync();
+    expect(failed.status === 'offline' || failed.status === 'error').toBe(true);
+    expect(failed).toMatchObject({ step: 'upload' });
+    expectSynced(await a.engine.sync());
+    await converge(a, b);
+    expect((b.data as unknown as LifeSyncData).subTasks[0].title).toBe('斷線前');
+  }, T);
+
+  it('500 on MOVE', async () => {
+    const [a, b] = await pair();
+    b.edit(addNote('n1', '一'));
+    server.faults.add({ method: 'MOVE', times: 1, action: { type: 'status', status: 500 } });
+    expect(await b.engine.sync()).toMatchObject({ status: 'error', step: 'upload', code: 'SERVER_ERROR' });
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'n1')).toBe(true);
+  }, T);
+
+  it('500 on the version COPY', async () => {
+    let t = Date.UTC(2026, 10, 20, 8, 0, 0);
+    const a = device(smallData(1), { now: () => t });
+    expectSynced(await a.engine.sync());
+    a.edit(addTickets(1));
+    server.faults.add({ method: 'COPY', times: 1, action: { type: 'status', status: 500 } });
+    expect(await a.engine.sync()).toMatchObject({ status: 'error', step: 'copyVersion' });
+    t += 1000;
+    const ok = expectSynced(await a.engine.sync());
+    expect(ok.stats.versionsCreated).toBe(1);
+    expect(ok.stats.uploaded).toBe(true);
+  }, T);
+
+  it('a device file hidden from the listing is simply not merged until it shows up', async () => {
+    const [a, b] = await pair();
+    b.edit(addNote('hidden-note', '藏起來的'));
+    expectSynced(await b.engine.sync());
+    const hide = server.faults.add({ path: `/LifeSync/sync/${b.deviceId}.lsync`, action: { type: 'hide' } });
+    expectSynced(await a.engine.sync());
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'hidden-note')).toBe(false);
+    hide.remove();
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'hidden-note')).toBe(true);
+  }, T);
+
+  it('a device file removed between the listing and the download is skipped', async () => {
+    const [a, b] = await pair();
+    b.edit(addNote('gone', '會不見的'));
+    expectSynced(await b.engine.sync());
+    server.faults.add({ method: 'GET', path: `/LifeSync/sync/${b.deviceId}.lsync`, times: 1, action: { type: 'status', status: 404 } });
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.stats.merged).toBe(0);
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'gone')).toBe(true);
+  }, T);
+
+  it('download cut mid-body, and slow responses', async () => {
+    const [a, b] = await pair();
+    b.edit(addTickets(4));
+    expectSynced(await b.engine.sync());
+    server.faults.add({ method: 'GET', path: `/LifeSync/sync/${b.deviceId}.lsync`, times: 1, action: { type: 'cut', afterBytes: 100 } });
+    const failed = await a.engine.sync();
+    expect(failed).toMatchObject({ step: 'get' });
+    server.faults.add({ action: { type: 'delay', ms: 30 } });
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).lotteryTickets).toBe((b.data as unknown as LifeSyncData).lotteryTickets);
+  }, T);
+
+  it('the user edits while the merge is computed: the result is not installed over the edit, the sync reruns', async () => {
+    const [a, b] = await pair();
+    b.edit(addNote('from-b', 'B'));
+    expectSynced(await b.engine.sync());
+    let once = true;
+    a.beforeInstall = () => {
+      if (!once) return;
+      once = false;
+      a.edit(addNote('typed-during-sync', '同步途中打的'));
+    };
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.changed).toBe(true);
+    const notes = (a.data as unknown as LifeSyncData).notes.map((n) => n.id);
+    expect(notes).toContain('from-b');
+    expect(notes).toContain('typed-during-sync');
+    await converge(a, b);
+  }, T);
+});
+
+describe('versions, clocks and download cost', () => {
+  it('keeps versions by time over simulated days (newest 5 + last per day for 14 days), at most one per 10 minutes', async () => {
+    let t = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const a = device(smallData(1), { now: () => t });
+    expectSynced(await a.engine.sync());
+    // 10 分鐘內第二次上傳不另存舊版
+    a.edit(addTickets(1));
+    t += 60_000;
+    expect(expectSynced(await a.engine.sync()).stats.versionsCreated).toBe(1);
+    a.edit(addTickets(1));
+    t += 5 * 60_000;
+    expect(expectSynced(await a.engine.sync()).stats.versionsCreated).toBe(0);
+
+    // 20 天，每 8 小時改一次、同步一次
+    for (let i = 0; i < 60; i++) {
+      t += 8 * 3600_000;
+      a.edit(addTickets(1));
+      expectSynced(await a.engine.sync());
+    }
+    const versions = cloudFiles('LifeSync/sync/versions');
+    expect(versions.every((n) => parseVersionFileName(n)?.deviceId === a.deviceId)).toBe(true);
+    expect(selectVersionsToKeep(versions, t).sort()).toEqual(versions);
+    const days = new Set(versions.map((n) => Math.floor(parseVersionFileName(n)!.time / 86_400_000)));
+    expect(days.size).toBe(14);
+    expect(versions.length).toBeLessThanOrEqual(5 + 14);
+    const oldest = Math.min(...versions.map((n) => parseVersionFileName(n)!.time));
+    expect(t - oldest).toBeLessThan(14 * 86_400_000);
+  }, 180_000);
+
+  it('warns about clock skew from the Date header but still syncs', async () => {
+    const a = device(smallData(1), { now: () => Date.now() + 10 * 60_000 });
+    const outcome = expectSynced(await a.engine.sync());
+    const skew = outcome.notices.find((n) => n.kind === 'clockSkew');
+    expect(skew).toBeDefined();
+    expect((skew as { offsetMs: number }).offsetMs).toBeLessThan(-9 * 60_000);
+    expect(a.identity.value.serverOffsetMs).toBeLessThan(-9 * 60_000);
+
+    const b = device(smallData(1));
+    expect(expectSynced(await b.engine.sync()).notices.some((n) => n.kind === 'clockSkew')).toBe(false);
+  }, T);
+
+  it('skips a file whose clock is more than a year ahead (notice, not merged)', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const future = device(smallData(2), { sessionNow: () => Date.now() + 2 * 365 * 86_400_000 });
+    expectSynced(await future.engine.sync());
+    future.edit(addNote('from-the-future', '未來'));
+    expectSynced(await future.engine.sync());
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.notices).toContainEqual(expect.objectContaining({ kind: 'absurdClockFile', file: `/LifeSync/sync/${future.deviceId}.lsync` }));
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'from-the-future')).toBe(false);
+  }, T);
+
+  it('does not download or decrypt device files whose etag and size did not change', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2));
+    expectSynced(await b.engine.sync());
+    await converge(a, b);
+    expectSynced(await a.engine.sync());
+    a.transport.resetCounts();
+    const quiet = expectSynced(await a.engine.sync());
+    expect(a.transport.counts.get).toBe(0);
+    expect(quiet.stats).toMatchObject({ downloaded: 0, unchanged: 2, uploaded: false });
+
+    b.edit(addNote('n-b', 'B'));
+    expectSynced(await b.engine.sync());
+    a.transport.resetCounts();
+    const once = expectSynced(await a.engine.sync());
+    expect(a.transport.log.filter((r) => r.op === 'get').map((r) => r.path)).toEqual([`/LifeSync/sync/${b.deviceId}.lsync`]);
+    expect(once.stats.downloaded).toBe(1);
+  }, T);
+});
+
+describe('two engines alternating', () => {
+  it('converge after interleaved edits and syncs, with no churn afterwards', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const b = device(smallData(2));
+    expectSynced(await b.engine.sync());
+    const start = (a.data as unknown as LifeSyncData).lotteryTickets || 0;
+    for (let i = 0; i < 6; i++) {
+      a.edit(addTickets(1));
+      a.edit(i % 2 ? renameFirstTask(`A${i}`) : addNote(`a-${i}`, `A 第 ${i} 則`));
+      b.edit(addTickets(2));
+      b.edit(i % 3 ? addNote(`b-${i}`, `B 第 ${i} 則`) : renameFirstTask(`B${i}`));
+      expectSynced(await (i % 2 ? b : a).engine.sync());
+      if (i % 3 === 0) expectSynced(await (i % 2 ? a : b).engine.sync());
+    }
+    await converge(a, b);
+    expect(a.content()).toEqual(b.content());
+    expect((a.data as unknown as LifeSyncData).lotteryTickets).toBe(start + 6 * 3);
+    // 再一輪：誰都不上傳
+    a.transport.resetCounts();
+    b.transport.resetCounts();
+    expectSynced(await a.engine.sync());
+    expectSynced(await b.engine.sync());
+    expectSynced(await a.engine.sync());
+    expectSynced(await b.engine.sync());
+    expect(a.transport.counts.put + b.transport.counts.put).toBe(0);
+  }, 120_000);
+
+  it('runs one sync at a time and folds extra calls into one queued rerun', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    a.transport.resetCounts();
+    const calls = [a.engine.sync(), a.engine.sync(), a.engine.sync(), a.engine.sync()];
+    expect(calls[1]).toBe(calls[2]);
+    expect(calls[2]).toBe(calls[3]);
+    for (const c of calls) expectSynced(await c);
+    expect(a.transport.counts.list).toBe(2);
+  }, T);
+});
