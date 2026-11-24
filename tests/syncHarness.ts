@@ -81,7 +81,7 @@ export function check(cond: unknown, message: string | (() => string)): asserts 
 }
 
 type Data = LifeSyncData;
-type OpSet = Set<number>;
+export type OpSet = Set<number>;
 const union = (...sets: readonly ReadonlySet<number>[]): OpSet => {
   const out = new Set<number>();
   for (const s of sets) for (const x of s) out.add(x);
@@ -609,6 +609,8 @@ export class World {
   clone: { deviceId: string; original: string; copy: string; atOp: number } | null = null;
   /** 開檔時把身分檔的 lastCommittedClock 交給 SyncSession（關掉可以重現沒有這個修正時的問題） */
   useClockFloor = true;
+  /** 舊版程式改過、還沒蓋戳記的資料檔也進每日備份（已知限制，見 save） */
+  backupUntracked = false;
   log: string[] = [];
   private opSeq = 0;
   private idSeq = 0;
@@ -701,10 +703,10 @@ export class World {
     if (fail) return false;
     const day = Math.floor(this.time / DAY);
     if (m.disk && day > m.lastBackupDay) {
-      // 已知限制（不模擬）：舊版程式改過、還沒蓋戳記的資料檔被備份起來，之後「載入最近備份」時，
-      // 那些變動會用新的代號再蓋一次戳記；如果它們已經用舊代號同步出去，券和完成次數會重複算。
+      // 已知限制（隨機測試預設不模擬，backupUntracked）：舊版程式改過、還沒蓋戳記的資料檔被備份起來，
+      // 之後「載入最近備份」時，那些變動會用新的代號再蓋一次戳記；如果它們已經用舊代號同步出去，券和完成次數會重複算。
       // 見 tests/syncConvergence.test.ts 的「已知限制」
-      if (!m.disk.untracked) m.backups.push(m.disk);
+      if (!m.disk.untracked || this.backupUntracked) m.backups.push(m.disk);
       m.lastBackupDay = day;
     }
     m.disk = { text: stringifyDataFile(prepared.payload), ops: new Set(m.memOps) };
@@ -849,10 +851,13 @@ export class World {
     const copy = this.addMachine(m.offset + 7 * 60_000);
     copy.identity = { ...m.identity };
     copy.disk = m.disk;
-    copy.backups = [...m.backups];
-    // 複製過去的資料檔裡是原本那台的雲端設定；這台開檔後換成自己的（只屬於這台的欄位，不同步）
-    const parsed = JSON.parse(m.disk.text) as Record<string, unknown>;
-    copy.disk = { text: stringifyDataFile({ ...parsed, cloudConfig: { ...(parsed.cloudConfig as object), url: copy.url } }), ops: m.disk.ops };
+    // 複製過去的資料檔（和備份）裡是原本那台的雲端設定；模擬裡換成這台自己的，最後才能檢查只屬於這台的欄位沒被別台蓋掉
+    const relabel = (d: DiskState): DiskState => {
+      const parsed = JSON.parse(d.text) as Record<string, unknown>;
+      return { ...d, text: stringifyDataFile({ ...parsed, cloudConfig: { ...(parsed.cloudConfig as object), url: copy.url } }) };
+    };
+    copy.backups = m.backups.map(relabel);
+    copy.disk = relabel(m.disk);
     this.clone = { deviceId: m.identity.deviceId, original: m.name, copy: copy.name, atOp: this.opSeq };
     this.load(copy);
     check(copy.session?.deviceId === m.identity.deviceId, '複製的機器開檔時不該換代號（身分檔也一起複製了）');
@@ -862,7 +867,7 @@ export class World {
   // ---- 雲端 ----
 
   /** 讀得到的雲端檔（visible 決定列表裡看得到哪些；時鐘超前一年以上的擋掉） */
-  private readableFiles(m: Machine, visible: (id: string) => boolean, skip: string | null, notices: SyncNotice[] = []) {
+  readableFiles(m: Machine, visible: (id: string) => boolean, skip: string | null, notices: SyncNotice[] = []) {
     const out: { id: string; doc: CloudDoc; ops: OpSet }[] = [];
     for (const [id, f] of [...this.cloud.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (id === skip || !visible(id)) continue;
@@ -924,17 +929,7 @@ export class World {
     const basis = m.screen as Data;
     const r = session.sync(basis, files.map((f) => f.doc), { offsetMinutes: TZ });
     report.notices.push(...r.notices);
-    m.memOps = union(m.memOps, ...files.map((f) => f.ops));
-    // 救回被刪掉的上層紀錄（keptAfterRemoteDelete）：當成這台現在做的「建立」，活著／刪除的檢查會用到
-    for (const n of r.notices) {
-      if (n.kind !== 'keptAfterRemoteDelete') continue;
-      const id = ++this.opSeq;
-      this.ops.set(id, {
-        id, machine: m.name, deviceId: session.deviceId, kind: 'rescue', known: new Set(m.memOps), tickets: 0, counts: new Map(),
-        created: [n.record], removed: [], removedHistoryTask: new Map(), writes: new Map(),
-      });
-      m.memOps.add(id);
-    }
+    m.memOps = this.withRescues(m, union(m.memOps, ...files.map((f) => f.ops)), r.notices, session.deviceId);
     if (r.changed) {
       report.changed = true;
       m.screen = session.install(withLocalOnly(r.content, basis as unknown as Record<string, unknown>) as unknown as Data, r.meta);
@@ -946,6 +941,24 @@ export class World {
     if (up === 'crash') this.crash(m);
     else report.uploaded = up;
     return report;
+  }
+
+  /**
+   * 救回被刪掉的上層紀錄（keptAfterRemoteDelete）：當成這台現在做的「建立」，活著／刪除的檢查會用到。
+   * ops 是合併後的資料含有的操作；回傳加上這些救回操作的集合
+   */
+  withRescues(m: Machine, ops: OpSet, notices: readonly SyncNotice[], deviceId: string): OpSet {
+    const out = new Set(ops);
+    for (const n of notices) {
+      if (n.kind !== 'keptAfterRemoteDelete') continue;
+      const id = ++this.opSeq;
+      this.ops.set(id, {
+        id, machine: m.name, deviceId, kind: 'rescue', known: new Set(out), tickets: 0, counts: new Map(),
+        created: [n.record], removed: [], removedHistoryTask: new Map(), writes: new Map(),
+      });
+      out.add(id);
+    }
+    return out;
   }
 
   // ---- 隨機步驟 ----
@@ -1142,7 +1155,7 @@ export function checkConverged(w: World, lastRound: SyncReport[]): CheckStats {
   const content = syncContentOf(first.screen as Data);
   const contentJson = canonicalJson(content);
   const metaJson = canonicalJson(sharedWithoutOwn((first.session as SyncSession).head));
-  const ids = new Set<string>();
+  const ids = new Map<string, string>();
   for (const m of ms) {
     const s = m.session as SyncSession;
     check(canonicalJson(syncContentOf(m.screen as Data)) === contentJson, () => `${m.name} 的內容和 ${first.name} 不同`);
@@ -1152,8 +1165,11 @@ export function checkConverged(w: World, lastRound: SyncReport[]): CheckStats {
     const disk = JSON.parse((m.disk as DiskState).text) as Record<string, unknown>;
     check(canonicalJson(syncContentOf(stripSyncMeta(disk))) === contentJson, () => `${m.name} 的資料檔內容和畫面不同`);
     check((m.screen as Data).cloudConfig.url === m.url, () => `${m.name} 的雲端設定被換掉了`);
-    check(!ids.has(s.deviceId), () => `${m.name} 和別台用同一個裝置代號 ${s.deviceId}`);
-    ids.add(s.deviceId);
+    // 同一個代號只有一種情況可以：被複製的兩台在複製之後都沒有寫過東西（內容完全一樣，上面已經檢查），還沒被抓到
+    const other = ids.get(s.deviceId);
+    const clonePair = !!w.clone && s.deviceId === w.clone.deviceId && [w.clone.original, w.clone.copy].sort().join() === [other, m.name].sort().join();
+    check(other === undefined || clonePair, () => `${m.name} 和 ${other} 用同一個裝置代號 ${s.deviceId}`);
+    ids.set(s.deviceId, m.name);
     check(canonicalJson([...m.memOps].sort((a, b) => a - b)) === canonicalJson([...first.memOps].sort((a, b) => a - b)), () => `${m.name} 的操作集合和 ${first.name} 不同`);
     const file = w.cloud.get(s.deviceId);
     check(file && file.text === m.identity.lastUploaded, () => `${m.name} 的最新狀態沒有上傳`);

@@ -181,3 +181,29 @@ describe('固定情境', () => {
     });
   });
 });
+
+describe('已知限制（記錄現在的行為，不是想要的結果）', () => {
+  it('舊版程式改過、還沒蓋戳記的資料檔進了每日備份，之後同步出去又「載入最近備份」：那次的扣券會再算一次', () => {
+    const w = new World(17, { machines: 2 });
+    w.backupUntracked = true;
+    const [m0] = w.machines;
+    w.time += DAY;
+    // 舊版程式（不認得 _sync）扣了 3 張券
+    m0.session = null;
+    m0.screen = null;
+    const disk = m0.disk as { text: string; ops: Set<number> };
+    const parsed = JSON.parse(disk.text) as LifeSyncData & { _sync: { deviceId: string; counters: Record<string, never> } };
+    const next = { ...parsed, lotteryTickets: parsed.lotteryTickets - 3 };
+    const op = w.recordOp(m0, 'old:spend', parsed, next, disk.ops, parsed._sync.deviceId, parsed._sync.counters);
+    m0.disk = { text: JSON.stringify(next, null, 2), ops: new Set([...disk.ops, op]), untracked: true };
+    // 新版開檔：補蓋戳記、存檔（今天第一次存檔，先把舊版改過的資料檔備份起來）、同步出去
+    w.load(m0);
+    expect(m0.backups.at(-1)?.untracked).toBe(true);
+    w.sync(m0);
+    // 資料檔壞掉，載入最近備份（強制換代號）：舊版扣的 3 張用新代號再扣一次
+    w.restoreStaleBackup(m0, createRng(0));
+    w.converge(2);
+    expect(screenOf(m0).lotteryTickets).toBe(w.startTickets - 6);
+    expect(() => w.checkAll([])).toThrow(/抽卡券帳本對不上/);
+  });
+});
