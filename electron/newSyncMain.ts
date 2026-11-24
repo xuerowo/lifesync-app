@@ -29,7 +29,7 @@ export function readSyncTestConfig(env: NodeJS.ProcessEnv, enabled: boolean): Sy
   if (!file) return { ok: false, code: 'NO_TEST_CONFIG', error: `${SYNC_TEST_CONFIG_ENV} is not set` };
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf-8').replace(/^﻿/, ''));
+    raw = JSON.parse(fs.readFileSync(file, 'utf-8').replace(/^FEFF/, ''));
   } catch (e) {
     return { ok: false, code: 'BAD_TEST_CONFIG', error: nodeError(e).message ?? String(e) };
   }
