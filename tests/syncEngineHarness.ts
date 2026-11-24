@@ -19,13 +19,16 @@ import { MOCK_PASSWORD, MOCK_USERNAME } from '../scripts/mock-webdav.ts';
 /** 測試用主密碼（假的） */
 export const TEST_MASTER_PASSWORD = 'test-master-password';
 
-/** 記憶體裡的本機身分檔（同 electron/syncIdentity.ts 的行為） */
-export function memoryIdentity(deviceId: DeviceId = newDeviceId()): EngineIdentity & {
+export interface MemoryIdentity extends EngineIdentity {
   value: SyncDeviceIdentity;
+  get(): SyncDeviceIdentity;
   bumpSaveNumber(): number;
-} {
-  const self = {
-    value: { v: 1, deviceId, newSyncEnabled: true, saveNumber: 0, lastCommittedClock: null, lastUploadedHash: null } as SyncDeviceIdentity,
+}
+
+/** 記憶體裡的本機身分檔（同 electron/syncIdentity.ts 的行為） */
+export function memoryIdentity(deviceId: DeviceId = newDeviceId()): MemoryIdentity {
+  const self: MemoryIdentity = {
+    value: { v: 1, deviceId, newSyncEnabled: true, saveNumber: 0, lastCommittedClock: null, lastUploadedHash: null },
     get: () => ({ ...self.value }),
     update(patch: Partial<SyncDeviceIdentity>) {
       self.value = { ...self.value, ...patch };
@@ -64,7 +67,7 @@ export interface DeviceOptions {
 }
 
 export class TestDevice {
-  readonly identity: ReturnType<typeof memoryIdentity>;
+  readonly identity: MemoryIdentity;
   readonly transport: NodeSyncTransport;
   readonly store = createMemorySavepointStore();
   readonly engine: SyncEngine;
