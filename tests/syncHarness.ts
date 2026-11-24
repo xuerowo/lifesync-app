@@ -474,14 +474,22 @@ const countOf = (idx: RecordIndex, key: string): number => {
 
 const groupOfKey = (key: string) => (key.startsWith('@settings') ? '@settings' : key.slice(0, key.indexOf(':')));
 
+/** describeOp 需要的同步資訊：計數器，和上次蓋戳記時的內容（base） */
+export interface OpMeta {
+  counters: Readonly<Record<string, CounterState>>;
+  base?: object;
+}
+
 /**
  * 比較操作前後的資料，算出這個操作的效果。
- * counters：這台當時的計數器。畫面上沒有的任務（被刪掉的）計數器可能不是 0（別台同時的增減），
- * 被帶回來時計數器直接設成帶回來的值（A2），所以這種任務的變化要從計數器目前的合計算起
+ * meta：這台當時的同步資訊。已經蓋過刪除戳記的任務（base 裡也沒有）計數器可能不是 0（別台同時的增減），
+ * 被帶回來時計數器直接設成帶回來的值（A2），所以這種任務的變化要從計數器目前的合計算起；
+ * 還沒存檔的刪除（base 裡還有）存檔時看不到，從畫面上的 0 算起
  */
-export function describeOp(before: object, after: object, counters?: Readonly<Record<string, CounterState>>): Omit<OpInfo, 'id' | 'machine' | 'deviceId' | 'kind' | 'known'> {
+export function describeOp(before: object, after: object, meta?: OpMeta): Omit<OpInfo, 'id' | 'machine' | 'deviceId' | 'kind' | 'known'> {
   const bi = indexRecords(syncContentOf(before));
   const ai = indexRecords(syncContentOf(after));
+  const baseIdx = meta?.base ? indexRecords(syncContentOf(meta.base)) : null;
   const counts = new Map<string, number>();
   const created: string[] = [];
   const removed: string[] = [];
@@ -490,7 +498,7 @@ export function describeOp(before: object, after: object, counters?: Readonly<Re
   for (const key of new Set([...bi.keys(), ...ai.keys()])) {
     if (key.startsWith('@extra')) continue;
     if (key.startsWith('task:')) {
-      const hidden = bi.has(key) ? countOf(bi, key) : counterTotal(counters?.[counterKey(key, 'completionCount')]);
+      const hidden = bi.has(key) || baseIdx?.has(key) ? countOf(bi, key) : counterTotal(meta?.counters[counterKey(key, 'completionCount')]);
       const dc = countOf(ai, key) - hidden;
       if (dc !== 0) counts.set(key, dc);
     }
@@ -763,9 +771,9 @@ export class World {
   // ---- 編輯 ----
 
   /** 記下一個操作（before → after 的效果），回傳操作編號 */
-  recordOp(m: Machine, kind: string, before: object, after: object, known: OpSet, deviceId: string, counters: Readonly<Record<string, CounterState>>): number {
+  recordOp(m: Machine, kind: string, before: object, after: object, known: OpSet, deviceId: string, meta: OpMeta): number {
     const id = ++this.opSeq;
-    this.ops.set(id, { id, machine: m.name, deviceId, kind, known: new Set(known), ...describeOp(before, after, counters) });
+    this.ops.set(id, { id, machine: m.name, deviceId, kind, known: new Set(known), ...describeOp(before, after, meta) });
     return id;
   }
 
@@ -786,7 +794,7 @@ export class World {
     const before = m.screen;
     const after = fn(before);
     if (!after || after === before) return false;
-    const id = this.recordOp(m, kind, before, after, m.memOps, m.session.deviceId, m.session.head.counters);
+    const id = this.recordOp(m, kind, before, after, m.memOps, m.session.deviceId, m.session.head);
     m.screen = m.session.derive(before, after);
     m.memOps = union(m.memOps, new Set([id]));
     m.dirty = true;
@@ -810,7 +818,7 @@ export class World {
     }
     if (next) {
       const shared = parsed._sync as SyncMetaShared;
-      const id = this.recordOp(m, `old:${kind}`, stripSyncMeta(data), stripSyncMeta(next), disk.ops, String(shared.deviceId), shared.counters);
+      const id = this.recordOp(m, `old:${kind}`, stripSyncMeta(data), stripSyncMeta(next), disk.ops, String(shared.deviceId), shared as SyncMetaShared & { base?: object });
       m.disk = { text: JSON.stringify(next, null, 2), ops: union(disk.ops, new Set([id])), untracked: true };
     }
     this.load(m);
@@ -825,7 +833,7 @@ export class World {
     const snapshot = JSON.parse(snapshotText ?? rng.pick(sources)) as unknown;
     const before = m.screen;
     const target = mergeIncomingData(before, snapshot);
-    const id = this.recordOp(m, 'wholeRestore', before, target, m.memOps, m.session.deviceId, m.session.head.counters);
+    const id = this.recordOp(m, 'wholeRestore', before, target, m.memOps, m.session.deviceId, m.session.head);
     m.screen = m.session.derive(before, target);
     m.memOps = union(m.memOps, new Set([id]));
     m.dirty = true;

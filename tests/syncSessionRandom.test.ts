@@ -170,7 +170,7 @@ class AppSim {
       after = EDIT_OPS[kind](before, this.w.ctx(this.m, this.rng));
     }
     if (!after || after === before) return;
-    const id = this.w.recordOp(this.m, kind, before, after, this.objOps.get(before) as OpSet, this.session().deviceId, this.session().head.counters);
+    const id = this.w.recordOp(this.m, kind, before, after, this.objOps.get(before) as OpSet, this.session().deviceId, this.session().head);
     const next = this.session().derive(before, after);
     if (this.rng.chance(0.2)) check(this.session().derive(before, after) === next, 'derive 重跑（StrictMode）結果不同');
     const prevTag = this.lineage.get(before) as Lineage;

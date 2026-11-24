@@ -192,9 +192,9 @@ describe('已知限制（記錄現在的行為，不是想要的結果）', () =
     m0.session = null;
     m0.screen = null;
     const disk = m0.disk as { text: string; ops: Set<number> };
-    const parsed = JSON.parse(disk.text) as LifeSyncData & { _sync: { deviceId: string; counters: Record<string, never> } };
+    const parsed = JSON.parse(disk.text) as LifeSyncData & { _sync: { deviceId: string; counters: Record<string, never>; base: object } };
     const next = { ...parsed, lotteryTickets: parsed.lotteryTickets - 3 };
-    const op = w.recordOp(m0, 'old:spend', parsed, next, disk.ops, parsed._sync.deviceId, parsed._sync.counters);
+    const op = w.recordOp(m0, 'old:spend', parsed, next, disk.ops, parsed._sync.deviceId, parsed._sync);
     m0.disk = { text: JSON.stringify(next, null, 2), ops: new Set([...disk.ops, op]), untracked: true };
     // 新版開檔：補蓋戳記、存檔（今天第一次存檔，先把舊版改過的資料檔備份起來）、同步出去
     w.load(m0);
