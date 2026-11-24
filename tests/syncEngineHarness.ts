@@ -9,6 +9,8 @@ import { syncContentOf, withLocalOnly } from '../src/sync/index.ts';
 import { newDeviceId } from '../src/sync/model.ts';
 import type { DeviceId, SyncMetaLocal } from '../src/sync/model.ts';
 import { createMemorySavepointStore } from '../src/sync/savepoints.ts';
+import type { SavepointLocalStore } from '../src/sync/savepoints.ts';
+import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { SyncSession, rotateMeta } from '../src/sync/session.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
@@ -65,6 +67,10 @@ export interface DeviceOptions {
   /** adopt 時怎麼回（預設 adopted） */
   adoptAnswer?: () => 'adopted' | 'stale' | 'declined';
   deviceId?: DeviceId;
+  /** 引擎改用這個連雲端（例如手機版的 SyncTransport）；transport 欄位照樣是電腦版的，只是引擎不用它 */
+  engineTransport?: SyncTransport;
+  /** 引擎改用這個本機存檔點存放（例如手機版的）；store 欄位照樣是記憶體版的，只是引擎不用它 */
+  savepoints?: SavepointLocalStore;
 }
 
 export class TestDevice {
@@ -105,12 +111,12 @@ export class TestDevice {
       this.data = (options.data ?? {}) as Record<string, unknown>;
     }
     this.engine = createSyncEngine({
-      transport: this.transport,
+      transport: options.engineTransport ?? this.transport,
       identity: this.identity,
       host: this.host(),
       password: () => this.password,
       now: options.now,
-      savepoints: this.store,
+      savepoints: options.savepoints ?? this.store,
       duplicateOptions: { offsetMinutes: -480 },
       ...options.engine,
     });
