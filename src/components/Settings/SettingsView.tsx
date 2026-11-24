@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { isTestBuild } from '../../platform/buildInfo.ts';
+import { detectPlatform } from '../../platform/detect.ts';
 import { encryptData, decryptData } from '../../utils/crypto.ts';
 import { mergeIncomingData, stripCloudSecrets, isImportableData } from '../../shared/cloudSecrets.ts';
 import {
@@ -21,6 +22,14 @@ import {
 // catch 到的錯誤（TypeScript 裡是 unknown）讀 message：只改型別、不改值，和原本直接寫 err.message 一樣
 const errMessage = (err: unknown): string | undefined => (err as { message?: string }).message;
 
+// 手機版還沒做的功能（本機完整備份、雲端備份、雲端圖庫）：按鈕在手機上停用，並顯示這句說明。
+// 這些功能要用電腦版主程序（window.electronAPI），手機上按了原本會什麼都不發生。電腦版不受影響。
+const PhoneNotYetNote = () => (
+  <p className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs md:text-sm font-bold text-center">
+    手機版還不能用，之後的版本會加上。
+  </p>
+);
+
 // 鬧鐘小測試只有 Android 測試版用得到，要打開時才載入
 const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
 
@@ -29,6 +38,8 @@ const SettingsView = () => {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [testBuild, setTestBuild] = useState(false);
+  // 手機版還不能用的按鈕（見 PhoneNotYetNote）
+  const phoneNotYet = detectPlatform() === 'capacitor';
   const [showAlarmTest, setShowAlarmTest] = useState(false);
 
   useEffect(() => {
@@ -177,8 +188,12 @@ const SettingsView = () => {
         alert('匯入失敗：這個檔案不是 LifeSync 匯出的資料檔。目前的資料沒有變動。');
         return;
       }
-      // 瀏覽器模式不能拍快照，確認文字不能承諾會自動備份
-      if (!confirm(confirmJsonImportMessage(file.name, { canSnapshot: canSnapshot(window.electronAPI) }))) return;
+      // 瀏覽器模式、手機不能拍快照，確認文字不能承諾會自動備份
+      const confirmText = confirmJsonImportMessage(file.name, {
+        canSnapshot: canSnapshot(window.electronAPI),
+        device: phoneNotYet ? 'phone' : 'computer',
+      });
+      if (!confirm(confirmText)) return;
       // 覆蓋前先拍快照；失敗就不匯入
       const snapshot = await snapshotBeforeOverwrite(window.electronAPI, { reason: SNAPSHOT_REASONS.jsonImport, data });
       if (!snapshot.ok) {
@@ -355,7 +370,7 @@ const SettingsView = () => {
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8 text-sky-950">
           <button
-            disabled={isSyncing}
+            disabled={isSyncing || phoneNotYet}
             onClick={handleFullExport}
             className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-sky-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
           >
@@ -364,7 +379,7 @@ const SettingsView = () => {
             <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950">包含所有資料與圖庫圖片</p>
           </button>
           <button
-            disabled={isSyncing}
+            disabled={isSyncing || phoneNotYet}
             onClick={handleFullImport}
             className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-emerald-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
           >
@@ -373,6 +388,7 @@ const SettingsView = () => {
             <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950 text-sky-950">選擇之前匯出的備份資料夾來還原</p>
           </button>
         </div>
+        {phoneNotYet && <PhoneNotYetNote />}
         <div className="mt-6 md:mt-8 text-sky-950">
             <label className="text-[9px] md:text-[10px] font-black text-sky-300 hover:text-sky-500 cursor-pointer transition-colors text-sky-950">
                 進階：只匯入資料檔（.json，不含圖片）
@@ -662,15 +678,17 @@ const SettingsView = () => {
 
           {/* 雲端備份按鈕 */}
           <div className="pt-2 md:pt-4 space-y-4">
+            {phoneNotYet && <PhoneNotYetNote />}
             <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
               <button
+                disabled={phoneNotYet}
                 onClick={testCloudConnection}
-                className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-200 text-sky-700 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 shadow-sm text-sm text-sky-950"
+                className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-200 text-sky-700 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 shadow-sm text-sm text-sky-950 disabled:opacity-50"
               >
                 測試連線
               </button>
               <button
-                disabled={isSyncing}
+                disabled={isSyncing || phoneNotYet}
                 onClick={handleCloudUpload}
                 className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-700 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 text-sm text-sky-950"
               >
@@ -678,7 +696,7 @@ const SettingsView = () => {
                 上傳到雲端
               </button>
               <button
-                disabled={isSyncing}
+                disabled={isSyncing || phoneNotYet}
                 onClick={handleCloudDownload}
                 className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-600 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
               >
@@ -695,7 +713,7 @@ const SettingsView = () => {
                 </div>
                 <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
                     <button
-                        disabled={isSyncing}
+                        disabled={isSyncing || phoneNotYet}
                         onClick={handleSyncGallery}
                         className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-700 font-bold hover:bg-sky-100 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
                     >
@@ -703,7 +721,7 @@ const SettingsView = () => {
                         上傳圖庫
                     </button>
                     <button
-                        disabled={isSyncing}
+                        disabled={isSyncing || phoneNotYet}
                         onClick={handleRestoreGallery}
                         className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-emerald-400 text-emerald-600 font-bold hover:bg-emerald-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
                     >

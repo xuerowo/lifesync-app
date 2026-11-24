@@ -22,12 +22,18 @@ export type OverwriteSnapshot =
 type SnapshotApi = Partial<Pick<ElectronAPI, 'snapshotData'>> | null | undefined;
 
 const CLOUD_CONFIG_NOTE = '雲端設定（網址、帳號、密碼、主密碼）會保留這台電腦目前的，不會被換掉。';
+const PHONE_CLOUD_CONFIG_NOTE = '雲端設定（網址、帳號、密碼、主密碼）會保留這支手機目前的，不會被換掉。';
 
 const KEEP_NOTE = '覆蓋前會先自動把目前的資料備份一份（程式資料夾裡的 backups 資料夾），萬一按錯還救得回來。';
 
 // 瀏覽器模式沒辦法拍快照，確認文字不可以承諾會自動備份
 const NO_SNAPSHOT_NOTE =
   '注意：瀏覽器模式不會在覆蓋前自動備份目前的資料。想保留的話，請先自己把資料檔（lifesync-data.json）複製一份。';
+
+// 手機版還沒有覆蓋前的自動備份，也還不能匯出資料，覆蓋後就救不回來
+const PHONE_NO_SNAPSHOT_NOTE =
+  '注意：手機版目前不會在覆蓋前自動備份，也還不能把手機上的資料匯出保存，覆蓋之後就救不回來。' +
+  '確定手機上目前的資料都不需要了，再按「確定」。';
 
 /** 這個環境能不能在覆蓋前拍快照（桌面版可以；瀏覽器模式沒有 electronAPI.snapshotData，不行） */
 export const canSnapshot = (api: SnapshotApi): boolean => typeof api?.snapshotData === 'function';
@@ -48,15 +54,18 @@ export const CONFIRM_BACKUP_RESTORE =
 /**
  * 匯入單一 JSON 檔的確認文字。
  * options.canSnapshot：覆蓋前能不能自動拍快照（用 canSnapshot(window.electronAPI) 判斷）
+ * options.device：'phone' 時說「這支手機」，並提醒手機版沒有自動備份（不看 canSnapshot）
  */
 export const confirmJsonImportMessage = (
   fileName: string | null | undefined,
-  { canSnapshot: snapshotPossible = true }: { canSnapshot?: boolean } = {},
-): string =>
-  `確定要匯入${fileName ? `「${fileName}」` : '這個資料檔'}，取代這台電腦上目前的資料嗎？\n\n` +
-  '檔案裡有的項目（例如計畫、任務、完成紀錄、抽卡券、筆記）會整個換成檔案裡的內容。\n' +
-  CLOUD_CONFIG_NOTE + '\n\n' +
-  (snapshotPossible ? KEEP_NOTE : NO_SNAPSHOT_NOTE);
+  { canSnapshot: snapshotPossible = true, device = 'computer' }: { canSnapshot?: boolean; device?: 'computer' | 'phone' } = {},
+): string => {
+  const phone = device === 'phone';
+  return `確定要匯入${fileName ? `「${fileName}」` : '這個資料檔'}，取代${phone ? '這支手機' : '這台電腦'}上目前的資料嗎？\n\n` +
+    '檔案裡有的項目（例如計畫、任務、完成紀錄、抽卡券、筆記）會整個換成檔案裡的內容。\n' +
+    (phone ? PHONE_CLOUD_CONFIG_NOTE : CLOUD_CONFIG_NOTE) + '\n\n' +
+    (phone ? PHONE_NO_SNAPSHOT_NOTE : snapshotPossible ? KEEP_NOTE : NO_SNAPSHOT_NOTE);
+};
 
 /**
  * 請主程序拍快照。

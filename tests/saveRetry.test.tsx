@@ -102,6 +102,26 @@ describe('describeSaveError', () => {
   });
 });
 
+describe('describeSaveError（手機的說法）', () => {
+  it('手機上不說「硬碟」「關閉程式」', () => {
+    const normal = describeSaveError(toSaveFailure({ code: 'WRITE_FAILED', message: 'x' }, 1), 'phone')!;
+    const blocked = describeSaveError(toSaveFailure({ code: 'SAVE_BLOCKED', message: 'x' }, 1), 'phone')!;
+    for (const text of [normal, blocked]) {
+      const all = [text.title, ...text.lines].join('');
+      expect(all).not.toContain('硬碟');
+      expect(all).not.toContain('關閉程式');
+    }
+    expect(normal.title).toBe('最近的修改還沒有存到手機裡');
+    expect(blocked.lines.join('')).toContain('手機儲存空間');
+    expect(blocked.lines.join('')).toContain('把 App 關掉再打開');
+    expect(describeSaveError(toSaveFailure({ code: 'ENOSPC', message: 'x' }, 1), 'phone')!.lines[0]).toContain('手機儲存空間不足');
+  });
+
+  it('沒指定時照舊用電腦的說法', () => {
+    expect(describeSaveError(toSaveFailure({ code: 'EBUSY', message: 'x' }, 1))!.title).toBe('最近的修改還沒有存到硬碟');
+  });
+});
+
 describe('SaveErrorBanner', () => {
   it('沒有錯誤時什麼都不顯示', () => {
     expect(renderToStaticMarkup(<SaveErrorBanner saveError={null} onRetry={() => {}} />)).toBe('');
@@ -115,6 +135,14 @@ describe('SaveErrorBanner', () => {
     expect(html).toContain('EBUSY');
     expect(html).toContain('立即重試');
     expect(html).toContain('role="alert"');
+  });
+
+  it('device="phone" 時用手機的說法', () => {
+    const html = renderToStaticMarkup(
+      <SaveErrorBanner saveError={toSaveFailure({ code: 'WRITE_FAILED', message: 'x' }, 1)} onRetry={() => {}} device="phone" />,
+    );
+    expect(html).toContain('最近的修改還沒有存到手機裡');
+    expect(html).not.toContain('硬碟');
   });
 
   it('重試中按鈕停用', () => {

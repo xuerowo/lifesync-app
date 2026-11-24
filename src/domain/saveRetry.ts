@@ -84,8 +84,16 @@ export function toSaveFailure(error: unknown, failureCount: number, now: Date = 
   };
 }
 
+/** 用哪一種裝置的說法：電腦（電腦版、瀏覽器模式）或手機（Android App） */
+export type SaveErrorDevice = 'computer' | 'phone';
+
 /** 常見錯誤碼的白話原因 */
-function plainReason(code: string): string | null {
+function plainReason(code: string, device: SaveErrorDevice): string | null {
+  if (device === 'phone') {
+    if (code === 'ENOSPC') return '手機儲存空間不足。';
+    if (code === 'EPERM' || code === 'EACCES') return 'App 沒有寫入資料檔的權限。';
+    return null;
+  }
   if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
     return '資料檔被別的程式鎖住，或沒有寫入的權限（例如防毒軟體、雲端硬碟同步軟體正在處理它）。';
   }
@@ -101,25 +109,38 @@ const formatSeconds = (ms: number) => `${Math.round(ms / 1000)} 秒`;
 /**
  * 紅色提示的文字。
  * 沒有錯誤時回傳 null
+ * @param device 手機上不說「硬碟」「關閉程式」，改用手機的說法
  */
-export function describeSaveError(saveError: SaveFailure | null | undefined): SaveErrorText | null {
+export function describeSaveError(
+  saveError: SaveFailure | null | undefined,
+  device: SaveErrorDevice = 'computer',
+): SaveErrorText | null {
   if (!saveError) return null;
+  const phone = device === 'phone';
   if (saveError.blocked) {
     return {
       title: '存檔已暫停，最近的修改沒有存到',
-      lines: [
-        '程式沒有成功讀到硬碟上的資料檔，為了不蓋掉它，暫停了存檔。',
-        '請關閉程式再重新開啟；如果還是讀不出來，會出現讀檔失敗的畫面讓你處理。',
-      ],
+      lines: phone
+        ? [
+          'App 沒有成功讀到手機儲存空間裡的資料檔，為了不蓋掉它，暫停了存檔。',
+          '請把 App 關掉再打開；如果還是讀不出來，會出現讀檔失敗的畫面讓你處理。',
+        ]
+        : [
+          '程式沒有成功讀到硬碟上的資料檔，為了不蓋掉它，暫停了存檔。',
+          '請關閉程式再重新開啟；如果還是讀不出來，會出現讀檔失敗的畫面讓你處理。',
+        ],
       canRetry: false,
     };
   }
-  const reason = plainReason(saveError.code);
+  const reason = plainReason(saveError.code, device);
+  const retry = saveError.retryInMs ? `（約 ${formatSeconds(saveError.retryInMs)}後）` : '';
   return {
-    title: '最近的修改還沒有存到硬碟',
+    title: phone ? '最近的修改還沒有存到手機裡' : '最近的修改還沒有存到硬碟',
     lines: [
       reason ? `原因：${reason}` : '存檔時發生錯誤。',
-      `程式會自動再試${saveError.retryInMs ? `（約 ${formatSeconds(saveError.retryInMs)}後）` : ''}，存好之後這則提示會自己消失。存好之前，請先不要關閉程式。`,
+      phone
+        ? `App 會自動再試${retry}，存好之後這則提示會自己消失。存好之前，請先不要把 App 關掉或從「最近使用的 App」滑掉。`
+        : `程式會自動再試${retry}，存好之後這則提示會自己消失。存好之前，請先不要關閉程式。`,
     ],
     canRetry: true,
   };

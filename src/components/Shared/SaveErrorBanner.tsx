@@ -1,6 +1,7 @@
 import { AlertOctagon, RefreshCw } from 'lucide-react';
 import { describeSaveError } from '../../domain/saveRetry.ts';
-import type { SaveFailure } from '../../domain/saveRetry.ts';
+import type { SaveErrorDevice, SaveFailure } from '../../domain/saveRetry.ts';
+import { detectPlatform } from '../../platform/detect.ts';
 
 /**
  * 存檔失敗時固定在畫面最上方的紅色提示（不擋住操作）。存好之後由呼叫端拿掉。
@@ -12,10 +13,12 @@ interface SaveErrorBannerProps {
   isRetrying?: boolean;
   /** 「立即重試」 */
   onRetry: () => void;
+  /** 用哪種裝置的說法；沒給就看現在跑在哪裡（Android App 用手機的說法） */
+  device?: SaveErrorDevice;
 }
 
-const SaveErrorBanner = ({ saveError, isRetrying = false, onRetry }: SaveErrorBannerProps) => {
-  const text = describeSaveError(saveError);
+const SaveErrorBanner = ({ saveError, isRetrying = false, onRetry, device }: SaveErrorBannerProps) => {
+  const text = describeSaveError(saveError, device ?? (detectPlatform() === 'capacitor' ? 'phone' : 'computer'));
   // describeSaveError 在沒有 saveError 時一定回傳 null，多判斷 saveError 只是讓型別檢查知道下面讀得到 saveError.code
   if (!saveError || !text) return null;
   return (
