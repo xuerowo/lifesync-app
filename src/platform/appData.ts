@@ -2,7 +2,7 @@
 // 由這裡依環境（src/platform/detect.ts）決定實際怎麼做：
 // - electron：透過 window.electronAPI 交給主程序（electron/storage.ts）
 // - browser：呼叫 server.ts 的 /api/data
-// - capacitor：Android App，存在 App 自己的私有資料夾（src/platform/capacitorData.ts）
+// - capacitor：Android App，存在 App 自己的私有資料夾（src/platform/capacitorData.ts → phoneStorage.ts）
 // 電腦版、瀏覽器模式的做法和搬過來之前完全一樣。
 
 import { normalizeData } from '../shared/defaultData.ts';
@@ -116,7 +116,7 @@ export const createBrowserBackend = (fetchImpl: typeof fetch = (...args) => fetc
   },
 });
 
-// Android 版的做法只在手機上載入（另外打包成一個小檔），電腦版和瀏覽器模式不會讀到 @capacitor/filesystem
+// Android 版的做法只在手機上載入（另外打包成一個小檔），電腦版和瀏覽器模式不會讀到手機的檔案外掛
 let capacitorBackend: Promise<AppDataBackend> | null = null;
 const loadCapacitorBackend = (): Promise<AppDataBackend> => {
   capacitorBackend ??= import('./capacitorData.ts').then((m) => m.createCapacitorBackend());
