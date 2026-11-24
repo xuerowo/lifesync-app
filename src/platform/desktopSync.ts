@@ -519,8 +519,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
       return res.identity;
     },
-    rotate: async () => {
-      const res = await api.syncIdentityRotate();
+    rotate: async (requested) => {
+      const res = await api.syncIdentityRotate(requested);
       if (!res || res.ok !== true) throw identityError(res && res.ok === false ? res : { ok: false, code: 'IDENTITY_ERROR', error: '' });
       deviceId = res.identity.deviceId;
       return { identity: res.identity, previousDeviceId: res.previousDeviceId };
@@ -549,6 +549,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         if (!snap || !snap.success) return 'declined';
         if (screen !== request.basis) return 'stale';
       }
+      // 引擎要先做的事（換身分檔的代號等，A33）：失敗就不換上
+      if (request.beforeStart) await request.beforeStart();
       if (restoreAfterJoin === 'armed') restoreAfterJoin = request.kind === 'join' ? (request.basis as LifeSyncData) : null;
       const begun = SyncSession.start(request.content, request.meta, deps.sessionOptions);
       mode = { kind: 'active', session: begun.session };

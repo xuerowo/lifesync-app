@@ -232,6 +232,79 @@ describe('different data sets', () => {
     expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${c.deviceId}.lsync`, 'versions'].sort());
     await converge(a, c);
   }, T);
+
+  it('"use cloud" whose archive step fails changes nothing; a retry switches once, and choosing again never switches back', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    expect(await c.engine.sync()).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+    // C 這組也要有檔在雲端：C 先「用這台的」把 A 的移走，A 再上傳一次自己的（兩組都在雲端）
+    expectSynced(await c.engine.resolveDataSetConflict('useLocal'));
+    const aSet = a.session!.head.dataSetId;
+    const cSet = c.session!.head.dataSetId;
+    const oldA = a.deviceId;
+    fs.copyFileSync(
+      path.join(server.davDir, 'LifeSync', 'sync', 'versions', cloudFiles('LifeSync/sync/versions')[0]),
+      path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`),
+    );
+    expect(await a.engine.sync()).toMatchObject({ status: 'blocked', reason: 'differentDataSet' });
+
+    // A 選「用雲端的」，但移走 A 自己那組的檔時 DELETE 回 503：什麼都不換，身分檔的代號也不換
+    server.faults.add({ method: 'DELETE', path: `/LifeSync/sync/${oldA}.lsync`, times: 1, action: { type: 'status', status: 503 } });
+    const failed = await a.engine.resolveDataSetConflict('useCloud');
+    expect(failed).toMatchObject({ status: 'error', step: 'archive' });
+    expect(a.session!.head.dataSetId).toBe(aSet);
+    expect(a.deviceId).toBe(oldA);
+    expect(a.identity.value.deviceId).toBe(oldA);
+    expect(a.adopts.filter((r) => r.kind === 'join')).toHaveLength(0);
+    expect(cloudFiles('LifeSync/sync')).toContain(`${oldA}.lsync`);
+
+    // 再選一次：移好了才換上 C 那組、才換代號；A 原本那組記成放棄的
+    const switched = expectSynced(await a.engine.resolveDataSetConflict('useCloud'));
+    expect(switched.started).toBe('join');
+    expect(a.session!.head.dataSetId).toBe(cSet);
+    expect(a.deviceId).not.toBe(oldA);
+    expect(a.identity.value.deviceId).toBe(a.deviceId);
+    expect(a.identity.value.abandonedDataSets).toEqual([aSet]);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${a.deviceId}.lsync`, `${c.deviceId}.lsync`, 'versions'].sort());
+
+    // 雲端又出現 A 舊那組的檔（例如沒清掉的、第三台還在用舊那組）：不擋同步、不合併；再按「用雲端的」也不會換回去
+    fs.copyFileSync(
+      path.join(server.davDir, 'LifeSync', 'sync', 'versions', cloudFiles('LifeSync/sync/versions').find((n) => n.startsWith(oldA))!),
+      path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`),
+    );
+    expectSynced(await a.engine.sync());
+    const again = expectSynced(await a.engine.resolveDataSetConflict('useCloud'));
+    expect(again.started).toBeUndefined();
+    expect(a.session!.head.dataSetId).toBe(cSet);
+    expect(cloudFiles('LifeSync/sync')).toContain(`${c.deviceId}.lsync`);
+    // （C 沒有放棄過 A 舊那組，看到它一樣會擋下讓用戶選；這裡先清掉再比較兩台）
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync', `${oldA}.lsync`));
+    await converge(a, c);
+  }, T);
+
+  it('archiving does not trust COPY "already exists" (412): it copies under another name and checks the copy before deleting', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    const original = readCloud(`LifeSync/sync/${a.deviceId}.lsync`);
+    server.faults.add({ method: 'COPY', times: 1, action: { type: 'status', status: 412 } });
+    expectSynced(await c.engine.resolveDataSetConflict('useLocal'));
+    const versions = cloudFiles('LifeSync/sync/versions').filter((n) => n.startsWith(a.deviceId));
+    expect(versions).toHaveLength(1);
+    expect(readCloud(`LifeSync/sync/versions/${versions[0]}`).equals(original)).toBe(true);
+    expect(cloudFiles('LifeSync/sync')).not.toContain(`${a.deviceId}.lsync`);
+  }, T);
+
+  it('archiving keeps the original when no verified copy could be made', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const c = convertedElsewhere(smallData(3));
+    server.faults.add({ method: 'COPY', action: { type: 'status', status: 412 } });
+    const outcome = await c.engine.resolveDataSetConflict('useLocal');
+    expect(outcome).toMatchObject({ status: 'error', step: 'archive', code: 'ARCHIVE_UNVERIFIED' });
+    expect(cloudFiles('LifeSync/sync')).toContain(`${a.deviceId}.lsync`);
+  }, T);
 });
 
 describe('identity copies (A4)', () => {

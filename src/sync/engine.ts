@@ -35,6 +35,7 @@
 // 純 TypeScript，手機和電腦共用。
 
 import type { SyncEntry, SyncTransport } from '../platform/syncTransport.ts';
+import { MAX_ABANDONED_DATA_SETS } from '../shared/syncIdentity.ts';
 import type { SyncDeviceIdentity, SyncIdentityPatch } from '../shared/syncIdentity.ts';
 import type { ApplySyncResult } from './applySync.ts';
 import { deepEqual } from './canonical.ts';
@@ -70,6 +71,7 @@ import { createClock } from './hlc.ts';
 import { withLocalOnly } from './index.ts';
 import { joinCloudDocs } from './merge.ts';
 import { parseSharedMeta, toSharedMeta } from './metaIo.ts';
+import { newDeviceId } from './model.ts';
 import type { CloudDoc, DataSetId, DeviceId, SyncMetaLocal } from './model.ts';
 import {
   detectAbsurdClock,
@@ -103,8 +105,8 @@ type MaybePromise<T> = T | Promise<T>;
 export interface EngineIdentity {
   get(): MaybePromise<SyncDeviceIdentity>;
   update(patch: SyncIdentityPatch): MaybePromise<unknown>;
-  /** 換新的裝置代號並寫進身分檔（lastUploadedHash 清掉）；回傳新的身分 */
-  rotate(): MaybePromise<{ identity: SyncDeviceIdentity; previousDeviceId: string }>;
+  /** 換新的裝置代號並寫進身分檔（lastUploadedHash 清掉）；deviceId：要換成的代號（不給就隨機產生）。回傳新的身分 */
+  rotate(deviceId?: DeviceId): MaybePromise<{ identity: SyncDeviceIdentity; previousDeviceId: string }>;
 }
 
 /** 這台目前的狀態 */
@@ -128,6 +130,11 @@ export interface AdoptRequest {
   basis: object;
   /** 轉換時舊資料的檢查結果 */
   report?: LegacyReport;
+  /**
+   * 呼叫端確定要換上（不是 stale、快照也拍好了）之後、SyncSession.start 和存檔之前要先呼叫（失敗就不換，把錯誤丟出來）：
+   * 引擎在這裡把新的裝置代號寫進身分檔（A33），所以沒換上時身分檔不會先換掉
+   */
+  beforeStart?: () => Promise<void>;
 }
 
 export interface SyncEngineHost {
@@ -767,7 +774,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     if (startState.kind !== 'active') return { status: 'blocked', reason: 'localUnavailable', notices, stats };
     let session = startState.session;
     const dataSetId = session.head.dataSetId;
-    const files = await fetchDeviceFiles(items, stats);
+    // 這台以前放棄的組留下的檔（選「用雲端的」時沒清掉的）：不合併、也不當成另一組資料
+    const abandoned = await abandonedSetsOf(dataSetId);
+    const files = (await fetchDeviceFiles(items, stats)).filter((f) => !(f.file.header && abandoned.has(f.file.header.dataSetId)));
     const password = await options.password();
 
     // 另一組資料：整次擋下（不上傳，免得雲端變成兩組混在一起），等用戶選
@@ -910,22 +919,84 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
   // ── 另一組資料：用戶的選擇 ──
 
-  /** 雲端上不屬於 keep 這組的裝置檔：先複製一份到 versions/（留著舊版），再刪掉 */
+  /** 身分檔記的「這台放棄的組」（不含目前這組）；讀不到時當成沒有 */
+  async function abandonedSetsOf(current: DataSetId): Promise<Set<DataSetId>> {
+    try {
+      const list = (await identity.get()).abandonedDataSets ?? [];
+      return new Set(list.filter((s) => s !== current));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /** 下載一個檔的雜湊；不存在時回 null */
+  async function hashOf(path: string): Promise<string | null> {
+    try {
+      return await sha256Hex((await transport.get(path)).data);
+    } catch (error) {
+      if (codeOf(error) === 'NOT_FOUND') return null;
+      throw error;
+    }
+  }
+
+  /**
+   * 把一個裝置檔複製到 versions/，確認複製出來的和原檔一模一樣才回 true（呼叫端這時才可以刪原檔）；
+   * 原檔已經不在時回 false（不必刪）。伺服器端複製（COPY）遇到同名的檔（PRECONDITION_FAILED）換個名字再試，
+   * 不當成成功；不支援 COPY 時重新下載原檔再上傳（不用之前快取的內容，那可能已經舊了）。
+   */
+  async function archiveFile(from: string, deviceId: DeviceId, versionNames: string[]): Promise<boolean> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const name = nextVersionFileName(deviceId, new Date(now()), versionNames);
+      versionNames.push(name);
+      const to = versionFilePath(name);
+      let copied = false;
+      if (support.copy !== false) {
+        try {
+          await transport.copy(from, to, { overwrite: false });
+          support.copy = true;
+          copied = true;
+        } catch (error) {
+          const code = codeOf(error);
+          if (code === 'NOT_FOUND') return false;
+          if (code === 'PRECONDITION_FAILED') continue;
+          if (code !== 'UNSUPPORTED_METHOD') throw error;
+          support.copy = false;
+        }
+      }
+      if (!copied) {
+        let fresh: Uint8Array;
+        try {
+          fresh = (await transport.get(from)).data;
+        } catch (error) {
+          if (codeOf(error) === 'NOT_FOUND') return false;
+          throw error;
+        }
+        await transport.put(to, fresh);
+      }
+      // 確認：複製出來的和原檔現在的內容一樣（期間原檔被別台換掉的話，換個名字再存一次）
+      const source = await hashOf(from);
+      if (source === null) return false;
+      if ((await hashOf(to)) === source) return true;
+    }
+    throw Object.assign(new Error(`could not archive ${from} into versions/ (the copy never matched the original)`), { code: 'ARCHIVE_UNVERIFIED' });
+  }
+
+  /** 雲端上不屬於 keep 這組的裝置檔：先複製一份到 versions/（確認複製好了），再刪掉 */
   async function archiveOtherSets(keep: DataSetId, stats: SyncStats, notices: SyncNotice[]): Promise<void> {
     const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
     const versionNames = await step('listVersions', async () => (await listOrCreate(VERSIONS_DIR)).map((e) => e.name));
     for (const f of files) {
       if (!f.file.header || f.file.header.dataSetId === keep) continue;
-      const name = nextVersionFileName(f.deviceId, new Date(now()), versionNames);
-      await step('archive', () => copyFile(f.entry.path, versionFilePath(name), f.file.bytes));
-      versionNames.push(name);
-      await step('archive', async () => {
-        try {
-          await transport.delete(f.entry.path);
-        } catch (error) {
-          if (codeOf(error) !== 'NOT_FOUND') throw error;
-        }
-      });
+      const present = await step('archive', () => archiveFile(f.entry.path, f.deviceId, versionNames));
+      if (present) {
+        await step('archive', async () => {
+          try {
+            await transport.delete(f.entry.path);
+          } catch (error) {
+            if (codeOf(error) !== 'NOT_FOUND') throw error;
+          }
+        });
+      }
       cache.delete(f.entry.path);
     }
   }
@@ -943,8 +1014,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         await archiveOtherSets(mySet, stats, notices);
         return { status: 'synced', changed: false, notices, stats };
       }
+      // 這台以前放棄的組留下的檔不算「雲端那組」（只是沒清掉的舊檔）
+      const abandoned = await abandonedSetsOf(mySet);
       const files = await fetchDeviceFiles(await listSyncDir(notices), stats);
-      const others = files.filter((f) => f.file.header && f.file.header.dataSetId !== mySet);
+      const others = files.filter((f) => f.file.header && f.file.header.dataSetId !== mySet && !abandoned.has(f.file.header.dataSetId));
       if (others.length === 0) return { status: 'synced', changed: false, notices, stats };
       const blocked = await checkJoinable(others, notices);
       if (blocked) return { status: 'blocked', reason: blocked, notices, stats };
@@ -958,17 +1031,31 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         }
         docs.push(doc);
       }
-      // 換一組資料＝新的裝置代號（舊的代號屬於舊那組）
-      const deviceId = (await identity.rotate()).identity.deviceId;
+      // 換一組資料＝新的裝置代號（舊的代號屬於舊那組）。代號先決定好，真的換上時才寫進身分檔
+      const taken = new Set<DeviceId>([
+        local.session.deviceId,
+        ...(local.session.head.retired ?? []),
+        ...docs.flatMap((d) => [d[SYNC_META_KEY].deviceId, ...(d[SYNC_META_KEY].retired ?? [])]),
+      ]);
+      let deviceId = newDeviceId();
+      for (let i = 0; i < 8 && taken.has(deviceId); i++) deviceId = newDeviceId();
       const boot = bootstrapFromCloud(docs, deviceId, { join: joinCloudDocs, now });
+      // 先把這台原本那組（和其他不是雲端那組）的檔移到 versions/，確定移好了才換：
+      // 移到一半失敗就整個不換，下次再選一次也一樣安全；換好之後雲端上不會留著舊組的檔
+      await archiveOtherSets(boot.meta.dataSetId, stats, notices);
       const adopted = await host.adopt({
         kind: 'join',
         content: withLocalOnly(boot.content as unknown as Record<string, unknown>, local.data as Record<string, unknown>),
         meta: boot.meta,
         basis: local.data,
+        beforeStart: async () => {
+          // 記下放棄的這組（萬一雲端還有它的檔，不會被當成「雲端那組」再換回去），再換代號（A33：先寫身分檔才寫資料檔）
+          const kept = [...abandoned].filter((s) => s !== mySet && s !== boot.meta.dataSetId);
+          await identity.update({ abandonedDataSets: [...kept, mySet].slice(-MAX_ABANDONED_DATA_SETS) });
+          await identity.rotate(deviceId);
+        },
       });
       if (adopted !== 'adopted') return { status: 'blocked', reason: adopted === 'declined' ? 'adoptDeclined' : 'busy', notices, stats };
-      await archiveOtherSets(boot.meta.dataSetId, stats, notices);
       return { status: 'synced', started: 'join', changed: true, notices, stats };
     } catch (error) {
       const e = error instanceof StepError ? error : new StepError('resolve', error);
