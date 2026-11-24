@@ -403,6 +403,17 @@ describe('faults at each step, then retry converges', () => {
     expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'hidden-note')).toBe(true);
   }, T);
 
+  it('a device file removed between the listing and the download is skipped', async () => {
+    const [a, b] = await pair();
+    b.edit(addNote('gone', '會不見的'));
+    expectSynced(await b.engine.sync());
+    server.faults.add({ method: 'GET', path: `/LifeSync/sync/${b.deviceId}.lsync`, times: 1, action: { type: 'status', status: 404 } });
+    const outcome = expectSynced(await a.engine.sync());
+    expect(outcome.stats.merged).toBe(0);
+    await converge(a, b);
+    expect((a.data as unknown as LifeSyncData).notes.some((n) => n.id === 'gone')).toBe(true);
+  }, T);
+
   it('download cut mid-body, and slow responses', async () => {
     const [a, b] = await pair();
     b.edit(addTickets(4));

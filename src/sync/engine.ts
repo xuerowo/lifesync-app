@@ -523,7 +523,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       if (entry.isDir) continue;
       const parsed = parseSyncDirName(entry.name);
       if (!parsed || parsed.kind !== 'device') continue;
-      const file = await step('get', () => fetchFile(entry, stats));
+      let file: CachedFile;
+      try {
+        file = await fetchFile(entry, stats);
+      } catch (error) {
+        // 列出之後才被刪掉（例如另一台選了「用這台的」把它移到 versions/）：當成不在
+        if (codeOf(error) === 'NOT_FOUND') {
+          cache.delete(entry.path);
+          continue;
+        }
+        throw new StepError('get', error);
+      }
       out.push({ entry, deviceId: parsed.deviceId, file });
     }
     return out;
