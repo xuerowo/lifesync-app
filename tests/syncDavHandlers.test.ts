@@ -456,8 +456,11 @@ describe('連線對象', () => {
           ]) {
             expect([status, location, (await errorOf(call())).code]).toEqual([status, location, 'REDIRECT']);
           }
-          // 只有轉址前那一站
-          expect(requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+          // 只有轉址前那一站。前面建資料夾時的 PROPFIND /LifeSync/sync/ 在整套測試很忙時可能晚一點才記進紀錄，
+          // 和這次要驗的轉址無關，先排除
+          expect(requests
+            .map((line) => line.split(' ').slice(0, 2).join(' '))
+            .filter((line) => line !== 'PROPFIND /LifeSync/sync/')).toEqual([
             'GET /LifeSync/sync/a', 'PUT /LifeSync/sync/a', 'DELETE /LifeSync/sync/a', 'PROPFIND /LifeSync/sync/a',
           ]);
         }
