@@ -572,11 +572,19 @@ describe('整份還原：要先同步成功，而且整筆重新寫一次', () =
     expectSynced(await a.sync.syncNow());
     const created = await a.sync.createSavepoint({ name: 'S' });
     expect(created?.status).toBe('created');
-    const b = makeDevice(fakeDesktop());
+    const b = switchableDevice(fakeDesktop());
     await b.sync.load();
     expectSynced(await b.sync.syncNow());
     await edit(b, renameTask(0, 'v2'));
     expectSynced(await b.sync.syncNow());
+
+    // B 讀回 A 建的存檔點（只在雲端，要下載）：連不上時也是同一句白話的說明，不是技術錯誤
+    const remotePoint = (await b.sync.listRestorePoints())!.points.find((p) => p.type === 'savepoint' && p.kind === 'manual')!;
+    b.setOffline(true);
+    const refusedOnB = await b.sync.restorePoint(remotePoint);
+    expect(refusedOnB).toEqual({ ok: false, error: RESTORE_NEEDS_SYNC_MESSAGE, code: RESTORE_NEEDS_SYNC });
+    expect(b.fake.calls).not.toContain('snapshot:before-savepoint-restore');
+    b.setOffline(false);
 
     const point = (await a.sync.listRestorePoints())!.points.find((p) => p.type === 'savepoint' && p.kind === 'manual')!;
     a.setOffline(true);

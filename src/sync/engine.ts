@@ -1460,8 +1460,15 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   }
 
   async function restoreFrom(point: RestorePoint): Promise<RestoreResult> {
-    // 先讀出要還原的內容（讀不到就不必建「還原前」存檔點）
-    const content = await lock(() => loadRestoreContent(point));
+    // 先讀出要還原的內容（讀不到就不必建「還原前」存檔點）。
+    // 只在雲端的（另一台建的存檔點、舊版）連不上時下載失敗：和「還原前同步失敗」一樣給白話的說明
+    let content: unknown;
+    try {
+      content = await lock(() => loadRestoreContent(point));
+    } catch (error) {
+      if (NETWORK_CODES.has(codeOf(error))) throw Object.assign(new Error(RESTORE_NEEDS_SYNC_MESSAGE), { code: RESTORE_NEEDS_SYNC });
+      throw error;
+    }
     if (host.getLocal().kind !== 'active') throw Object.assign(new Error('新同步還沒開始，先不還原'), { code: 'SYNC_NOT_ACTIVE' });
     // 整份還原一定要先和雲端同步成功：沒看到另一台最新的修改就還原，那些修改之後會贏過還原（第 6 節）
     const synced = await sync();
