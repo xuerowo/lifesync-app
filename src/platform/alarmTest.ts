@@ -137,7 +137,8 @@ export const exitReasonText = (exit: Pick<AlarmExitInfo, 'reason' | 'description
   }
 };
 
-export type RunOutcome = 'waiting' | 'ok' | 'late' | 'missed' | 'cancelled' | 'overdue';
+/** silent：時間到了，但鈴聲通知沒出現或被設成不出聲 */
+export type RunOutcome = 'waiting' | 'ok' | 'late' | 'silent' | 'missed' | 'cancelled' | 'overdue';
 
 export interface RunView {
   runId: string;
@@ -161,6 +162,22 @@ export const describeRun = (run: AlarmRun, nowMs: number): RunView => {
   const delay = ringDelaySeconds(run);
 
   if (delay != null && run.firedAtMs != null) {
+    const firedText = `${scheduled} → 實際 ${formatWhen(run.firedAtMs, nowMs)}`;
+    const late = delay > ON_TIME_SECONDS;
+    const timeText = late ? `時間到了（${delayText(delay)}）` : '時間準時到了';
+    if (run.lostFate === 'NOT_DELIVERED') details.push('檢查時還沒響，系統晚了很久才讓 LifeSync 響鈴');
+    // 鈴聲通知沒出現（沒有通知權限、通知或鈴聲被關掉）：時間雖然到了，但其實沒響
+    if (run.notificationShown === false) {
+      details.push(run.notificationsEnabled === false
+        ? 'LifeSync 的通知被關掉了，請到上面「先確認這幾項」把通知打開。'
+        : '請檢查通知權限，還有「專注計時鈴聲」這類通知有沒有被關掉。');
+      return { runId: run.runId, kindLabel, outcome: 'silent', headline: `${firedText}，${timeText}，但鈴聲通知沒有出現`, details };
+    }
+    // 頻道被調成「不出聲」（重要性低於預設）
+    if (run.alarmChannelImportance != null && run.alarmChannelImportance < CHANNEL_IMPORTANCE_SOUND) {
+      details.push('「專注計時鈴聲」這類通知被設成不出聲，請到通知設定把它的聲音打開。');
+      return { runId: run.runId, kindLabel, outcome: 'silent', headline: `${firedText}，${timeText}，但鈴聲被設成不出聲`, details };
+    }
     if (run.ringStoppedAtMs != null) {
       const rang = Math.max(0, Math.round((run.ringStoppedAtMs - run.firedAtMs) / 1000));
       const by = run.ringStoppedBy ? `（${STOPPED_BY_TEXT[run.ringStoppedBy]}）` : '';
@@ -168,21 +185,11 @@ export const describeRun = (run: AlarmRun, nowMs: number): RunView => {
     } else {
       details.push('鈴聲還沒停，或 App 沒記到怎麼停的');
     }
-    return {
-      runId: run.runId,
-      kindLabel,
-      outcome: delay > ON_TIME_SECONDS ? 'late' : 'ok',
-      headline: `${scheduled} → 實際 ${formatWhen(run.firedAtMs, nowMs)}，${delayText(delay)}`,
-      details,
-    };
+    return { runId: run.runId, kindLabel, outcome: late ? 'late' : 'ok', headline: `${firedText}，${delayText(delay)}`, details };
   }
 
   if (run.lostDetectedAtMs != null) {
-    details.push(
-      run.lostFate === 'LOST_REBOOT'
-        ? '手機重新開機過，鬧鐘被系統清掉了'
-        : 'App 被「強制停止」，鬧鐘被系統取消了',
-    );
+    details.push(lostText(run.lostFate, run.lostConfirmedByExitReason));
     if (run.lostStoppedAtMs != null) {
       const source = run.lostStoppedAtSource === 'SHUTDOWN_BROADCAST' ? '關機'
         : run.lostStoppedAtSource === 'EXIT_INFO' ? '被停止'
@@ -190,7 +197,8 @@ export const describeRun = (run: AlarmRun, nowMs: number): RunView => {
       details.push(`估計是 ${formatWhen(run.lostStoppedAtMs, nowMs)} 停掉的（用${source}的時間）`);
     }
     if (run.lostExit) details.push(`系統記的原因：${exitReasonText(run.lostExit)}`);
-    details.push(`${formatWhen(run.lostDetectedAtMs, nowMs)} 打開 App 時發現的`);
+    if (run.lostFate === 'NOT_DELIVERED') details.push('可以照下面「小米手機的三項設定」設定好，再試一次。');
+    details.push(`${formatWhen(run.lostDetectedAtMs, nowMs)} 檢查時發現的`);
     return { runId: run.runId, kindLabel, outcome: 'missed', headline: `${scheduled} → 沒有響`, details };
   }
 
@@ -200,16 +208,31 @@ export const describeRun = (run: AlarmRun, nowMs: number): RunView => {
   }
 
   if (nowMs > run.triggerAtMs + OVERDUE_GRACE_MS) {
-    details.push('鬧鐘還排著，但時間已經過了。可以截圖給我。');
+    details.push('時間已經過了，還沒收到鬧鐘。可以截圖下來，回報給開發者。');
     return { runId: run.runId, kindLabel, outcome: 'overdue', headline: `${scheduled} → 時間過了還沒響`, details };
   }
   return { runId: run.runId, kindLabel, outcome: 'waiting', headline: `${scheduled} → 等待中`, details };
 };
 
+/** 通知頻道的重要性至少要這麼高才會出聲（Android 的 IMPORTANCE_DEFAULT） */
+export const CHANNEL_IMPORTANCE_SOUND = 3;
+
+/** 鬧鐘沒響的原因，用白話說；強制停止只有在系統的結束紀錄也這麼說時才說死 */
+export const lostText = (fate: AlarmRun['lostFate'], confirmedForceStop: boolean | undefined): string => {
+  switch (fate) {
+    case 'LOST_REBOOT': return '手機重新開機過，鬧鐘被系統清掉了';
+    case 'NOT_DELIVERED': return '時間到了，但系統沒有讓 LifeSync 響鈴（可能被手機的背景限制擋下）';
+    default:
+      return confirmedForceStop
+        ? 'App 被「強制停止」，鬧鐘被系統取消了'
+        : '鬧鐘被系統取消了（通常是 App 被強制停止，或被手機的清理功能停掉）';
+  }
+};
+
 export interface LaunchView {
   headline: string;
   details: string[];
-  /** 這次打開有發現問題（鬧鐘被取消、重開機） */
+  /** 這次打開有發現問題（鬧鐘沒響） */
   warning: boolean;
 }
 
@@ -225,11 +248,9 @@ export const describeLaunch = (launch: AlarmLaunch, nowMs: number): LaunchView =
       details.push('測試的鬧鐘已經響過');
       break;
     case 'LOST_REBOOT':
-      details.push('手機重新開機過，測試的鬧鐘被系統清掉了');
-      warning = true;
-      break;
     case 'LOST_FORCE_STOP':
-      details.push('測試的鬧鐘被系統取消了（App 被強制停止）');
+    case 'NOT_DELIVERED':
+      details.push(`測試的鬧鐘沒有響：${lostText(launch.fate, launch.confirmedByExitReason)}`);
       warning = true;
       break;
     default:
@@ -254,7 +275,7 @@ export type LogEntry =
  * 鬧鐘被清掉的那一次不列：那筆測試紀錄本身已經寫了「幾點打開 App 時發現的」。什麼都沒發生的打開也不列。
  */
 export const launchWorthShowing = (launch: AlarmLaunch): boolean => {
-  if (launch.fate === 'LOST_REBOOT' || launch.fate === 'LOST_FORCE_STOP') return false;
+  if (launch.fate === 'LOST_REBOOT' || launch.fate === 'LOST_FORCE_STOP' || launch.fate === 'NOT_DELIVERED') return false;
   if (launch.fate === 'STILL_SCHEDULED' || launch.exit) return true;
   return launch.previousBootCount != null && launch.bootCount != null && launch.previousBootCount !== launch.bootCount;
 };

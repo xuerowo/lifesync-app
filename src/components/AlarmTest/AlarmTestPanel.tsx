@@ -200,7 +200,7 @@ const AlarmTestPanel: React.FC = () => {
               <div>
                 <div className="font-black text-lg">{formatClock(active.triggerAtMs)} 會響</div>
                 <div className="text-sm">
-                  {active.triggerAtMs > nowMs ? `還有 ${formatRemaining(active.triggerAtMs - nowMs)}` : '時間到了，應該在響'}
+                  {active.triggerAtMs > nowMs ? `還有 ${formatRemaining(active.triggerAtMs - nowMs)}` : '時間到了，正在等鈴聲（過一分鐘還沒響，下面的紀錄會寫出來）'}
                   {activeKind ? `（測試「${activeKind.label}」）` : ''}
                 </div>
               </div>
@@ -211,7 +211,7 @@ const AlarmTestPanel: React.FC = () => {
               </ol>
             )}
             <p className={note}>時間到了沒響？等 1 分鐘後打開 LifeSync，回到這一頁，紀錄會寫出鬧鐘是不是被系統取消了。</p>
-            <p className={note}>響的時候也請留意：鈴聲會不會一直響到你按「停止鈴聲」？把通知列拉下來時，鈴聲有沒有自己停掉？可以記下來告訴我。</p>
+            <p className={note}>響的時候也請留意：鈴聲會不會一直響到你按「停止鈴聲」？把通知列拉下來時，鈴聲有沒有自己停掉？可以記下來，回報給開發者。</p>
             <button className={button} disabled={busy} onClick={cancelTest}><X className="w-4 h-4" /> 取消這次測試</button>
           </>
         ) : (
@@ -274,12 +274,12 @@ const AlarmTestPanel: React.FC = () => {
             <li key={`run-${entry.run.runId}`} className="rounded-2xl bg-white p-3 border border-sky-100">
               <div className="flex items-center gap-2 text-sm font-black text-sky-900">
                 {entry.run.outcome === 'ok' && <BellRing className="w-4 h-4 text-emerald-500 shrink-0" />}
-                {(entry.run.outcome === 'late' || entry.run.outcome === 'missed' || entry.run.outcome === 'overdue')
+                {(entry.run.outcome === 'late' || entry.run.outcome === 'silent' || entry.run.outcome === 'missed' || entry.run.outcome === 'overdue')
                   && <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />}
                 {(entry.run.outcome === 'waiting' || entry.run.outcome === 'cancelled') && <AlarmClock className="w-4 h-4 text-sky-400 shrink-0" />}
                 測試「{entry.run.kindLabel}」
               </div>
-              <div className={`text-sm mt-1 ${entry.run.outcome === 'missed' || entry.run.outcome === 'late' || entry.run.outcome === 'overdue' ? 'text-rose-600 font-bold' : 'text-sky-900'}`}>
+              <div className={`text-sm mt-1 ${entry.run.outcome === 'missed' || entry.run.outcome === 'late' || entry.run.outcome === 'silent' || entry.run.outcome === 'overdue' ? 'text-rose-600 font-bold' : 'text-sky-900'}`}>
                 {entry.run.headline}
               </div>
               {entry.run.details.map(d => <div key={d} className="text-xs text-sky-700 mt-0.5">{d}</div>)}

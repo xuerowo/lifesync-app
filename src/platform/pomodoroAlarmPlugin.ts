@@ -5,8 +5,9 @@
 // - 計時中通知列有一則系統自己倒數的通知；時間到發一則鬧鐘通知，鈴聲和震動一直重複，
 //   直到按通知上的「停止鈴聲」、滑掉它、點它打開 App，或呼叫 stopRinging／cancel。
 // - 同一時間只有一個鬧鐘；排新的會取代舊的。
-// - App 每次打開時，外掛檢查上次排的鬧鐘還在不在：重開機、強制停止都會清掉 App 的鬧鐘，
-//   檢查結果在 getState() 的 launches[0]，被清掉的那一筆 run 會有 lost* 欄位。
+// - App 每次打開時（和每次 getState），外掛檢查排著的鬧鐘後來怎麼了：重開機、強制停止都會清掉 App 的鬧鐘；
+//   時間過了卻一直沒送到（被手機的背景限制擋下）也算沒響。打開時的結果在 getState() 的 launches[0]，
+//   沒響的那一筆 run 會有 lost* 欄位。
 // - 失敗時 Promise 會 reject，錯誤物件的 code 是 PomodoroAlarmErrorCode。
 // 階段 0 只有設定頁的「鬧鐘小測試」（測試版）在用；階段 4 接到真正的專注計時。
 import { registerPlugin } from '@capacitor/core';
@@ -69,8 +70,11 @@ export interface ScheduleResult {
 /** 怎麼停掉鈴聲的：通知上的按鈕、滑掉通知、點通知打開 App、App 呼叫 stopRinging／cancel／排新的 */
 export type RingStoppedBy = 'notification_button' | 'notification_swipe' | 'notification_tap' | 'app';
 
-/** 打開 App 時判斷的鬧鐘狀態 */
-export type AlarmFate = 'STILL_SCHEDULED' | 'FIRED' | 'LOST_REBOOT' | 'LOST_FORCE_STOP';
+/**
+ * 打開 App（或 getState）時判斷的鬧鐘狀態。NOT_DELIVERED：時間過了一分鐘以上，鬧鐘也還在，但一直沒收到觸發
+ * （系統沒把它送到 App，例如被手機的背景限制擋下）。
+ */
+export type AlarmFate = 'STILL_SCHEDULED' | 'FIRED' | 'NOT_DELIVERED' | 'LOST_REBOOT' | 'LOST_FORCE_STOP';
 
 /** 估計的停止時間是從哪裡來的：關機廣播、系統的結束紀錄、最後一次確定還在跑、排定的時間（什麼都沒有時） */
 export type StopTimeSource = 'SHUTDOWN_BROADCAST' | 'EXIT_INFO' | 'LAST_SEEN' | 'SCHEDULED_AT';
@@ -100,18 +104,25 @@ export interface AlarmRun {
   /** 實際響的時間 */
   firedAtMs?: number;
   firedBootCount?: number;
+  /** 響的時候（約 1.5 秒後查）鈴聲通知有沒有真的出現；沒有通知權限、通知被關掉時是 false */
+  notificationShown?: boolean;
+  /** 響的時候整個 App 的通知有沒有開 */
+  notificationsEnabled?: boolean;
+  /** 響的時候鈴聲頻道的重要性（3 以上才會出聲） */
+  alarmChannelImportance?: number;
   ringStoppedAtMs?: number;
   ringStoppedBy?: RingStoppedBy;
   /** App 取消（cancel）或被新的鬧鐘取代（replaced） */
   cancelledAtMs?: number;
   cancelledBy?: 'app' | 'replaced';
-  /** 打開 App 時發現鬧鐘被系統清掉了 */
+  /** 檢查時（打開 App、getState）發現鬧鐘沒響：被系統清掉了，或時間過了卻沒送到 */
   lostDetectedAtMs?: number;
-  lostFate?: 'LOST_REBOOT' | 'LOST_FORCE_STOP';
+  lostFate?: 'NOT_DELIVERED' | 'LOST_REBOOT' | 'LOST_FORCE_STOP';
   lostStoppedAtMs?: number;
   lostStoppedAtSource?: StopTimeSource;
   /** 系統的結束紀錄也說是強制停止 */
   lostConfirmedByExitReason?: boolean;
+  /** 估計停止時間用的那筆結束紀錄（只有用它算時間時才有） */
   lostExit?: AlarmExitInfo;
 }
 
@@ -132,6 +143,8 @@ export interface AlarmLaunch {
   fate?: AlarmFate;
   stoppedAtMs?: number;
   stoppedAtSource?: StopTimeSource;
+  /** fate 是 LOST_FORCE_STOP 時：系統的結束紀錄也說是強制停止 */
+  confirmedByExitReason?: boolean;
 }
 
 export interface PomodoroAlarmState {

@@ -168,6 +168,8 @@ class PomodoroAlarmPlugin : Plugin() {
 
     @PluginMethod
     fun getState(call: PluginCall) {
+        // 畫面開著等的時候，時間過了卻沒送到的鬧鐘也要及時整理（不用等下次打開 App）
+        reconcileActive(System.currentTimeMillis(), AlarmScheduler.recentExits(context, 1).firstOrNull())
         val result = JSObject()
         result.put("nowMs", System.currentTimeMillis())
         result.put("bootCount", AlarmScheduler.bootCount(context))
@@ -318,12 +320,16 @@ class PomodoroAlarmPlugin : Plugin() {
 
     private fun optString(call: PluginCall, key: String): String? = (call.data.opt(key) as? String)?.takeIf { it.isNotEmpty() }
 
-    /** 停掉鈴聲；回傳原本是不是在響。記到最近一筆響過、還沒停的紀錄上（stoppedBy = app） */
+    /**
+     * 停掉鈴聲；回傳原本是不是在響。真的在響時才記到最近一筆響過、還沒停的紀錄上（stoppedBy = app）：
+     * schedule、cancel 也會呼叫這裡，沒在響時不能把之前的紀錄改成「在 App 裡按停止」。
+     */
     private fun stopRingingInternal(): Boolean {
         val wasRinging = AlarmScheduler.isRinging(context)
+        if (!wasRinging) return false
         AlarmScheduler.cancelRinging(context)
         latestUnstoppedFiredRun()?.let { AlarmEvents.ringingStopped(context, it, "app") }
-        return wasRinging
+        return true
     }
 
     private fun latestUnstoppedFiredRun(): String? {
@@ -357,14 +363,12 @@ class PomodoroAlarmPlugin : Plugin() {
     }
 
     /**
-     * App 打開時的檢查：上次排的鬧鐘還在不在、手機有沒有重開機、App 上次是怎麼結束的。
-     * 結果加進 launches；鬧鐘被重開機或強制停止清掉時，也記在那一筆 run 上（lost*）。
+     * App 打開時的檢查：上次排的鬧鐘後來怎麼了、手機有沒有重開機、App 上次是怎麼結束的。結果加進 launches。
      */
     private fun launchCheck() {
         val now = System.currentTimeMillis()
         val bootCount = AlarmScheduler.bootCount(context)
-        val exits = AlarmScheduler.recentExits(context, EXIT_RECORDS)
-        val newestExit = exits.firstOrNull()
+        val newestExit = AlarmScheduler.recentExits(context, EXIT_RECORDS).firstOrNull()
         val lastSeen = store.lastSeenMs
         val previousBoot = store.lastLaunchBootCount
         val pending = AlarmScheduler.isAlarmPending(context)
@@ -377,58 +381,73 @@ class PomodoroAlarmPlugin : Plugin() {
             launch.put("exit", newestExit)
         }
 
-        val active = store.active()
-        if (active != null) {
-            val runId = active.optString("runId")
-            val run = store.findRun(runId)
-            val shutdown = store.shutdown?.let {
-                AlarmFate.Shutdown(it.optLong("atMs"), if (it.has("bootCount")) it.optInt("bootCount") else null)
-            }
-            val result = AlarmFate.decide(
-                AlarmFate.Input(
-                    scheduledAtMs = active.optLong("scheduledAtMs"),
-                    fired = run?.has("firedAtMs") == true,
-                    pendingAlive = pending,
-                    bootCountAtSchedule = if (active.has("bootCount")) active.optInt("bootCount") else null,
-                    bootCountNow = bootCount,
-                    bootWallAtScheduleMs = if (active.has("bootWallMs")) active.optLong("bootWallMs") else null,
-                    bootWallNowMs = AlarmScheduler.bootWallMs(),
-                    lastSeenMs = lastSeen,
-                    shutdown = shutdown,
-                    lastExit = newestExit?.let {
-                        AlarmFate.Exit(it.optInt("reason"), it.optLong("timestamp"), it.optString("description").takeIf { d -> d.isNotEmpty() && d != "null" })
-                    },
-                ),
-            )
+        reconcileActive(now, newestExit)?.let { (runId, result) ->
             launch.put("activeRunId", runId).put("fate", result.fate.name)
-            when (result.fate) {
-                AlarmFate.Fate.STILL_SCHEDULED -> Unit
-                AlarmFate.Fate.FIRED -> store.setActive(null)
-                AlarmFate.Fate.LOST_REBOOT, AlarmFate.Fate.LOST_FORCE_STOP -> {
-                    store.updateRun(runId) { r ->
-                        r.put("lostDetectedAtMs", now)
-                        r.put("lostFate", result.fate.name)
-                        result.stoppedAtMs?.let { r.put("lostStoppedAtMs", it) }
-                        result.stoppedAtSource?.let { r.put("lostStoppedAtSource", it.name) }
-                        r.put("lostConfirmedByExitReason", result.confirmedByExitReason)
-                        // 只記排鬧鐘之後的結束紀錄（重開機後系統的紀錄可能缺最後幾筆，最新的一筆反而是更早的）
-                        newestExit?.takeIf { it.optLong("timestamp") >= active.optLong("scheduledAtMs") }
-                            ?.let { r.put("lostExit", it) }
-                        true
-                    }
-                    store.setActive(null)
-                    // 倒數通知通常已經被系統一起清掉；保險起見再取消一次
-                    AlarmScheduler.cancelCountdown(context)
-                }
-            }
             result.stoppedAtMs?.let { launch.put("stoppedAtMs", it) }
             result.stoppedAtSource?.let { launch.put("stoppedAtSource", it.name) }
+            if (result.fate == AlarmFate.Fate.LOST_FORCE_STOP) launch.put("confirmedByExitReason", result.confirmedByExitReason)
         }
 
         store.addLaunch(launch)
         newestExit?.optLong("timestamp")?.let { if (it > store.lastExitTimestampSeen) store.lastExitTimestampSeen = it }
         store.lastLaunchBootCount = bootCount
         store.lastSeenMs = now
+    }
+
+    /**
+     * 判斷目前排著的鬧鐘（[AlarmFate]），還在等的以外都整理掉：響過的清掉 active；
+     * 被清掉（重開機、強制停止）或時間過了卻沒送到的，記在那一筆 run 上（lost*），並清掉 active。
+     * App 打開時和 getState（畫面開著時每幾秒一次）都會跑，所以開著畫面等的時候也會更新。
+     * 沒有排著的鬧鐘時回傳 null。
+     */
+    private fun reconcileActive(now: Long, newestExit: JSONObject?): Pair<String, AlarmFate.Result>? {
+        val active = store.active() ?: return null
+        val runId = active.optString("runId")
+        val run = store.findRun(runId)
+        val scheduledAt = active.optLong("scheduledAtMs")
+        val shutdown = store.shutdown?.let {
+            AlarmFate.Shutdown(it.optLong("atMs"), if (it.has("bootCount")) it.optInt("bootCount") else null)
+        }
+        val result = AlarmFate.decide(
+            AlarmFate.Input(
+                scheduledAtMs = scheduledAt,
+                triggerAtMs = active.optLong("triggerAtMs"),
+                nowMs = now,
+                fired = run?.has("firedAtMs") == true,
+                pendingAlive = AlarmScheduler.isAlarmPending(context),
+                bootCountAtSchedule = if (active.has("bootCount")) active.optInt("bootCount") else null,
+                bootCountNow = AlarmScheduler.bootCount(context),
+                bootWallAtScheduleMs = if (active.has("bootWallMs")) active.optLong("bootWallMs") else null,
+                bootWallNowMs = AlarmScheduler.bootWallMs(),
+                lastSeenMs = store.lastSeenMs,
+                shutdown = shutdown,
+                lastExit = newestExit?.let {
+                    AlarmFate.Exit(it.optInt("reason"), it.optLong("timestamp"), it.optString("description").takeIf { d -> d.isNotEmpty() && d != "null" })
+                },
+            ),
+        )
+        when (result.fate) {
+            AlarmFate.Fate.STILL_SCHEDULED -> Unit
+            AlarmFate.Fate.FIRED -> store.setActive(null)
+            AlarmFate.Fate.NOT_DELIVERED, AlarmFate.Fate.LOST_REBOOT, AlarmFate.Fate.LOST_FORCE_STOP -> {
+                store.updateRun(runId) { r ->
+                    r.put("lostDetectedAtMs", now)
+                    r.put("lostFate", result.fate.name)
+                    result.stoppedAtMs?.let { r.put("lostStoppedAtMs", it) }
+                    result.stoppedAtSource?.let { r.put("lostStoppedAtSource", it.name) }
+                    r.put("lostConfirmedByExitReason", result.confirmedByExitReason)
+                    // 只有停止時間就是用這筆結束紀錄算的時候才記（滑掉、更早的紀錄和這次無關）
+                    if (result.usedExit) newestExit?.let { r.put("lostExit", it) }
+                    true
+                }
+                store.setActive(null)
+                // 沒送到的鬧鐘：讓 PendingIntent 失效，之後「鬧鐘還在不在」才查得準；萬一系統晚一點才送到，接收器照樣會記下實際響的時間
+                AlarmScheduler.cancelAlarm(context)
+                // 倒數通知（重開機、強制停止時通常已經被系統一起清掉）
+                AlarmScheduler.cancelCountdown(context)
+            }
+        }
+        return runId to result
     }
 }
 

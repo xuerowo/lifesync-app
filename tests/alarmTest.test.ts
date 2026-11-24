@@ -75,13 +75,14 @@ describe('describeRun', () => {
     expect(view.headline).toContain('晚了 40 秒');
   });
 
-  it('被強制停止：沒有響、估計停止時間、系統記的原因', () => {
+  it('被強制停止（系統的紀錄也這麼說）：沒有響、估計停止時間、系統記的原因', () => {
     const view = describeRun(run({
       lostDetectedAtMs: at(14, 5, 0),
       lostFate: 'LOST_FORCE_STOP',
       lostStoppedAtMs: at(14, 0, 30),
       lostStoppedAtSource: 'EXIT_INFO',
-      lostExit: { reason: 10, timestamp: at(14, 0, 30), description: 'stop', importance: 400, status: 0 },
+      lostConfirmedByExitReason: true,
+      lostExit: { reason: 10, timestamp: at(14, 0, 30), description: '[FORCE STOP] stop', importance: 400, status: 0 },
     }), NOW);
     expect(view.outcome).toBe('missed');
     expect(view.headline).toBe('排定 14:01:00 → 沒有響');
@@ -89,8 +90,54 @@ describe('describeRun', () => {
       'App 被「強制停止」，鬧鐘被系統取消了',
       '估計是 14:00:30 停掉的（用被停止的時間）',
       '系統記的原因：被「強制停止」（在設定裡按了強制停止，或被手機的清理功能停掉）',
-      '14:05:00 打開 App 時發現的',
+      '14:05:00 檢查時發現的',
     ]);
+  });
+
+  it('鬧鐘不見了，但系統沒記到強制停止：不說死', () => {
+    const view = describeRun(run({
+      lostDetectedAtMs: at(14, 5, 0), lostFate: 'LOST_FORCE_STOP', lostStoppedAtMs: at(14, 0, 30), lostStoppedAtSource: 'LAST_SEEN',
+    }), NOW);
+    expect(view.details[0]).toBe('鬧鐘被系統取消了（通常是 App 被強制停止，或被手機的清理功能停掉）');
+    expect(view.details[1]).toBe('估計是 14:00:30 停掉的（用最後一次確定 App 還在跑的時間）');
+  });
+
+  it('時間過了卻沒送到（被背景限制擋下）', () => {
+    const view = describeRun(run({ lostDetectedAtMs: at(14, 2, 30), lostFate: 'NOT_DELIVERED' }), NOW);
+    expect(view.outcome).toBe('missed');
+    expect(view.headline).toBe('排定 14:01:00 → 沒有響');
+    expect(view.details).toEqual([
+      '時間到了，但系統沒有讓 LifeSync 響鈴（可能被手機的背景限制擋下）',
+      '可以照下面「小米手機的三項設定」設定好，再試一次。',
+      '14:02:30 檢查時發現的',
+    ]);
+  });
+
+  it('沒送到的鬧鐘後來才響：照實寫晚了多久', () => {
+    const view = describeRun(run({ lostDetectedAtMs: at(14, 2, 30), lostFate: 'NOT_DELIVERED', firedAtMs: at(14, 10, 0), notificationShown: true }), NOW);
+    expect(view.outcome).toBe('late');
+    expect(view.headline).toContain('晚了 9 分鐘');
+    expect(view.details[0]).toBe('檢查時還沒響，系統晚了很久才讓 LifeSync 響鈴');
+  });
+
+  it('時間到了，但鈴聲通知沒有出現：不說「準時」', () => {
+    const blocked = describeRun(run({ firedAtMs: at(14, 1, 0), notificationShown: false, notificationsEnabled: false }), NOW);
+    expect(blocked.outcome).toBe('silent');
+    expect(blocked.headline).toBe('排定 14:01:00 → 實際 14:01:00，時間準時到了，但鈴聲通知沒有出現');
+    expect(blocked.details).toEqual(['LifeSync 的通知被關掉了，請到上面「先確認這幾項」把通知打開。']);
+
+    const channelOff = describeRun(run({ firedAtMs: at(14, 1, 40), notificationShown: false, notificationsEnabled: true }), NOW);
+    expect(channelOff.headline).toBe('排定 14:01:00 → 實際 14:01:40，時間到了（晚了 40 秒），但鈴聲通知沒有出現');
+    expect(channelOff.details[0]).toContain('通知權限');
+
+    const muted = describeRun(run({ firedAtMs: at(14, 1, 0), notificationShown: true, alarmChannelImportance: 2 }), NOW);
+    expect(muted.outcome).toBe('silent');
+    expect(muted.headline).toContain('但鈴聲被設成不出聲');
+  });
+
+  it('舊紀錄沒有通知狀態時照常顯示', () => {
+    expect(describeRun(run({ firedAtMs: at(14, 1, 0) }), NOW).outcome).toBe('ok');
+    expect(describeRun(run({ firedAtMs: at(14, 1, 0), notificationShown: true, alarmChannelImportance: 4 }), NOW).outcome).toBe('ok');
   });
 
   it('重開機', () => {
@@ -108,6 +155,8 @@ describe('describeRun', () => {
     expect(describeRun(run(), at(14, 0, 30)).outcome).toBe('waiting');
     expect(describeRun(run(), at(14, 1, 59)).outcome).toBe('waiting');
     expect(describeRun(run(), at(14, 2, 1)).outcome).toBe('overdue');
+    // 畫面裡不要用「我」（App 裡分不清是誰）
+    expect(describeRun(run(), at(14, 2, 1)).details.join('')).not.toContain('我');
   });
 
   it('看不懂的測試項目寫「其他」', () => {
@@ -131,12 +180,18 @@ describe('describeLaunch', () => {
     ]);
   });
 
-  it('被強制停止、重開機要警告', () => {
-    expect(describeLaunch(launch({ fate: 'LOST_FORCE_STOP' }), NOW).warning).toBe(true);
+  it('沒響（強制停止、重開機、沒送到）要警告；強制停止只在系統紀錄也這麼說時才說死', () => {
+    expect(describeLaunch(launch({ fate: 'LOST_FORCE_STOP' }), NOW)).toMatchObject({
+      warning: true,
+      details: ['測試的鬧鐘沒有響：鬧鐘被系統取消了（通常是 App 被強制停止，或被手機的清理功能停掉）'],
+    });
+    expect(describeLaunch(launch({ fate: 'LOST_FORCE_STOP', confirmedByExitReason: true }), NOW).details[0])
+      .toBe('測試的鬧鐘沒有響：App 被「強制停止」，鬧鐘被系統取消了');
+    expect(describeLaunch(launch({ fate: 'NOT_DELIVERED', alarmPending: true }), NOW).details[0]).toContain('系統沒有讓 LifeSync 響鈴');
     const reboot = describeLaunch(launch({ fate: 'LOST_REBOOT', bootCount: 9, previousBootCount: 8 }), NOW);
     expect(reboot.warning).toBe(true);
     // 已經說了重開機，不再重複一行
-    expect(reboot.details).toEqual(['手機重新開機過，測試的鬧鐘被系統清掉了']);
+    expect(reboot.details).toEqual(['測試的鬧鐘沒有響：手機重新開機過，鬧鐘被系統清掉了']);
   });
 
   it('沒有在等的鬧鐘時也報重開機', () => {
@@ -188,6 +243,7 @@ describe('buildLog', () => {
     // 被清掉的那一筆測試紀錄本身會寫出來，不重複
     expect(launchWorthShowing({ ...base, fate: 'LOST_FORCE_STOP', exit })).toBe(false);
     expect(launchWorthShowing({ ...base, fate: 'LOST_REBOOT', bootCount: 4, previousBootCount: 3 })).toBe(false);
+    expect(launchWorthShowing({ ...base, fate: 'NOT_DELIVERED', alarmPending: true })).toBe(false);
   });
 });
 

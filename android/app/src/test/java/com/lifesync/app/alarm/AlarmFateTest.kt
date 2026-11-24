@@ -10,10 +10,12 @@ import org.junit.Test
 
 class AlarmFateTest {
     private val scheduledAt = 1_000_000L
+    private val triggerAt = scheduledAt + 60_000
     private val bootWall = 500_000L
 
     /** 預設：同一次開機、鬧鐘還在、沒響過 */
     private fun input(
+        nowMs: Long = scheduledAt + 30_000,
         fired: Boolean = false,
         pendingAlive: Boolean = true,
         bootCountAtSchedule: Int? = 7,
@@ -25,6 +27,8 @@ class AlarmFateTest {
         lastExit: AlarmFate.Exit? = null,
     ) = AlarmFate.Input(
         scheduledAtMs = scheduledAt,
+        triggerAtMs = triggerAt,
+        nowMs = nowMs,
         fired = fired,
         pendingAlive = pendingAlive,
         bootCountAtSchedule = bootCountAtSchedule,
@@ -48,6 +52,32 @@ class AlarmFateTest {
         // 例如從最近使用清單滑掉、背景被回收：鬧鐘還在
         val result = AlarmFate.decide(input(lastExit = AlarmFate.Exit(13, scheduledAt + 60_000)))
         assertEquals(Fate.STILL_SCHEDULED, result.fate)
+    }
+
+    @Test
+    fun notDeliveredWhenTheTimeHasPassedButTheAlarmNeverArrived() {
+        // 手機的背景限制擋下了廣播：PendingIntent 還在、也沒響過
+        assertEquals(Fate.STILL_SCHEDULED, AlarmFate.decide(input(nowMs = triggerAt + AlarmFate.DELIVERY_GRACE_MS)).fate)
+        val result = AlarmFate.decide(input(nowMs = triggerAt + AlarmFate.DELIVERY_GRACE_MS + 1))
+        assertEquals(Fate.NOT_DELIVERED, result.fate)
+        assertNull(result.stoppedAtMs)
+        // 之後又重開機或強制停止，也不會被說成「還排著」
+        assertEquals(
+            Fate.NOT_DELIVERED,
+            AlarmFate.decide(input(nowMs = triggerAt + 3_600_000, lastExit = AlarmFate.Exit(10, triggerAt + 10_000))).fate,
+        )
+    }
+
+    @Test
+    fun firedIsNotNotDeliveredEvenWhenLate() {
+        assertEquals(Fate.FIRED, AlarmFate.decide(input(nowMs = triggerAt + 3_600_000, fired = true)).fate)
+    }
+
+    @Test
+    fun lostAlarmAfterTheTimeKeepsTheMoreSpecificCause() {
+        // 鬧鐘不見了（被取消）就不是「沒送到」：重開機、強制停止的原因比較明確
+        assertEquals(Fate.LOST_REBOOT, AlarmFate.decide(input(nowMs = triggerAt + 3_600_000, pendingAlive = false, bootCountNow = 8)).fate)
+        assertEquals(Fate.LOST_FORCE_STOP, AlarmFate.decide(input(nowMs = triggerAt + 3_600_000, pendingAlive = false)).fate)
     }
 
     @Test
@@ -113,6 +143,7 @@ class AlarmFateTest {
         assertEquals(scheduledAt + 45_000, result.stoppedAtMs)
         assertEquals(StopTimeSource.EXIT_INFO, result.stoppedAtSource)
         assertTrue(result.confirmedByExitReason)
+        assertTrue(result.usedExit)
     }
 
     @Test
@@ -132,9 +163,15 @@ class AlarmFateTest {
         val lost = AlarmFate.decide(input(pendingAlive = false, lastExit = swiped))
         assertEquals(Fate.LOST_FORCE_STOP, lost.fate)
         assertFalse(lost.confirmedByExitReason)
+        // 滑掉不會取消鬧鐘，不是這次的原因：停止時間改用最後一次確定還在跑的時間，也不拿它說明原因
+        assertEquals(StopTimeSource.LAST_SEEN, lost.stoppedAtSource)
+        assertEquals(scheduledAt + 30_000, lost.stoppedAtMs)
+        assertFalse(lost.usedExit)
         val killed = AlarmFate.Exit(10, scheduledAt + 45_000, "[KILL BACKGROUND] kill background")
         assertTrue(AlarmFate.isKillBackground(killed))
-        assertFalse(AlarmFate.decide(input(pendingAlive = false, lastExit = killed)).confirmedByExitReason)
+        val afterKill = AlarmFate.decide(input(pendingAlive = false, lastExit = killed))
+        assertFalse(afterKill.confirmedByExitReason)
+        assertEquals(StopTimeSource.LAST_SEEN, afterKill.stoppedAtSource)
         // 實際在模擬器上看到的強制停止說明
         assertTrue(
             AlarmFate.decide(

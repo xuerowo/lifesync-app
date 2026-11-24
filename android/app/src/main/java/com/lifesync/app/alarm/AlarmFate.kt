@@ -8,6 +8,8 @@ package com.lifesync.app.alarm
  * 從最近使用清單滑掉（原生 Android）、背景被系統回收都不會。所以「該在的鬧鐘不見了」就是被停過：
  * - 開機次數變了（或開機時間變了）＝重開機；停止時間用關機廣播記下的時間，沒有就用最後一次確定還在跑的時間。
  * - 否則＝強制停止；停止時間用系統記下的結束時間（ApplicationExitInfo），沒有就用最後一次確定還在跑的時間。
+ * 鬧鐘還在、時間也過了（超過 [DELIVERY_GRACE_MS]）卻沒響＝系統沒把鬧鐘送到 App（[Fate.NOT_DELIVERED]）：
+ * PendingIntent 只有在 App 收到觸發（AlarmReceiver）時才會被取消，送不到就一直留著，不能當成「還排著」。
  */
 object AlarmFate {
     /**
@@ -22,6 +24,13 @@ object AlarmFate {
     /** ApplicationExitInfo.REASON_USER_STOPPED（Android 14 起）：從系統的「執行中的 App」停止 */
     const val EXIT_REASON_USER_STOPPED = 11
 
+    /**
+     * 時間過了這麼久還沒收到觸發，就當成「系統沒有把鬧鐘送到 App」。
+     * 系統的準時鬧鐘通常幾毫秒內就送到（模擬器上 10 ms 左右，App 沒在跑時約 0.3～0.5 秒）；
+     * 留一分鐘，避免剛好在響的那一刻打開 App 時誤判。
+     */
+    const val DELIVERY_GRACE_MS = 60 * 1000L
+
     /** 估算的開機時間（現在時間 − 開機後經過的時間）差超過這麼多，才當成重開機（調整系統時間也會讓它變） */
     const val BOOT_TIME_TOLERANCE_MS = 5 * 60 * 1000L
 
@@ -31,6 +40,12 @@ object AlarmFate {
 
         /** 已經響過 */
         FIRED,
+
+        /**
+         * 時間過了，鬧鐘也還在（PendingIntent 沒被取消），但一直沒收到觸發：系統沒有把它送到 App
+         * （例如手機的背景限制擋下了，被停止的 App 收不到廣播）。
+         */
+        NOT_DELIVERED,
 
         /** 手機重開機過，鬧鐘被清掉 */
         LOST_REBOOT,
@@ -55,6 +70,9 @@ object AlarmFate {
     data class Input(
         /** 排定鬧鐘的時間 */
         val scheduledAtMs: Long,
+        /** 鬧鐘該響的時間 */
+        val triggerAtMs: Long,
+        val nowMs: Long,
         /** 鬧鐘已經響過（收到觸發） */
         val fired: Boolean,
         /** 用 FLAG_NO_CREATE 查，自己的 PendingIntent 還在 */
@@ -80,6 +98,8 @@ object AlarmFate {
         val stoppedAtSource: StopTimeSource? = null,
         /** 系統記下的結束原因也是「強制停止」 */
         val confirmedByExitReason: Boolean = false,
+        /** 停止時間和原因用的是 [Input.lastExit]（是 false 時，那筆結束紀錄和這次無關，不要拿來說明原因） */
+        val usedExit: Boolean = false,
     )
 
     fun rebooted(input: Input): Boolean {
@@ -92,7 +112,10 @@ object AlarmFate {
 
     fun decide(input: Input): Result {
         if (input.fired) return Result(Fate.FIRED)
-        if (input.pendingAlive) return Result(Fate.STILL_SCHEDULED)
+        // 鬧鐘還在：時間沒到是還排著；時間過了還沒收到，是系統沒送到（鬧鐘不見了的情況在下面，原因比較明確）
+        if (input.pendingAlive) {
+            return if (input.nowMs > input.triggerAtMs + DELIVERY_GRACE_MS) Result(Fate.NOT_DELIVERED) else Result(Fate.STILL_SCHEDULED)
+        }
 
         val lastSeen = input.lastSeenMs?.takeIf { it >= input.scheduledAtMs }
         if (rebooted(input)) {
@@ -107,11 +130,13 @@ object AlarmFate {
             }
         }
 
-        val exit = input.lastExit?.takeIf { it.timestampMs >= input.scheduledAtMs }
-        val confirmed = exit != null && !isRemoveTask(exit) && !isKillBackground(exit) &&
-            (exit.reason == EXIT_REASON_USER_REQUESTED || exit.reason == EXIT_REASON_USER_STOPPED)
+        // 排鬧鐘之後的結束紀錄；滑掉、在背景被關掉不會取消鬧鐘，那筆紀錄不是這次的原因，改用最後一次確定還在跑的時間
+        val exit = input.lastExit?.takeIf {
+            it.timestampMs >= input.scheduledAtMs && !isRemoveTask(it) && !isKillBackground(it)
+        }
+        val confirmed = exit != null && (exit.reason == EXIT_REASON_USER_REQUESTED || exit.reason == EXIT_REASON_USER_STOPPED)
         return when {
-            exit != null -> Result(Fate.LOST_FORCE_STOP, exit.timestampMs, StopTimeSource.EXIT_INFO, confirmed)
+            exit != null -> Result(Fate.LOST_FORCE_STOP, exit.timestampMs, StopTimeSource.EXIT_INFO, confirmed, usedExit = true)
             lastSeen != null -> Result(Fate.LOST_FORCE_STOP, lastSeen, StopTimeSource.LAST_SEEN)
             else -> Result(Fate.LOST_FORCE_STOP, input.scheduledAtMs, StopTimeSource.SCHEDULED_AT)
         }
