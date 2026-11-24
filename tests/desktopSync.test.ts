@@ -10,11 +10,13 @@ import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-w
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { createDesktopSync, detectDesktopSync } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps, DesktopSyncView } from '../src/platform/desktopSync.ts';
+import type { AppLoadResult } from '../src/platform/appData.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
 import type { SyncOutcome } from '../src/sync/engine.ts';
 import { SYNC_META_KEY } from '../src/sync/format.ts';
+import { compareHlc, formatHlc, parseHlc } from '../src/sync/hlc.ts';
 import { syncContentOf } from '../src/sync/index.ts';
 import { newDeviceId } from '../src/sync/model.ts';
 import type { SyncMetaLocal } from '../src/sync/model.ts';
@@ -89,6 +91,9 @@ function fakeDesktop(options: { disk?: Record<string, unknown> | null; identity?
   const savepoints = new Map<string, { bytes: Uint8Array; pending: boolean }>();
   const write = (data: unknown) => {
     const d = structuredClone(data) as Record<string, unknown>;
+    // 主程序在帶 _sync 的寫入成功後記下 lastCommittedClock（electron/syncIdentity.ts 的 recordCommittedWrite）
+    const clock = (d[SYNC_META_KEY] as { clock?: unknown } | undefined)?.clock;
+    if (typeof clock === 'string') self.identity = { ...self.identity, lastCommittedClock: clock };
     if (d[SYNC_META_KEY] === undefined && self.disk && self.disk[SYNC_META_KEY] !== undefined) d[SYNC_META_KEY] = self.disk[SYNC_META_KEY];
     self.disk = d;
   };
@@ -479,5 +484,194 @@ describe('存檔點', () => {
     expect(del?.status).toBe('deleted');
     const final = await a.sync.listRestorePoints();
     expect(final!.points.some((p) => p.id === manual!.id)).toBe(false);
+  }, T);
+});
+
+// ── 載入最近備份 ──
+
+/** 舊版程式（不認得 _sync）改資料檔：_sync 原封不動；回傳改完的資料檔（今天第一次存檔前的這份，就是之後的每日備份） */
+function oldAppEdit(fake: FakeDesktop, fn: (d: LifeSyncData) => LifeSyncData): Record<string, unknown> {
+  const before = structuredClone(fake.disk!) as unknown as LifeSyncData & Record<string, unknown>;
+  fake.disk = { ...(fn(before) as unknown as Record<string, unknown>), [SYNC_META_KEY]: before[SYNC_META_KEY] };
+  return structuredClone(fake.disk);
+}
+
+/** 資料檔壞掉：讀檔失敗 */
+function corrupt(fake: FakeDesktop) {
+  fake.disk = null;
+  fake.api.getData = async () => ({ status: 'error', code: 'PARSE_ERROR', error: '資料檔壞了（測試）' });
+}
+
+/** 主程序的「載入最近備份」（electron/main.ts）：備份換成資料檔、換裝置代號，回傳讀到的內容 */
+async function mainRestoresBackup(fake: FakeDesktop, backup: Record<string, unknown>): Promise<AppLoadResult> {
+  fake.disk = structuredClone(backup);
+  await fake.api.syncIdentityRotate();
+  return { ok: true, data: normalizeData(structuredClone(backup)), secretsUnavailable: [] };
+}
+
+/** 讀檔失敗的畫面上按「載入最近備份」：同一個控制器先讀檔失敗，再用主程序還原的結果開檔、存檔、同步 */
+async function restoreOnLoadErrorScreen(fake: FakeDesktop, backup: Record<string, unknown>) {
+  corrupt(fake);
+  const dev = makeDevice(fake);
+  expect((await dev.sync.load()).result.ok).toBe(false);
+  const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(fake, backup));
+  expect(loaded.result.ok).toBe(true);
+  if (loaded.needsSave) await dev.sync.save(dev.sync.currentData()!);
+  return { dev, loaded };
+}
+
+const ticketsOf = (d: unknown) => (d as LifeSyncData).lotteryTickets;
+/** 資料檔裡抽卡券計數器各裝置的累計（不是 0 的） */
+const ticketCells = (disk: Record<string, unknown> | null) => {
+  const counters = (disk?.[SYNC_META_KEY] as SyncMetaLocal | undefined)?.counters ?? {};
+  const cells = counters['@settings.lotteryTickets']?.c ?? {};
+  return Object.values(cells).map((c) => c[0]).filter((v) => v !== 0);
+};
+
+describe('載入最近備份（A55、A56、S2-11）', () => {
+  it('身分檔的 lastCommittedClock 交給開檔：時鐘不會比以前寫過的舊；寫入成功後記下新的', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(24) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const parts = parseHlc((a.fake.disk![SYNC_META_KEY] as SyncMetaLocal).clock)!;
+    const ahead = formatHlc({ ...parts, ms: parts.ms + 100 * 24 * 3600_000 });
+    a.fake.identity = { ...a.fake.identity, lastCommittedClock: ahead };
+    const again = makeDevice(a.fake);
+    await again.sync.load();
+    await edit(again, renameFirstTask('時鐘從身分檔記的接著走'));
+    const written = (again.fake.disk![SYNC_META_KEY] as SyncMetaLocal).clock;
+    expect(compareHlc(written, ahead)).toBeGreaterThan(0);
+    expect(again.fake.identity.lastCommittedClock).toBe(written);
+  }, T);
+
+  it('舊版程式扣的券已經同步出去，之後資料檔壞掉、載入含那次修改的備份：不會再扣一次；別台比備份新的修改也還在', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(20) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const b = makeDevice(fakeDesktop());
+    await b.sync.load();
+    expectSynced(await b.sync.syncNow());
+    const start = ticketsOf(a.sync.currentData());
+    const oldId = a.fake.identity.deviceId;
+
+    // 舊版程式扣了 3 張；新版開檔補蓋戳記、存檔（存檔前的資料檔進了每日備份）、同步出去
+    const backup = oldAppEdit(a.fake, (d) => ({ ...d, lotteryTickets: d.lotteryTickets - 3 }));
+    const reopened = makeDevice(a.fake);
+    const first = await reopened.sync.load();
+    expect(first.needsSave).toBe(true);
+    await reopened.sync.save(reopened.sync.currentData()!);
+    expectSynced(await reopened.sync.syncNow());
+    expectSynced(await b.sync.syncNow());
+    expect(ticketsOf(b.sync.currentData())).toBe(start - 3);
+    // 另一台在那之後的修改
+    await edit(b, addNote('note-b-after-backup', '備份之後別台寫的'));
+    expectSynced(await b.sync.syncNow());
+
+    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, backup);
+    expect(loaded.backupPlan).toBe('trackedOnly');
+    expect(dev.fake.identity.deviceId).not.toBe(oldId);
+    expectSynced(await dev.sync.syncNow());
+    expect(ticketsOf(dev.sync.currentData())).toBe(start - 3);
+    expect(hasNote(dev.sync.currentData(), 'note-b-after-backup')).toBe(true);
+    // 帳本只有一筆 -3（舊代號那格），新代號沒有再扣
+    expect(ticketCells(dev.fake.disk)).toEqual([-3]);
+    const meta = dev.fake.disk![SYNC_META_KEY] as SyncMetaLocal;
+    expect(meta.deviceId).toBe(dev.fake.identity.deviceId);
+    expect(meta.retired).toContain(oldId);
+    expectSynced(await b.sync.syncNow());
+    expect(ticketsOf(b.sync.currentData())).toBe(start - 3);
+  }, T);
+
+  it('舊版程式扣的券還沒同步出去就壞了：載入備份照原樣開，用新代號扣（只扣一次，不會不見）', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(21) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const b = makeDevice(fakeDesktop());
+    await b.sync.load();
+    expectSynced(await b.sync.syncNow());
+    const start = ticketsOf(a.sync.currentData());
+
+    const backup = oldAppEdit(a.fake, (d) => ({ ...d, lotteryTickets: d.lotteryTickets - 3 }));
+    const reopened = makeDevice(a.fake);
+    await reopened.sync.load();
+    await reopened.sync.save(reopened.sync.currentData()!);
+    // 沒有同步就壞了
+
+    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, backup);
+    expect(loaded.backupPlan).toBe('asIs');
+    expectSynced(await dev.sync.syncNow());
+    expect(ticketsOf(dev.sync.currentData())).toBe(start - 3);
+    expect(ticketCells(dev.fake.disk)).toEqual([-3]);
+    expectSynced(await b.sync.syncNow());
+    expect(ticketsOf(b.sync.currentData())).toBe(start - 3);
+  }, T);
+
+  it('一般的備份（沒有舊版改過的地方）：原樣開、換代號、同步；比備份新的修改（這台同步過的、別台的）都合併回來', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(22) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const b = makeDevice(fakeDesktop());
+    await b.sync.load();
+    expectSynced(await b.sync.syncNow());
+    const backup = structuredClone(a.fake.disk!);
+    await edit(a, addNote('note-a-after-backup', '備份之後這台寫的'));
+    expectSynced(await a.sync.syncNow());
+    await edit(b, addNote('note-b-after-backup', '備份之後別台寫的'));
+    expectSynced(await b.sync.syncNow());
+
+    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, backup);
+    expect(loaded.backupPlan).toBe('asIs');
+    expect(dev.fake.calls.filter((c) => c.startsWith('rotate:')).length).toBeGreaterThanOrEqual(2);
+    expectSynced(await dev.sync.syncNow());
+    expect(hasNote(dev.sync.currentData(), 'note-a-after-backup')).toBe(true);
+    expect(hasNote(dev.sync.currentData(), 'note-b-after-backup')).toBe(true);
+    expectSynced(await b.sync.syncNow());
+    expect(hasNote(b.sync.currentData(), 'note-b-after-backup')).toBe(true);
+  }, T);
+
+  it('轉換前的舊備份（沒有 _sync）：同步時先加入雲端那組（拍快照），再整份還原成備份的內容（再拍一次快照），兩台都回到那份', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(23) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const b = makeDevice(fakeDesktop());
+    await b.sync.load();
+    expectSynced(await b.sync.syncNow());
+    await edit(b, addNote('note-b-cloud-only', '只在雲端的筆記'));
+    expectSynced(await b.sync.syncNow());
+    const oldBackup = { ...smallData(23), lotteryTickets: 42 } as unknown as Record<string, unknown>;
+    oldBackup.notes = [...(oldBackup.notes as LifeSyncData['notes']), { id: 'note-only-in-old-backup', title: '舊備份裡的', content: '舊備份裡的內容', createdAt: '2026-01-01T00:00:00.000Z' }];
+
+    const { dev, loaded } = await restoreOnLoadErrorScreen(a.fake, oldBackup);
+    expect(loaded.backupPlan).toBe('joinThenRestore');
+    expect(dev.sync.getStatus().mode).toBe('unconverted');
+    expectSynced(await dev.sync.syncNow());
+    const calls = dev.fake.calls;
+    expect(calls.indexOf('snapshot:before-sync-join')).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf('snapshot:before-backup-restore')).toBeGreaterThan(calls.indexOf('snapshot:before-sync-join'));
+    expect(dev.sync.getStatus().mode).toBe('active');
+    expect(ticketsOf(dev.sync.currentData())).toBe(42);
+    expect(hasNote(dev.sync.currentData(), 'note-only-in-old-backup')).toBe(true);
+    expect(hasNote(dev.sync.currentData(), 'note-b-cloud-only')).toBe(false);
+    expect(ticketsOf(dev.fake.disk)).toBe(42);
+    expectSynced(await b.sync.syncNow());
+    expect(ticketsOf(b.sync.currentData())).toBe(42);
+    expect(hasNote(b.sync.currentData(), 'note-only-in-old-backup')).toBe(true);
+    // 只還原一次
+    expectSynced(await dev.sync.syncNow());
+    expect(dev.fake.calls.filter((c) => c === 'snapshot:before-backup-restore').length).toBe(1);
+  }, T);
+
+  it('看雲端等太久：當成連不上，照原樣開', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(25) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const backup = oldAppEdit(a.fake, (d) => ({ ...d, lotteryTickets: d.lotteryTickets - 3 }));
+    corrupt(a.fake);
+    const hanging: SyncTransport = new Proxy({} as SyncTransport, { get: () => () => new Promise(() => {}) });
+    const dev = makeDevice(a.fake, { createTransport: () => hanging, backupCheckMs: 50 });
+    await dev.sync.load();
+    const loaded = await dev.sync.restoreFromBackup(await mainRestoresBackup(a.fake, backup));
+    expect(loaded.result.ok).toBe(true);
+    expect(loaded.backupPlan).toBe('asIs');
   }, T);
 });

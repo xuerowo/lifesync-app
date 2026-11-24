@@ -255,8 +255,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     if (res && (res.status === 'ok' || res.status === 'new')) {
       const sync = syncRef.current;
       if (sync) {
-        // 新同步：主程序已經換了裝置代號（A4），這裡照開檔的規則再處理一次
-        const { loaded } = await loadWithSync(sync, () => sync.loadFrom(toLoadResult(res)));
+        // 新同步：主程序已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
+        const { loaded } = await loadWithSync(sync, () => sync.restoreFromBackup(toLoadResult(res)));
         if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       } else {
         finishLoad(toLoadResult(res));

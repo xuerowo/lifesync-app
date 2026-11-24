@@ -12,6 +12,8 @@
 // - 同步引擎（src/sync/engine.ts）要的 host、身分檔、雲端（測試用設定，只准本機假雲端）、本機存檔點
 // - 什麼時候同步：讀完檔、視窗拿到焦點或切回來、最後一次修改後 30 秒、「立即同步」、關窗前（最多等約 3.5 秒）
 // - 整份還原（存檔點、完整備份、匯入、舊的雲端備份）：先同步 → 快照 → 換上 → 存檔 → 同步
+// - 讀檔失敗後「載入最近備份」：一定換代號；備份裡有舊版程式改過、還沒蓋戳記的地方時先看雲端，免得重複算（A56）；
+//   沒有 _sync 的舊備份加入雲端那組後再整份還原（S2-11）。詳見 src/sync/backupRestore.ts
 // 控制器不放在 React 裡面（整個 App 只有一個），StrictMode 重跑 effect 也不會多建一份。
 
 import { createElectronBackend } from './appData.ts';
@@ -36,7 +38,9 @@ import type {
   SyncOutcome,
 } from '../sync/engine.ts';
 import type { ApplySyncResult } from '../sync/applySync.ts';
+import { cloudHasLaterWrites, untrackedBackupChanges } from '../sync/backupRestore.ts';
 import { readSyncFormat } from '../sync/format.ts';
+import { isHlc } from '../sync/hlc.ts';
 import { withLocalOnly } from '../sync/index.ts';
 import type { DeviceId, SyncMetaLocal } from '../sync/model.ts';
 import type { SyncNotice } from '../sync/notices.ts';
@@ -100,6 +104,8 @@ export interface DesktopSyncDeps {
   closeWaitMs?: number;
   /** 視窗焦點觸發的同步，最少間隔幾毫秒（預設 10 秒） */
   focusMinIntervalMs?: number;
+  /** 載入最近備份時，看雲端最多等幾毫秒（預設 10 秒；等不到當成連不上） */
+  backupCheckMs?: number;
 }
 
 /** 畫面（AppDataContext）提供給控制器的東西 */
@@ -140,6 +146,22 @@ export interface DesktopLoadResult {
   result: AppLoadResult;
   needsSave: boolean;
   warning: string | null;
+  /** 「載入最近備份」時用了哪種方式開（見 src/sync/backupRestore.ts）；一般讀檔沒有 */
+  backupPlan?: BackupRestorePlan;
+}
+
+/**
+ * 「載入最近備份」的開法：
+ * - asIs：原樣開（換裝置代號），然後同步；比備份新的變動從雲端合併回來
+ * - trackedOnly：備份裡有舊版程式改過、還沒蓋戳記的地方，而且雲端已經有這台之後寫的狀態：
+ *   只用備份記得的內容開，那些修改由同步從雲端拿回來（不會重複算，A56）
+ * - joinThenRestore：備份沒有 _sync（轉換前的舊備份）：第一次同步加入雲端那組資料後，整份還原成備份的內容（S2-11）
+ */
+export type BackupRestorePlan = 'asIs' | 'trackedOnly' | 'joinThenRestore';
+
+interface LoadOptions {
+  /** 一定要換裝置代號（載入最近備份，A4） */
+  forceRotate?: boolean;
 }
 
 /** 整份還原的第一步（同步 → 存好 → 快照）的結果 */
@@ -152,8 +174,11 @@ export interface DesktopSync {
   attach(view: DesktopSyncView): void;
   /** 讀檔（同時只讀一次；StrictMode 重跑時拿到同一個結果） */
   load(): Promise<DesktopLoadResult>;
-  /** 用已經讀到的結果開檔（讀檔失敗畫面上的「載入最近一次自動備份」） */
-  loadFrom(result: AppLoadResult): Promise<DesktopLoadResult>;
+  /**
+   * 讀檔失敗畫面上的「載入最近一次自動備份」：主程序已經把備份換成資料檔、換了裝置代號，result 是它讀到的內容。
+   * 一定換代號開檔；備份裡有還沒蓋戳記的修改時先看雲端決定怎麼開；沒有 _sync 時之後加入雲端那組再整份還原（見 BackupRestorePlan）
+   */
+  restoreFromBackup(result: AppLoadResult): Promise<DesktopLoadResult>;
   /** 讀檔成功、畫面換上資料之後呼叫：裝上自動同步的時機，並同步第一次（只做一次） */
   start(): void;
   /** 目前畫面上的資料（還沒讀完是 null） */
@@ -187,6 +212,7 @@ export interface DesktopSync {
 const DEFAULT_IDLE_SYNC_MS = 30_000;
 const DEFAULT_CLOSE_WAIT_MS = 3_500;
 const DEFAULT_FOCUS_MIN_INTERVAL_MS = 10_000;
+const DEFAULT_BACKUP_CHECK_MS = 10_000;
 
 /** 舊的整份雲端備份的檔名（設定頁「上傳到雲端」用的） */
 const LEGACY_BACKUP_FILE = 'lifesync_backup_e2ee.dat';
@@ -248,6 +274,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   const idleSyncMs = deps.idleSyncMs ?? DEFAULT_IDLE_SYNC_MS;
   const closeWaitMs = deps.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS;
   const focusMinIntervalMs = deps.focusMinIntervalMs ?? DEFAULT_FOCUS_MIN_INTERVAL_MS;
+  const backupCheckMs = deps.backupCheckMs ?? DEFAULT_BACKUP_CHECK_MS;
   const windowTarget = deps.windowTarget !== undefined ? deps.windowTarget : typeof window !== 'undefined' ? window : null;
   const documentTarget = deps.documentTarget !== undefined ? deps.documentTarget : typeof document !== 'undefined' ? document : null;
   const createTransport = deps.createTransport ?? ((connection: SyncDavConnection) => createElectronSyncTransport(connection, api));
@@ -268,6 +295,9 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   let syncingCount = 0;
   let engine: Promise<SyncEngine | null> | null = null;
   let deviceId: string | null = null;
+  // 載入了沒有 _sync 的備份（S2-11）：'armed'＝等第一次同步；加入雲端那組時記下加入前畫面上的資料（備份內容＋之後的修改），
+  // 同步完整份還原成它；轉換（雲端是空的）時不必還原
+  let restoreAfterJoin: 'armed' | LifeSyncData | null = null;
 
   let status: DesktopSyncStatus = {
     mode: 'loading',
@@ -304,7 +334,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
 
   // ── 讀檔 ──
 
-  const adoptLoaded = async (result: AppLoadResult, identity: SyncDeviceIdentity): Promise<DesktopLoadResult> => {
+  const adoptLoaded = async (result: AppLoadResult, identity: SyncDeviceIdentity, options: LoadOptions = {}): Promise<DesktopLoadResult> => {
     deviceId = identity.deviceId;
     if (!result.ok) {
       mode = { kind: 'unavailable', reason: 'loadFailed' };
@@ -320,7 +350,17 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       publish({ loadWarning: null });
       return { result, needsSave: false, warning: null };
     }
-    const loaded = SyncSession.fromLoaded(raw, { deviceId: identity.deviceId, saveNo: identity.saveNumber }, deps.sessionOptions);
+    // 時鐘從資料檔的 clock 和身分檔的 lastCommittedClock 比較大的那個接著走（A4、A55：退回舊檔時不會比自己以前發出的戳記舊）
+    const loaded = SyncSession.fromLoaded(
+      raw,
+      {
+        deviceId: identity.deviceId,
+        saveNo: identity.saveNumber,
+        lastCommittedClock: isHlc(identity.lastCommittedClock) ? identity.lastCommittedClock : null,
+        ...(options.forceRotate ? { forceRotate: true } : {}),
+      },
+      deps.sessionOptions,
+    );
     if (loaded.status !== 'active') {
       // 格式太新（存檔會被主程序拒絕）、同步資訊壞了：資料照常顯示（不含 _sync），這次不同步
       const warning = loaded.status === 'formatTooNew' ? FORMAT_TOO_NEW_LOAD_WARNING : loaded.status === 'invalidMeta' ? INVALID_SYNC_META_WARNING : null;
@@ -353,7 +393,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     };
   };
 
-  const loadWith = (fetchResult: () => Promise<AppLoadResult>): Promise<DesktopLoadResult> => {
+  const loadWith = (fetchResult: () => Promise<AppLoadResult>, options: LoadOptions = {}): Promise<DesktopLoadResult> => {
     if (loading) return loading;
     const run = (async (): Promise<DesktopLoadResult> => {
       mode = { kind: 'loading' };
@@ -371,7 +411,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         const err = identityError(identityRes ?? { ok: false, code: 'IDENTITY_ERROR', error: '' });
         return { result: { ok: false, code: err.code, error: `讀不到新同步的裝置身分檔：${err.message}` }, needsSave: false, warning: null };
       }
-      return adoptLoaded(await fetchResult(), identityRes.identity);
+      return adoptLoaded(await fetchResult(), identityRes.identity, options);
     })();
     loading = run;
     void run.finally(() => {
@@ -504,6 +544,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         if (!snap || !snap.success) return 'declined';
         if (screen !== request.basis) return 'stale';
       }
+      if (restoreAfterJoin === 'armed') restoreAfterJoin = request.kind === 'join' ? (request.basis as LifeSyncData) : null;
       const begun = SyncSession.start(request.content, request.meta, deps.sessionOptions);
       mode = { kind: 'active', session: begun.session };
       showQuietly(begun.data);
@@ -553,23 +594,31 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     ];
   };
 
+  /** 雲端連線（測試用設定，只准本機假雲端）；讀不到設定時回 null */
+  const getConnection = async (): Promise<{ transport: SyncTransport; masterPassword: string } | null> => {
+    let res;
+    try {
+      res = await api.syncTestConfigGet();
+    } catch (error) {
+      res = { ok: false as const, code: 'BAD_TEST_CONFIG' as const, error: (error as Error)?.message ?? String(error) };
+    }
+    if (!res || res.ok !== true) {
+      publish({ configError: res?.error || '讀不到測試用的雲端設定' });
+      return null;
+    }
+    const { url, username, password, masterPassword } = res.config;
+    publish({ configError: null });
+    return { transport: createTransport({ url, username, password }), masterPassword };
+  };
+
   const getEngine = (): Promise<SyncEngine | null> => {
     if (engine) return engine;
     const made = (async (): Promise<SyncEngine | null> => {
-      let res;
-      try {
-        res = await api.syncTestConfigGet();
-      } catch (error) {
-        res = { ok: false as const, code: 'BAD_TEST_CONFIG' as const, error: (error as Error)?.message ?? String(error) };
-      }
-      if (!res || res.ok !== true) {
-        publish({ configError: res?.error || '讀不到測試用的雲端設定' });
-        return null;
-      }
-      const { url, username, password, masterPassword } = res.config;
-      publish({ configError: null });
+      const connection = await getConnection();
+      if (!connection) return null;
+      const { transport, masterPassword } = connection;
       return createSyncEngine({
-        transport: createTransport({ url, username, password }),
+        transport,
         identity: engineIdentity,
         host: engineHost,
         password: () => masterPassword,
@@ -604,15 +653,30 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     if (!e) return null;
     syncingCount += 1;
     publish();
+    let r: T;
     try {
-      const r = await fn(e);
+      r = await fn(e);
       const outcome = outcomeOf(r);
       if (outcome) record(outcome);
-      return r;
     } finally {
       syncingCount -= 1;
       publish();
     }
+    await restorePendingBackup();
+    return r;
+  };
+
+  /** 沒有 _sync 的備份加入了雲端那組之後：整份還原成加入前畫面上的內容（S2-11）。快照失敗時不還原，下次同步再試 */
+  const restorePendingBackup = async () => {
+    if (restoreAfterJoin === null || restoreAfterJoin === 'armed' || mode.kind !== 'active') return;
+    const target = restoreAfterJoin;
+    restoreAfterJoin = null;
+    const begun = await beginWholeRestore('before-backup-restore', true);
+    if (!begun.ok) {
+      restoreAfterJoin = target;
+      return;
+    }
+    await finishWholeRestore(target);
   };
 
   const syncNow = (trigger = 'manual'): Promise<SyncOutcome | null> => {
@@ -710,7 +774,36 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       }
     },
     load: () => loadWith(() => backend.load()),
-    loadFrom: (result) => loadWith(async () => result),
+    restoreFromBackup: async (result) => {
+      let plan: BackupRestorePlan | undefined;
+      const loaded = await loadWith(async () => {
+        if (!result.ok) return result;
+        if (!readSyncFormat(result.data).present) {
+          plan = 'joinThenRestore';
+          restoreAfterJoin = 'armed';
+          return result;
+        }
+        plan = 'asIs';
+        const untracked = untrackedBackupChanges(result.data);
+        if (!untracked) return result;
+        // 舊版程式改過、還沒蓋戳記的地方：看雲端是不是已經有這台之後寫的狀態（等太久當成連不上）
+        let timer: unknown = null;
+        const later = await Promise.race([
+          getConnection()
+            .then((c) => (c ? cloudHasLaterWrites(c.transport, c.masterPassword, untracked.meta) : null))
+            .catch(() => null),
+          new Promise<null>((resolve) => {
+            timer = timers.setTimeout(() => resolve(null), backupCheckMs);
+          }),
+        ]);
+        if (timer !== null) timers.clearTimeout(timer);
+        if (later !== true) return result;
+        plan = 'trackedOnly';
+        return { ...result, data: untracked.trackedFile as unknown as LifeSyncData };
+      }, { forceRotate: true });
+      if (!loaded.result.ok && plan === 'joinThenRestore') restoreAfterJoin = null;
+      return plan && loaded.result.ok ? { ...loaded, backupPlan: plan } : loaded;
+    },
     start() {
       if (started) return;
       started = true;

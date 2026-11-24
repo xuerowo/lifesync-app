@@ -182,6 +182,9 @@ describe('固定情境', () => {
   });
 });
 
+// 模擬世界的「載入最近備份」照一般開檔處理（強制換代號），所以會重複算。電腦版（src/platform/desktopSync.ts 的 restoreFromBackup）
+// 先看雲端是否已經有這台之後寫的狀態，有的話只用備份記得的內容開，不會重複算：見 tests/desktopSync.test.ts「載入最近備份」。
+// 只剩連不上雲端、雲端檔讀不出來（判斷不了）時還會發生（src/sync/backupRestore.ts）。
 describe('已知限制（記錄現在的行為，不是想要的結果）', () => {
   it('舊版程式改過、還沒蓋戳記的資料檔進了每日備份，之後同步出去又「載入最近備份」：那次的扣券會再算一次', () => {
     const w = new World(17, { machines: 2 });
