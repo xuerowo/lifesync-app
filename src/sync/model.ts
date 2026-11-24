@@ -68,7 +68,13 @@ export interface SyncMetaShared {
    * 轉換時的時間：沒有戳記的欄位當成這個時間改的（隱含的「底」戳記，戳記一開始可以是空的，檔案比較小）。
    */
   floor: Hlc;
-  /** 紀錄鍵 → 欄位鍵 → 最後一次改的時間（只記比 floor 新的，稀疏） */
+  /**
+   * 紀錄鍵 → 欄位鍵 → 最後一次改的時間（稀疏）。
+   * 除了欄位名稱、'@status'、'@pos'，還有 '@revive'（schema.ts 的 REVIVAL_STAMP：被刪除的紀錄復活的時間）。
+   * 沒有記的欄位，戳記當成 created[紀錄鍵]（有的話），否則當成 floor（diff.ts 的 fieldStampOf）：
+   * 轉換後新建立的紀錄只記 created，欄位等到之後真的改了才蓋戳記，檔案比較小。
+   * 紀錄被刪除時這筆的戳記整個拿掉（created 和計數器留著）。
+   */
   stamps: Record<RecordKey, Record<StampKey, Hlc>>;
   /** 紀錄鍵 → 建立時間（HLC 裡有建立的裝置，用來判斷「不同裝置的重複完成」） */
   created: Record<RecordKey, Hlc>;
