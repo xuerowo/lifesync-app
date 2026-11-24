@@ -128,6 +128,28 @@ export function completionRewardTickets(
   return Number.isFinite(raw) ? Math.max(0, raw) : 0;
 }
 
+/** 扣抽卡券時，張數要不要最少扣到 0 */
+export interface TicketClampOptions {
+  /**
+   * true（預設，目前電腦版的規則）：最少扣到 0。
+   * false：照實扣，可以變成負數（新同步啟用後用，見手機同步設計第 3 節）。
+   */
+  clampTickets?: boolean;
+}
+
+/**
+ * 持有 current 張券、扣掉 amount 張之後剩幾張。current 沒有值時當作 0。
+ * 預設最少到 0：原本就是負數時，扣完也會變成 0（和改版前一樣）。
+ */
+export function ticketsAfterDeduction(
+  current: number | undefined,
+  amount: number,
+  { clampTickets = true }: TicketClampOptions = {},
+): number {
+  const next = (current || 0) - amount;
+  return clampTickets ? Math.max(0, next) : next;
+}
+
 /** createRecentGuard 回傳的防連點檢查 */
 export interface RecentGuard {
   isBlocked(id: string, now?: number): boolean;

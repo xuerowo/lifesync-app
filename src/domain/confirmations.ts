@@ -1,14 +1,18 @@
 /**
  * 會刪除或改動資料的操作，在執行前要給使用者看的確認文字（純函式）。
  *
- * 這裡計算的「會刪幾筆紀錄、扣幾張券」必須和 AppDataContext 裡實際執行的
- * deleteSubTask、deleteMajorTask、revertTaskCompletion、toggleMajorTask，
- * 以及任務歷史的刪除（domain/taskHistory.ts）一致；
- * 改了那邊的規則，這裡也要一起改（tests/confirmations.test.ts 有對照）。
+ * 這裡計算的「會刪幾筆紀錄、扣幾張券」必須和實際執行的
+ * deleteTask、deletePlan、revertTaskCompletion（domain/taskActions.ts）、
+ * archivePlan（domain/plans.ts），以及任務歷史的刪除（domain/taskHistory.ts）一致；
+ * 改了那邊的規則，這裡也要一起改（tests/confirmations.test.ts、tests/taskActions.test.ts 有對照）。
+ *
+ * 會扣券的確認文字都可以傳 { clampTickets }，意思和 domain/taskActions.ts 相同：
+ * 預設（true）券最少扣到 0，文字會說明實際只扣多少；false 時照實寫要扣的張數。
  */
 
 import { completionRewardTickets } from './tasks.ts';
 import { completionCountChanges } from './taskHistory.ts';
+import type { TicketClampOptions } from './tasks.ts';
 import type {
   Achievement,
   ArchivedSubTask,
@@ -38,16 +42,25 @@ const nameOf = (item: { title?: unknown } | null | undefined, fallback: string) 
 /** 紀錄裡記的發券數；舊紀錄沒有這個欄位時當作 1 張，負數或非數字當 0（與刪除、撤銷時的算法相同） */
 const ticketsOf = (record: Pick<TaskHistoryRecord, 'rewardTickets'> | null | undefined) => completionRewardTickets(record);
 
-/** 抽卡券最多扣到 0，所以實際扣掉的張數不會超過目前持有的張數 */
-export function actualTicketDeduction(ticketsToRecover: number, currentTickets: unknown): number {
+/**
+ * 實際會扣掉幾張券。預設券最多扣到 0，所以不會超過目前持有的張數；
+ * clampTickets 為 false 時券可以變成負數，照實回報要扣的張數。
+ */
+export function actualTicketDeduction(
+  ticketsToRecover: number,
+  currentTickets: unknown,
+  { clampTickets = true }: TicketClampOptions = {},
+): number {
+  const toRecover = Math.max(0, ticketsToRecover);
+  if (!clampTickets) return toRecover;
   const owned = Math.max(0, Number(currentTickets) || 0);
-  return Math.min(Math.max(0, ticketsToRecover), owned);
+  return Math.min(toRecover, owned);
 }
 
 /** 「並扣回 N 張抽卡券」這一段；張數被目前持有量限制時，說明實際只會扣多少 */
-function ticketPhrase(ticketsToRecover: number, currentTickets: unknown): string {
+function ticketPhrase(ticketsToRecover: number, currentTickets: unknown, options: TicketClampOptions): string {
   if (ticketsToRecover <= 0) return '不會扣抽卡券';
-  const actual = actualTicketDeduction(ticketsToRecover, currentTickets);
+  const actual = actualTicketDeduction(ticketsToRecover, currentTickets, options);
   if (actual < ticketsToRecover) {
     return `並扣回抽卡券：應扣 ${ticketsToRecover} 張，你目前只有 ${actual} 張，會扣到 0 張`;
   }
@@ -71,12 +84,12 @@ const findSubTask = (data: ConfirmData | null | undefined, id: string): SubTask 
   (data?.subTasks || []).find((t) => t.id === id) || (data?.archivedSubTasks || []).find((t) => t.id === id);
 
 /** 刪除單一任務（進行中或已完成的都一樣）的確認文字 */
-export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: string): string {
+export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
   const task = findSubTask(data, id);
   const { records, tickets } = historyRemovalImpact(data?.taskHistory, [id]);
   const lines = [`確定要刪除任務${nameOf(task, '（未命名任務）')}嗎？`, ''];
   if (records > 0) {
-    lines.push(`會一起刪除它的 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`);
+    lines.push(`會一起刪除它的 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`);
   } else {
     lines.push('這個任務沒有完成紀錄，不會扣抽卡券。');
   }
@@ -85,7 +98,7 @@ export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: s
 }
 
 /** 刪除整個計畫（進行中或已完成的計畫都一樣）的確認文字 */
-export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id: string): string {
+export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
   const major =
     (data?.majorTasks || []).find((t) => t.id === id) || (data?.archivedTasks || []).find((t) => t.id === id);
   const subIds = [
@@ -98,7 +111,7 @@ export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id:
     lines.push('這個計畫裡沒有任務。');
   } else if (records > 0) {
     lines.push(
-      `會一起刪除裡面的 ${subIds.length} 個任務和 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`
+      `會一起刪除裡面的 ${subIds.length} 個任務和 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`
     );
   } else {
     lines.push(`會一起刪除裡面的 ${subIds.length} 個任務。這些任務沒有完成紀錄，不會扣抽卡券。`);
@@ -126,7 +139,7 @@ export interface RevertCompletionImpact {
 }
 
 /**
- * 「撤銷最近一次完成」會造成的變化，算法與 AppDataContext.revertTaskCompletion 相同：
+ * 「撤銷最近一次完成」會造成的變化，算法與 domain/taskActions.ts 的 revertTaskCompletion 相同：
  * - 已歸檔的每日／每週任務：不刪紀錄、不扣券
  * - 其他情況：刪掉這個任務最新的一筆完成紀錄，扣回那筆紀錄記的券
  * - 進行中有這個任務、而且是每日／每週／隨時挑戰：只把進行中那一份的完成次數減 1
@@ -166,11 +179,11 @@ export function revertCompletionImpact(data: ConfirmData | null | undefined, id:
 }
 
 /** 撤銷最近一次完成的確認文字 */
-export function revertCompletionMessage(data: ConfirmData | null | undefined, id: string): string {
+export function revertCompletionMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
   const { task, records, tickets, movesBackToActive, countChange, archivedPlan, duplicate } = revertCompletionImpact(data, id);
   const lines = [`確定要撤銷${nameOf(task, '這個任務')}最近一次完成嗎？`, ''];
   if (records > 0) {
-    lines.push(`會刪除 1 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`);
+    lines.push(`會刪除 1 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`);
   } else {
     lines.push('完成紀錄和抽卡券都不會變動。');
   }

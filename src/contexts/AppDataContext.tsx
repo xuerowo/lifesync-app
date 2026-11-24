@@ -2,11 +2,13 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import type { ReactNode } from 'react';
 import { getTodayStr, getLocalISOString } from '../utils/index.ts';
 import { createDefaultData } from '../shared/defaultData.ts';
-import { completionRewardTickets, computeActivePriorityTasks, createRecentGuard, isOneTimeTask, isStoppedTask, priorityAfterCompletion, renumberPriorityTasks, restoreStoppedSubTask as restoreStoppedSubTaskChanges, stopSubTask as stopSubTaskChanges } from '../domain/tasks.ts';
-import { localStampedIsoFromUtcIso, parseLocalDate } from '../domain/dates.ts';
+import { computeActivePriorityTasks, createRecentGuard, isOneTimeTask, renumberPriorityTasks, restoreStoppedSubTask as restoreStoppedSubTaskChanges, stopSubTask as stopSubTaskChanges } from '../domain/tasks.ts';
+import { parseLocalDate } from '../domain/dates.ts';
 import { archivePlan, countIndicatorProgress, restorePlan } from '../domain/plans.ts';
 import { toSaveFailure } from '../domain/saveRetry.ts';
-import { revertStoppedTaskRecord } from '../domain/taskHistory.ts';
+import {
+  completeTask as completeTaskChanges, deletePlan as deletePlanChanges, deleteTask as deleteTaskChanges, revertTaskCompletion as revertTaskCompletionChanges,
+} from '../domain/taskActions.ts';
 import { withoutReenteredSecret } from '../domain/loadError.ts';
 import { AppDataContext } from './useAppData.ts';
 import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
@@ -14,7 +16,7 @@ import { createPendingRun, installFlushOnBackground } from '../platform/flushOnB
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
 import type { SaveFailure } from '../domain/saveRetry.ts';
-import type { ArchivedSubTask, LifeSyncData, PomodoroRecord, SubTask, TaskHistoryRecord } from '../types/data.ts';
+import type { LifeSyncData, PomodoroRecord, SubTask } from '../types/data.ts';
 import type { CloudProgress, LoadFailure, RestoreBackupResult, RestoreInfo, SecretField } from '../types/electronApi.ts';
 import type {
   AppDataContextValue, CompleteSubTaskOptions, DataUpdater, LoadBusy, LoadErrorState, RevertTaskCompletionOptions, TicketNotification,
@@ -303,70 +305,14 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     applyRevertTaskCompletion(id, skipTicketUpdate, options.recordId);
   };
 
+  // 規則見 domain/taskActions.ts；這裡只負責「扣了幾張券」的提示
   const applyRevertTaskCompletion = (id: string, skipTicketUpdate: boolean, recordId: string | undefined) => updateData(prev => {
-    const targetArchivedTask = prev.archivedSubTasks.find(t => t.id === id);
-    // 跟著計畫一起收起來的任務（計畫已完成）：撤銷不把它單獨拉回進行中，否則恢復計畫時會漏掉它；要改請先恢復計畫
-    if (targetArchivedTask?.archivedWithPlanId) return prev;
-    // 停止的任務（domain/tasks.ts 的 isStoppedTask）不是「完成」，沒有完成可以撤銷；要拿回來用 restoreStoppedSubTask。
-    // 只有番茄鐘指定了某一筆紀錄（recordId）時，刪掉那一筆、完成次數減 1，任務仍維持停止
-    if (targetArchivedTask && isStoppedTask(targetArchivedTask) && !prev.subTasks.some(t => t.id === id)) {
-      if (!recordId) return prev;
-      const reverted = revertStoppedTaskRecord(prev, id, recordId, !skipTicketUpdate);
-      if (!reverted) return prev;
-      const { ticketsDeducted, ...changes } = reverted;
-      if (ticketsDeducted > 0) {
-        setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
-      }
-      return { ...prev, ...changes };
+    const result = revertTaskCompletionChanges(prev, id, { recordId, deductTickets: !skipTicketUpdate });
+    if (!result) return prev;
+    if (result.ticketsDeducted > 0) {
+      setTicketNotification({ count: result.ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
-    const isRestoringRepetitive = targetArchivedTask && (targetArchivedTask.type === 'daily' || targetArchivedTask.type === 'weekly');
-    const historyIndex = isRestoringRepetitive ? -1 : prev.taskHistory.findIndex(h => (recordId ? h.id === recordId : h.taskId === id));
-    if (recordId && !isRestoringRepetitive && historyIndex === -1) return prev;
-    const newTaskHistory = [...prev.taskHistory];
-    let ticketsToRecover = 0;
-    
-    if (historyIndex !== -1) {
-      ticketsToRecover = completionRewardTickets(newTaskHistory[historyIndex]);
-      newTaskHistory.splice(historyIndex, 1);
-      if (!skipTicketUpdate && ticketsToRecover > 0) {
-        setTicketNotification({ count: ticketsToRecover, type: 'loss', id: crypto.randomUUID() });
-      }
-    }
-
-    const newTickets = (historyIndex !== -1 && !skipTicketUpdate)
-      ? Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover)
-      : (prev.lotteryTickets || 0);
-
-    const dailyTask = prev.subTasks.find(t => t.id === id);
-    if (dailyTask && (dailyTask.type === 'daily' || dailyTask.type === 'weekly' || dailyTask.type === 'infinite')) {
-      const newCount = Math.max(0, (dailyTask.completionCount || 0) - 1);
-      const remainingHistory = newTaskHistory.filter(h => h.taskId === id);
-      const lastRecord = remainingHistory.length > 0 ? remainingHistory[0] : null;
-
-      return {
-        ...prev,
-        lotteryTickets: newTickets,
-        taskHistory: newTaskHistory,
-        subTasks: prev.subTasks.map(t => t.id === id ? {
-          ...t,
-          completionCount: newCount,
-          // completedAt 是真正的 UTC 時間；lastCompletedAt 要用和其他地方一樣的「本地時間標 Z」格式
-          lastCompletedAt: lastRecord ? localStampedIsoFromUtcIso(lastRecord.completedAt) : null
-        } : t)
-      };
-    }
-
-    if (targetArchivedTask) {
-      return {
-        ...prev,
-        lotteryTickets: newTickets,
-        taskHistory: newTaskHistory,
-        archivedSubTasks: prev.archivedSubTasks.filter(t => t.id !== id),
-        subTasks: [...prev.subTasks, { ...targetArchivedTask, completed: false }]
-      };
-    }
-
-    return { ...prev, lotteryTickets: newTickets, taskHistory: newTaskHistory };
+    return { ...prev, ...result.changes };
   });
 
   const uncompleteSubTask = (id: string) => {
@@ -379,54 +325,21 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     });
   };
 
+  // 刪除任務、刪除計畫：連同完成紀錄一起刪，並扣回那些紀錄記的券（規則見 domain/taskActions.ts）
   const deleteSubTask = (id: string) => updateData(prev => {
-    const task = prev.subTasks.find(t => t.id === id) || prev.archivedSubTasks.find(t => t.id === id);
-    const relevantHistory = prev.taskHistory.filter(h => h.taskId === id);
-    const ticketsToRecover = relevantHistory.reduce((acc, h) => acc + completionRewardTickets(h), 0);
-    const newTickets = Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover);
-
-    if (ticketsToRecover > 0) {
-      setTicketNotification({ count: ticketsToRecover, type: 'loss', id: crypto.randomUUID() });
+    const { changes, ticketsDeducted } = deleteTaskChanges(prev, id);
+    if (ticketsDeducted > 0) {
+      setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
-
-    let newSubTasks = prev.subTasks;
-    if (task && task.isPriority) {
-        newSubTasks = renumberPriorityTasks(prev.subTasks, id);
-    }
-    return {
-      ...prev,
-      lotteryTickets: newTickets,
-      subTasks: newSubTasks.filter(t => t.id !== id),
-      archivedSubTasks: prev.archivedSubTasks.filter(t => t.id !== id),
-      taskHistory: prev.taskHistory.filter(h => h.taskId !== id)
-    };
+    return { ...prev, ...changes };
   });
 
   const deleteMajorTask = (id: string) => updateData(prev => {
-    // 寫成可以有 undefined：下面拿紀錄的 taskId（補登的紀錄沒有）來比對，undefined 一定比對不到
-    const subTaskIdsToDelete: (string | undefined)[] = [
-      ...prev.subTasks.filter(s => s.majorTaskId === id).map(s => s.id),
-      ...prev.archivedSubTasks.filter(s => s.majorTaskId === id).map(s => s.id)
-    ];
-    const relevantHistory = prev.taskHistory.filter(h => subTaskIdsToDelete.includes(h.taskId));
-    const ticketsToRecover = relevantHistory.reduce((acc, h) => acc + completionRewardTickets(h), 0);
-    const newTickets = Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover);
-
-    if (ticketsToRecover > 0) {
-      setTicketNotification({ count: ticketsToRecover, type: 'loss', id: crypto.randomUUID() });
+    const { changes, ticketsDeducted } = deletePlanChanges(prev, id);
+    if (ticketsDeducted > 0) {
+      setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
-
-    const remainingSubTasks = renumberPriorityTasks(prev.subTasks.filter(s => s.majorTaskId !== id));
-
-    return {
-      ...prev,
-      majorTasks: prev.majorTasks.filter(t => t.id !== id),
-      archivedTasks: prev.archivedTasks.filter(t => t.id !== id),
-      lotteryTickets: newTickets,
-      subTasks: remainingSubTasks,
-      archivedSubTasks: prev.archivedSubTasks.filter(s => s.majorTaskId !== id),
-      taskHistory: prev.taskHistory.filter(h => !subTaskIdsToDelete.includes(h.taskId))
-    };
+    return { ...prev, ...changes };
   });
 
   // 停止重複任務：不再出現在清單，完成紀錄、完成次數、抽卡券都保留（規則見 domain/tasks.ts）
@@ -476,34 +389,21 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     const majorTask = data.majorTasks.find(m => m.id === task.majorTaskId) ||
                       data.archivedTasks.find(m => m.id === task.majorTaskId);
 
+    // 寫完成紀錄、更新次數或歸檔（規則見 domain/taskActions.ts）。紀錄的內容用上面檢查過的 task
     updateData(prev => {
-      // 每日、每週任務完成後保留優先標記；一次性任務拿掉並重排（規則見 domain/tasks.ts）
-      let newSubTasks = priorityAfterCompletion(prev.subTasks, id);
-      let newArchivedSubTasks: ArchivedSubTask[] = [...prev.archivedSubTasks];
-
-      const completionRecord: TaskHistoryRecord = {
-        id: options.recordId || crypto.randomUUID(),
-        taskId: task.id,
-        title: task.title,
-        majorTaskTitle: majorTask?.title || '獨立任務',
-        indicatorId: task.indicatorId,
-        completedAt: new Date().toISOString(),
-        type: task.type,
-        // 不會是負數：舊資料裡的負數券數若照記，之後撤銷或刪除反而會加券
-        rewardTickets: completionRewardTickets(task, options)
+      const now = new Date();
+      return {
+        ...prev,
+        ...completeTaskChanges(prev, {
+          task,
+          planTitle: majorTask?.title,
+          recordId: options.recordId || crypto.randomUUID(),
+          completedAt: now.toISOString(),
+          // lastCompletedAt 用「本地時間標 Z」格式
+          lastCompletedAt: getLocalISOString(now),
+          rewardTickets: options.rewardTickets,
+        }),
       };
-
-      if (task.type === 'daily' || task.type === 'weekly' || task.type === 'infinite') {
-        newSubTasks = newSubTasks.map(t => t.id === id ? { ...t, completionCount: (t.completionCount || 0) + 1, lastCompletedAt: getLocalISOString() } : t);
-        return { ...prev, subTasks: newSubTasks, taskHistory: [completionRecord, ...prev.taskHistory] };
-      } else {
-        const taskToArchive = newSubTasks.find(t => t.id === id);
-        newSubTasks = newSubTasks.filter(t => t.id !== id);
-        if (taskToArchive) {
-           newArchivedSubTasks = [...newArchivedSubTasks, { ...taskToArchive, completed: true, completedAt: new Date().toISOString(), isPriority: false, priorityOrder: 0 }];
-        }
-        return { ...prev, subTasks: newSubTasks, archivedSubTasks: newArchivedSubTasks, taskHistory: [completionRecord, ...prev.taskHistory] };
-      }
     });
 
     return task;

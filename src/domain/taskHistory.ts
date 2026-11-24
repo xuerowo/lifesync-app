@@ -4,17 +4,18 @@
  * 規則：
  * - 只有每日、每週、隨時挑戰任務有完成次數（completionCount），成就和維度進度就是用它算的。
  *   一次性任務沒有完成次數，刪除或補登它的紀錄不改任何任務。
- * - 刪除一筆紀錄：它對應的任務完成次數減 1，最少到 0。
+ * - 刪除一筆紀錄：它對應的任務完成次數減 1，最少到 0（新同步啟用後可以關掉，見 CountClampOptions）。
  * - 補登一筆紀錄並選了對應的任務：那個任務的完成次數加 1。
  * - 進行中和「已完成」區的任務都算。舊資料裡同一個 id 同時在兩邊時，只改進行中那一份
- *   （和 AppDataContext.revertTaskCompletion 的做法一樣）。
+ *   （和 domain/taskActions.ts 的 revertTaskCompletion 做法一樣）。
  * - 刪除紀錄不扣抽卡券、補登不發抽卡券（和改版前一樣）。補登的紀錄記成 0 張券，
  *   之後撤銷或刪除任務時才不會扣到一張其實沒拿到的券。
  * - 不改 lastCompletedAt：刪掉今天的紀錄，任務仍顯示「今日已完成」；要撤銷今天的完成，用任務上的撤銷按鈕。
  * - 已經對不上的舊資料（完成次數比紀錄多）不會被自動修正。
  */
 
-import { completionRewardTickets } from './tasks.ts';
+import { completionRewardTickets, ticketsAfterDeduction } from './tasks.ts';
+import type { TicketClampOptions } from './tasks.ts';
 import type { ArchivedSubTask, LifeSyncData, MajorTask, SubTask, TaskHistoryRecord, TaskType } from '../types/data.ts';
 
 const COUNTED_TYPES: readonly (TaskType | undefined)[] = ['daily', 'weekly', 'infinite'];
@@ -24,6 +25,15 @@ export const hasCompletionCount = (task: Pick<SubTask, 'type'> | null | undefine
 
 /** 任務歷史相關函式需要的資料（沒有的清單當作空的） */
 export type HistoryData = Partial<Pick<LifeSyncData, 'subTasks' | 'archivedSubTasks' | 'taskHistory'>>;
+
+/** 完成次數要不要最少到 0 */
+export interface CountClampOptions {
+  /**
+   * true（預設，目前的規則）：完成次數最少到 0，原本存成負數的也當作 0。
+   * false：照實加減，可以變成負數（新同步啟用後改成只在畫面上顯示 0，見第 1 階段計畫修訂 A13）。
+   */
+  clampCompletionCount?: boolean;
+}
 
 /** 任務在哪個清單：進行中，或「已結束」區 */
 export type TaskListName = 'subTasks' | 'archivedSubTasks';
@@ -56,20 +66,23 @@ function findCountedTask(
   return archived && hasCompletionCount(archived) ? { list: 'archivedSubTasks', task: archived } : null;
 }
 
-const countOf = (task: Pick<SubTask, 'completionCount'> | null | undefined) => {
+// 存的完成次數；不是數字時當作 0。預設負數也當作 0
+const countOf = (task: Pick<SubTask, 'completionCount'> | null | undefined, clamp: boolean) => {
   const n = Number(task?.completionCount);
-  return Number.isFinite(n) ? Math.max(0, n) : 0;
+  if (!Number.isFinite(n)) return 0;
+  return clamp ? Math.max(0, n) : n;
 };
 
 /**
  * 這些紀錄被刪除（delta = -1）或補登（delta = +1）時，各任務完成次數的變化。
- * 回傳 [{ taskId, list, task, from, to }]，依紀錄出現的順序；次數最少到 0。
+ * 回傳 [{ taskId, list, task, from, to }]，依紀錄出現的順序；次數預設最少到 0（見 CountClampOptions）。
  * 沒對應到有完成次數的任務的紀錄不列入。
  */
 export function completionCountChanges(
   data: HistoryData | null | undefined,
   records: readonly (Pick<TaskHistoryRecord, 'taskId'> | null | undefined)[] | null | undefined,
   delta: number,
+  { clampCompletionCount = true }: CountClampOptions = {},
 ): CompletionCountChange[] {
   const byTask = new Map<string, { taskId: string; list: TaskListName; task: SubTask | ArchivedSubTask; times: number }>();
   for (const record of Array.isArray(records) ? records : []) {
@@ -80,8 +93,9 @@ export function completionCountChanges(
     byTask.set(found.task.id, entry);
   }
   return [...byTask.values()].map(({ times, ...rest }) => {
-    const from = countOf(rest.task);
-    return { ...rest, from, to: Math.max(0, from + delta * times) };
+    const from = countOf(rest.task, clampCompletionCount);
+    const to = from + delta * times;
+    return { ...rest, from, to: clampCompletionCount ? Math.max(0, to) : to };
   });
 }
 
@@ -102,11 +116,15 @@ function applyCountChanges(
 }
 
 /** 刪除任務歷史裡的這些紀錄（recordIds 是紀錄自己的 id），對應任務的完成次數跟著減少 */
-export function deleteHistoryRecords(data: HistoryData | null | undefined, recordIds: readonly string[]): HistoryChanges {
+export function deleteHistoryRecords(
+  data: HistoryData | null | undefined,
+  recordIds: readonly string[],
+  options: CountClampOptions = {},
+): HistoryChanges {
   const ids = new Set(recordIds);
   const history = data?.taskHistory || [];
   const removed = history.filter((h) => ids.has(h?.id));
-  const changes = completionCountChanges(data, removed, -1);
+  const changes = completionCountChanges(data, removed, -1, options);
   return {
     taskHistory: history.filter((h) => !ids.has(h?.id)),
     ...applyCountChanges(data, changes),
@@ -122,12 +140,16 @@ const timeOf = (record: Pick<TaskHistoryRecord, 'completedAt'> | null | undefine
  * 這樣「撤銷最近一次完成」才會撤到真正最新的那一筆，而不是剛補登的舊紀錄。
  * 有對應的任務時，那個任務的完成次數加 1。
  */
-export function addHistoryRecord(data: HistoryData | null | undefined, record: TaskHistoryRecord): HistoryChanges {
+export function addHistoryRecord(
+  data: HistoryData | null | undefined,
+  record: TaskHistoryRecord,
+  options: CountClampOptions = {},
+): HistoryChanges {
   const history = data?.taskHistory || [];
   const time = timeOf(record);
   let index = history.findIndex((h) => timeOf(h) < time);
   if (index === -1) index = history.length;
-  const changes = completionCountChanges(data, [record], 1);
+  const changes = completionCountChanges(data, [record], 1, options);
   return {
     taskHistory: [...history.slice(0, index), record, ...history.slice(index)],
     ...applyCountChanges(data, changes),
@@ -182,22 +204,25 @@ export function historyFieldsFromTask(
 /**
  * 番茄鐘撤銷任務 taskId 的某一筆完成紀錄（recordId），但那個任務已經停止了（domain/tasks.ts 的 isStoppedTask）：
  * 刪掉那一筆紀錄、完成次數減 1，任務仍維持停止（不會被搬回清單）。
- * deductTickets 為 true 時扣回那筆紀錄記的券（最少到 0）；番茄鐘的券要結算才發，所以它傳 false。
- * 回傳要更新的 { taskHistory, subTasks, archivedSubTasks, lotteryTickets } 和 ticketsDeducted；
- * 找不到這個任務的這筆紀錄時回傳 null。
+ * deductTickets 為 true 時扣回那筆紀錄記的券；番茄鐘的券要結算才發，所以它傳 false。
+ * 券預設最少到 0（options.clampTickets；不扣券時，原本是負數也會變成 0，和改版前一樣），
+ * 完成次數預設最少到 0（options.clampCompletionCount）。
+ * 回傳要更新的 { taskHistory, subTasks, archivedSubTasks, lotteryTickets } 和 ticketsDeducted
+ * （那筆紀錄記的張數，不受最少到 0 影響；不扣券時是 0）；找不到這個任務的這筆紀錄時回傳 null。
  */
 export function revertStoppedTaskRecord(
   data: (HistoryData & Partial<Pick<LifeSyncData, 'lotteryTickets'>>) | null | undefined,
   taskId: string,
   recordId: string,
   deductTickets: boolean = false,
+  options: TicketClampOptions & CountClampOptions = {},
 ): (HistoryChanges & { lotteryTickets: number; ticketsDeducted: number }) | null {
   const record = (data?.taskHistory || []).find((h) => h?.id === recordId && h?.taskId === taskId);
   if (!record) return null;
   const ticketsDeducted = deductTickets ? completionRewardTickets(record) : 0;
   return {
-    ...deleteHistoryRecords(data, [recordId]),
-    lotteryTickets: Math.max(0, (data?.lotteryTickets || 0) - ticketsDeducted),
+    ...deleteHistoryRecords(data, [recordId], options),
+    lotteryTickets: ticketsAfterDeduction(data?.lotteryTickets, ticketsDeducted, options),
     ticketsDeducted,
   };
 }
