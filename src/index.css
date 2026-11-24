@@ -11,6 +11,23 @@
     overflow: hidden;
   }
 
+  /* 手機（Android）全螢幕時，上方狀態列、下方手勢列會蓋在畫面上，最外層要讓開這些位置。
+     Capacitor 8 會注入 --safe-area-inset-*（舊版 Android WebView 的 env() 數值不可靠），沒有時改用 env()；
+     電腦版、一般瀏覽器兩者都是 0，畫面不變。
+     固定在畫面頂端的元素（番茄鐘小膠囊、存檔失敗提示）不受這裡的留白影響，另外用 --app-safe-top 往下移。 */
+  #root {
+    --app-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    --app-safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+    --app-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --app-safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+    padding: var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
+  }
+
+  /* 讓開的位置露出的是最外層的底色：上半和主畫面頂端的天藍色一樣、下半和底部的白色一樣 */
+  html {
+    background: linear-gradient(to bottom, #7dd3fc 50%, #ffffff 50%);
+  }
+
   /* 永遠預留捲軸的位置（左右各留一樣寬），切換長短不同的頁面時畫面不會左右跳動 */
   .app-scroll {
     overflow-y: auto;

@@ -312,7 +312,7 @@ const App = () => {
             initial={{ y: -100, x: '-50%', opacity: 0 }}
             animate={{ y: 0, x: '-50%', opacity: 1 }}
             exit={{ y: -100, x: '-50%', opacity: 0 }}
-            className="fixed top-2 md:top-4 left-1/2 z-[100] px-4 md:px-6 py-1.5 md:py-2 bg-white/80 backdrop-blur-xl rounded-full border border-white shadow-2xl flex items-center gap-3 md:gap-4 cursor-pointer hover:bg-white transition-colors"
+            className="fixed top-[calc(0.5rem+var(--app-safe-top))] md:top-[calc(1rem+var(--app-safe-top))] left-1/2 z-[100] px-4 md:px-6 py-1.5 md:py-2 bg-white/80 backdrop-blur-xl rounded-full border border-white shadow-2xl flex items-center gap-3 md:gap-4 cursor-pointer hover:bg-white transition-colors"
             onClick={() => { setActiveTab('tasks'); setTaskSubTab('pomodoro'); }}
           >
             <div className={`w-2 h-2 md:w-3 md:h-3 rounded-full ${pomodoroAwaiting ? 'bg-amber-400' : pomodoroIsPaused ? 'bg-slate-300' : (pomodoroStatus === 'break' ? 'bg-emerald-400' : 'bg-sky-400')} ${pomodoroIsPaused ? '' : 'animate-pulse'}`} />

@@ -19,7 +19,7 @@ const SaveErrorBanner = ({ saveError, isRetrying = false, onRetry }: SaveErrorBa
   // describeSaveError 在沒有 saveError 時一定回傳 null，多判斷 saveError 只是讓型別檢查知道下面讀得到 saveError.code
   if (!saveError || !text) return null;
   return (
-    <div className="fixed top-0 inset-x-0 z-[700] px-3 pt-3 pointer-events-none">
+    <div className="fixed top-0 inset-x-0 z-[700] px-3 pt-[calc(0.75rem+var(--app-safe-top))] pointer-events-none">
       <div
         role="alert"
         className="pointer-events-auto mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border-2 border-rose-300 bg-rose-600 text-white px-4 py-3 shadow-2xl"
