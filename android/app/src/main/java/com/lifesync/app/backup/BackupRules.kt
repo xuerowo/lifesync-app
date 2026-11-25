@@ -41,6 +41,13 @@ object BackupRules {
      */
     fun isRestorableGalleryName(name: String): Boolean = GalleryNames.isSyncableName(name)
 
+    /**
+     * 讀 zip 時項目名稱的第一道處理：反斜線換成 '/'。
+     * Windows PowerShell 5.1 的 Compress-Archive 用反斜線當路徑分隔（'gallery\x.png'）。
+     * 一定要在所有名稱檢查（'..'、開頭 '/'、磁碟機、空的段）之前做，之後的檢查看到的就都是 '/'，不會因此多出能穿越的路徑。
+     */
+    fun normalizeEntryName(raw: String): String = raw.replace('\\', '/')
+
     /** zip 項目名稱能不能看（和 backupZip.ts 的 isPlainEntryName 相同） */
     fun isPlainEntryName(entry: String): Boolean {
         if (entry.isEmpty() || entry.contains('\\') || entry.startsWith("/")) return false

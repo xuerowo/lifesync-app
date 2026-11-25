@@ -459,10 +459,43 @@ class BackupZipTest {
             val zip = rawZip(listOf(raw("lifesync-data.json", data), raw(evil, ByteArray(3))))
             expectCode(BackupErrorCode.CORRUPT) { read(zip) }
         }
-        // 反斜線的「路徑」只是一個怪名字：略過
-        val zip = rawZip(listOf(raw("lifesync-data.json", data), raw("gallery\\..\\evil.png", ByteArray(3))))
-        assertEquals(1, read(zip).ignoredEntries)
+        // 反斜線先換成 '/' 再檢查：Windows PowerShell 5.1 壓的 zip 用反斜線，穿越的寫法一樣整個拒絕
+        for (evil in listOf("..\\evil.png", "gallery\\..\\evil.png", "\\evil.png")) {
+            val zip = rawZip(listOf(raw("lifesync-data.json", data), raw(evil, ByteArray(3))))
+            expectCode(BackupErrorCode.CORRUPT) { read(zip) }
+        }
         assertFalse(File(tmp.root.parentFile, "evil.png").exists())
+        // 磁碟機、空的段、子資料夾：不是穿越，但不是安全的名字，略過
+        for (odd in listOf("C:\\evil.png", "gallery\\\\evil.png", "gallery\\sub\\evil.png")) {
+            val zip = rawZip(listOf(raw("lifesync-data.json", data), raw(odd, ByteArray(3))))
+            assertEquals(1, read(zip).ignoredEntries)
+        }
+        // 反斜線和 '/' 寫同一個名稱：算兩個同名項目
+        expectCode(BackupErrorCode.CORRUPT) {
+            read(rawZip(listOf(raw("lifesync-data.json", data), raw("gallery/a.png", ByteArray(3)), raw("gallery\\a.png", ByteArray(3)))))
+        }
+    }
+
+    @Test
+    fun powerShell51BackslashZipRestores() {
+        // Windows PowerShell 5.1 的 Compress-Archive：外面一層資料夾、項目名稱用反斜線、資料夾項目以反斜線結尾
+        val img = randomBytes(3000, 31)
+        val folder = "LifeSync_Backup_20261125_093000"
+        val zip = rawZip(listOf(
+            raw("$folder\\", ByteArray(0)),
+            raw("$folder\\gallery\\", ByteArray(0)),
+            raw("$folder\\gallery\\貓 #1.jpg", img),
+            raw("$folder\\lifesync-data.json", dataJson.toByteArray()),
+        ))
+        val opened = read(zip)
+        assertNull(opened.manifest)
+        assertEquals("$folder/", opened.root)
+        assertEquals(dataJson, opened.dataJson)
+        assertEquals(1, opened.imageCount)
+        assertEquals(0, opened.ignoredEntries)
+        val local = gallery()
+        assertEquals(1, restore(zip, opened, local).added)
+        assertArrayEquals(img, File(local, "貓 #1.jpg").readBytes())
     }
 
     @Test

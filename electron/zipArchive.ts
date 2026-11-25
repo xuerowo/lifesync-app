@@ -541,6 +541,9 @@ async function readCentralDirectory(handle: FileHandle): Promise<ZipEntry[]> {
         'zip 裡的檔名不是 UTF-8 編碼（多半是舊版的壓縮工具壓的），LifeSync 看不懂。請先解壓縮，再用「還原以前的資料夾備份」，或用 7-Zip 重新壓縮',
       );
     }
+    // Windows PowerShell 5.1 的 Compress-Archive 用反斜線當路徑分隔（'gallery\x.png'）：
+    // 在所有名稱檢查（'..'、開頭 '/'、磁碟機、空的段）之前先換成 '/'，之後的檢查看到的就都是 '/'，不會因此多出能穿越的路徑
+    name = name.replaceAll('\\', '/');
     if (names.has(name)) throw new ZipError('CORRUPT', `zip 裡有兩個同名的項目：${name}`);
     names.add(name);
     const isDirectory = name.endsWith('/');
