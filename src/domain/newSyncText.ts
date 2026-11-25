@@ -2,8 +2,12 @@
 // 電腦版只在新同步打開時（沙盒加 --new-sync）才會用到；新同步沒開時畫面完全不變。
 // 手機（Android App）的設定頁「雲端同步」也用這一份：有不一樣說法的函式多一個 device 參數（SyncTextDevice），
 // 不給時是沙盒的說法，和原本逐字一樣。
-// 純函式，不碰 React；tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 有對照。
+// 第 6 階段：安裝版的電腦打開新同步（用戶自己的雲端設定）用 device 'desktopUser'，大多和沙盒一樣，
+// 只有標題、主密碼解不開、檢查雲端擋下時不一樣；啟用步驟、檢查圖庫、複製舊圖庫的文字在最後面。
+// 純函式，不碰 React；tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx、tests/newSyncActivation.test.ts 有對照。
 
+import type { ActivationStep, GalleryProbeRun, LegacyCopyRun, NotReadyReason } from '../platform/newSyncActivation.ts';
+import type { LegacyCopyProgress } from '../platform/legacyGalleryCopy.ts';
 import type { BlockReason, SyncOutcome } from '../sync/engine.ts';
 import type { SyncNotice } from '../sync/notices.ts';
 import { PRE_RESTORE_SAVEPOINT_NAME as PRE_RESTORE_NAME } from '../sync/savepoints.ts';
@@ -16,10 +20,11 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
  * - sandbox：電腦上測試用的電腦版（沙盒加 --new-sync），預設，和原本的說法一樣
  * - phoneTest：手機測試版（「LifeSync 測試版」，只連電腦上的模擬雲端，設定是建置時內建的）
  * - phoneUser：手機正式版（用戶自己填雲端設定）
+ * - desktopUser：安裝版的電腦打開了新同步（第 6 階段，用戶自己的雲端設定）
  */
-export type SyncTextDevice = 'sandbox' | 'phoneTest' | 'phoneUser';
+export type SyncTextDevice = 'sandbox' | 'phoneTest' | 'phoneUser' | 'desktopUser';
 
-const isPhone = (device: SyncTextDevice) => device !== 'sandbox';
+const isPhone = (device: SyncTextDevice) => device === 'phoneTest' || device === 'phoneUser';
 
 /** 毫秒 → 「2026/11/24 14:03」（這台電腦的時間）；沒有時間時是「不知道時間」 */
 export function formatSyncTime(ms: number | null | undefined): string {
@@ -103,6 +108,7 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
       if (device === 'phoneUser') {
         return '雲端上的資料用這支手機存的主密碼解不開。請在下面的「雲端設定」重新輸入主密碼（要和電腦版用的一樣），再按「儲存並同步」。';
       }
+      if (device === 'desktopUser') return DESKTOP_USER_WRONG_PASSWORD_TEXT;
       return '雲端上的資料用這台的主密碼解不開。請確認這台的主密碼和另一台一樣。';
     case 'cloudUnreadable':
       return '雲端上有檔案讀不出來（可能壞掉，或另一台還在上傳），這次先不同步，等一下會再試。';
@@ -188,6 +194,8 @@ export function describeSyncOutcome(
       if (device === 'phoneUser') return { tone: 'warning', text: PHONE_OFFLINE_TEXT };
       return { tone: 'warning', text: '連不上雲端，等連得上時會再同步。這台的修改都有存在電腦裡。' };
     default: {
+      // 第 6 階段：第一次同步前的檢查雲端沒通過（S6）
+      if (device === 'desktopUser' && outcome.step === 'probe') return { tone: 'error', text: probeFailureText(outcome.code, outcome.message) };
       const detail = `（技術細節：${outcome.step}／${outcome.code}：${outcome.message}）`;
       // 帳號密碼不對：再試幾次也不會好，要用戶自己去改，所以不說「等一下會再試」
       if (outcome.code === 'AUTH_FAILED') {
@@ -439,6 +447,20 @@ export const OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
   '按「取消」：另一台不受影響，這台改用雲端上目前的資料。這份備份的內容會先另外存一份，之後還找得回來。\n\n' +
   '雲端上還沒有資料時，兩個選擇的結果一樣。';
 
+/**
+ * 同上，手機版的說法（第 2 階段計畫修訂 B17）：手機沒有「新同步」和舊方式之分，備份沒有同步資訊＝加入雲端同步之前存的。
+ * 手機不會自己開始一份新的同步資料，雲端是空的時要等電腦版先放一份上去
+ */
+export const PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
+  '找到的備份是這支手機加入雲端同步之前存的，要怎麼用它？\n\n' +
+  '按「確定」：所有裝置（包括電腦）都回到這份備份的內容。在那之後各裝置做的修改都會被復原。\n\n' +
+  '按「取消」：其他裝置不受影響，這支手機改用雲端上目前的資料。這份備份的內容會先在手機上另外存一份。\n\n' +
+  '雲端上還沒有資料時，要等電腦版開始同步之後，這支手機才會照你的選擇處理。';
+
+/** 「載入最近備份」找到沒有同步資訊的備份時的確認（手機、電腦說法不同） */
+export const oldBackupWholeRestoreConfirm = (device: SyncTextDevice = 'sandbox'): string =>
+  isPhone(device) ? PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM : OLD_BACKUP_WHOLE_RESTORE_CONFIRM;
+
 // ── 整份還原（完整備份、匯入 JSON、舊的雲端備份）在新同步打開時的補充 ─────────
 
 export const WHOLE_RESTORE_SYNC_NOTE =
@@ -567,4 +589,210 @@ export function phoneCloudSavedText(
   if (!outcome) return { tone: 'warning', text: '已經儲存雲端設定。這次還沒能同步，等一下會自動再試，也可以按上面的「立即同步」。' };
   const result = describeSyncOutcome(outcome, { device });
   return { tone: result.tone, text: `已經儲存雲端設定。${result.text}` };
+}
+
+// ── 第 6 階段：安裝版的電腦打開新同步（device 'desktopUser'）─────────────────────────────
+
+/** 「雲端同步」區塊的標題（沒有「（測試中）」） */
+export const DESKTOP_USER_PANEL_TITLE = '雲端同步';
+
+/** 主密碼解不開雲端上的同步資料（新同步開著時不能改主密碼，S5） */
+export const DESKTOP_USER_WRONG_PASSWORD_TEXT =
+  '雲端上的同步資料用這台電腦的主密碼解不開，這次先不同步（這台的資料沒有動）。每台裝置的主密碼要一樣。' +
+  '新同步開著時不能改主密碼：要改的話，請先關閉新同步，在「雲端設定」改好主密碼，再重新啟用。';
+
+/** 雲端設定的欄位（缺哪些時說給用戶聽） */
+export type CloudConfigField = 'url' | 'username' | 'password' | 'masterPassword';
+
+const CLOUD_CONFIG_FIELD_NAMES: Record<CloudConfigField, string> = {
+  url: '伺服器網址',
+  username: '使用者名稱',
+  password: '應用程式密碼',
+  masterPassword: '資料加密主密碼',
+};
+
+/** 雲端設定沒填完整（控制器的 configError；不連雲端） */
+export function desktopUserConfigMissingText(missing: readonly CloudConfigField[]): string {
+  const names = missing.map((f) => `「${CLOUD_CONFIG_FIELD_NAMES[f]}」`).join('、');
+  return `雲端設定還沒填完整（缺少${names}），所以還不能同步。請在下面的「雲端設定」填好。`;
+}
+
+/** 檢查雲端沒通過時，看錯誤代號補一句該怎麼做 */
+const PROBE_CODE_HINTS: Record<string, string> = {
+  AUTH_FAILED: '使用者名稱或應用程式密碼不對（應用程式密碼不是你的登入密碼），請在「雲端設定」重新填一次。',
+  FORBIDDEN: '雲端拒絕了這個帳號，請確認這個帳號可以用 WebDAV 連線、而且有寫入的權限。',
+  INSUFFICIENT_STORAGE: '雲端的空間不夠了，請先在雲端服務網站清出一些空間。',
+  RATE_LIMITED: '雲端暫時拒絕太頻繁的連線，請等幾分鐘再按「立即同步」。',
+  SERVER_ERROR: '雲端伺服器回了錯誤，可能是暫時的，請等一下再按「立即同步」。',
+  LOCKED: '雲端上的檔案被鎖住了，請等一下再按「立即同步」。',
+  UNSUPPORTED_METHOD: '這個雲端不支援新同步一定要用到的動作，目前沒辦法用新同步。',
+  TLS_ERROR: '伺服器的安全憑證有問題，連線被擋下來了。請確認網址有沒有打錯。',
+  HOST_NOT_ALLOWED: '這個版本不准連到這個網址。',
+  CLEARTEXT_NOT_ALLOWED: '這個網址是 http:// 開頭、連線沒有加密，不能用。請改用 https:// 開頭的網址。',
+};
+
+/** 檢查雲端被擋下時都會說的：什麼都沒動 */
+const PROBE_NOTHING_CHANGED = '這台的資料沒有轉換，也還沒有上傳任何資料。';
+
+/** 伺服器要求轉址（REDIRECT）：不跟著轉，請用戶檢查網址或回報 */
+export const PROBE_REDIRECT_TEXT =
+  '檢查雲端時，伺服器要求轉到別的網址。為了安全，LifeSync 不會跟著轉，所以先不開始同步。' +
+  PROBE_NOTHING_CHANGED +
+  '\n請確認「雲端設定」的網址有沒有打完整（例如 Koofr 是 https://app.koofr.net/dav/Koofr）。網址沒有錯的話，請把下面的技術細節回報給開發者。';
+
+/**
+ * 第一次同步前的檢查雲端沒通過（S6；describeSyncOutcome 的 desktopUser 在 step 'probe' 時用）。
+ * 改好之後按「立即同步」會再檢查一次
+ */
+export function probeFailureText(code: string, message: string): string {
+  const detail = `（技術細節：檢查雲端／${code}：${message}）`;
+  if (code === 'REDIRECT') return `${PROBE_REDIRECT_TEXT}\n${detail}`;
+  const hint =
+    PROBE_CODE_HINTS[code] ?? '請確認「雲端設定」的網址是 WebDAV 的網址，再按「立即同步」試一次；一直不行的話，請把下面的技術細節回報給開發者。';
+  return `檢查雲端時，有一個新同步一定要用到的動作（建資料夾、放檔案或列出檔案）沒有成功，所以先不開始同步。${PROBE_NOTHING_CHANGED}\n${hint}\n${detail}`;
+}
+
+// 啟用的步驟（§2「Desktop ON」：① 檢查雲端 ② 第一次同步 ③ 檢查圖庫 ④ 複製舊圖庫 ⑤ 建立存檔點 ⑥ 完成）
+
+/** 每一步的名稱和做什麼（啟用進度清單用；completed 是 ⑥） */
+export const ACTIVATION_STEP_TEXT: Record<ActivationStep, { title: string; hint: string }> = {
+  probe: {
+    title: '檢查雲端',
+    hint: '在雲端的 LifeSync 資料夾放一個小的測試檔，試試看新同步要用的動作都能用，試完就刪掉。沒通過的話不會上傳任何資料。',
+  },
+  firstSync: {
+    title: '第一次同步（轉換、上傳）',
+    hint: '把這台的資料轉成新同步的格式，加密後放上雲端。雲端上已經有新同步的資料時，會改用雲端上的（換之前先備份一份）。',
+  },
+  galleryProbe: {
+    title: '檢查圖庫',
+    hint: '在雲端放兩個小的測試檔，試試看雲端會不會把已經有的圖片蓋掉、會不會告訴我們檔案大小，試完就刪掉。',
+  },
+  galleryCopy: {
+    title: '複製舊圖庫',
+    hint: '把以前「上傳圖庫」放在雲端的圖片複製一份到新同步的圖庫，手機才看得到。原本的那份不會動。可以中途取消，之後再按會接著做。',
+  },
+  savepoint: {
+    title: '建立存檔點「啟用新同步」',
+    hint: '存一份現在的資料，之後想回到剛啟用時的樣子可以讀回它。',
+  },
+  completed: {
+    title: '現在可以在手機安裝正式版',
+    hint: '電腦這邊都準備好了。照「正式啟用指南」在手機安裝 LifeSync，填一樣的雲端網址和使用者名稱、另一組應用程式密碼，以及一樣的主密碼。',
+  },
+};
+
+/** 一步的狀態（清單上每一步後面那一小段） */
+export function activationStepStateText(state: 'done' | 'current' | 'pending' | 'failed'): string {
+  switch (state) {
+    case 'done':
+      return '完成';
+    case 'current':
+      return '正在做';
+    case 'failed':
+      return '沒有成功';
+    default:
+      return '還沒做';
+  }
+}
+
+/** 還不能做這步的原因 */
+export const ACTIVATION_NOT_READY_TEXT: Record<NotReadyReason, string> = {
+  firstSyncPending: '要先第一次同步成功，才能做這一步。',
+  galleryProbePending: '要先通過圖庫檢查，才能複製舊圖庫。',
+  notActive: '新同步還沒開始（要先第一次同步成功），這一步先等一下。',
+  noCloudAccess: '現在連不上雲端（或雲端設定沒填好），等一下再試。',
+};
+
+/** ③ 檢查圖庫的結果 */
+export function galleryProbeText(run: GalleryProbeRun): { tone: 'ok' | 'warning' | 'error'; text: string } {
+  switch (run.status) {
+    case 'notReady':
+      return { tone: 'warning', text: ACTIVATION_NOT_READY_TEXT[run.reason] };
+    case 'ok':
+      return { tone: 'ok', text: '圖庫檢查通過，可以開始複製舊圖庫。' };
+    case 'overwrote':
+      return {
+        tone: 'warning',
+        text: '圖庫檢查發現：這個雲端就算被要求「不要蓋掉」，還是會把已經有的檔案蓋掉。複製時會先看雲端上有沒有那張才放，所以照樣可以複製；這件事會記下來。',
+      };
+    case 'noSize':
+      return {
+        tone: 'error',
+        text: '圖庫檢查發現：這個雲端不會告訴我們檔案有多大，沒辦法確認圖片有完整複製過去，所以先不複製舊圖庫。資料的同步不受影響。請把這個情況回報給開發者。',
+      };
+    default:
+      return {
+        tone: 'error',
+        text: `檢查圖庫時出了問題（可能是連不上雲端），等一下再按「再試一次」。${run.result.problems.length ? `\n（技術細節：${run.result.problems.join('；')}）` : ''}`,
+      };
+  }
+}
+
+/** ④ 複製舊圖庫的進度（例如「正在複製第 3／120 張：cat.jpg」） */
+export function legacyCopyProgressText(p: LegacyCopyProgress): string {
+  switch (p.phase) {
+    case 'checking':
+      return '正在確認主密碼解得開舊圖庫……';
+    case 'verifying':
+      return '複製完了，正在核對每張圖片的大小……';
+    default:
+      return `正在複製第 ${Math.min(p.done + 1, p.total)}／${p.total} 張${p.current ? `：${p.current}` : ''}`;
+  }
+}
+
+const copyErrorDetail = (errors: readonly { name: string; code: string }[]) =>
+  errors.length ? `\n（技術細節：${errors.slice(0, 3).map((e) => `${e.name ? `${e.name}：` : ''}${e.code}`).join('；')}）` : '';
+
+/** ④ 複製舊圖庫的結果 */
+export function legacyCopyResultText(run: LegacyCopyRun): { tone: 'ok' | 'warning' | 'error'; text: string } {
+  if (run.status === 'notReady') return { tone: 'warning', text: ACTIVATION_NOT_READY_TEXT[run.reason] };
+  const r = run.result;
+  const skipped = r.skippedUnsafe + r.skippedNames.length;
+  const skippedNote = skipped > 0 ? `\n有 ${skipped} 個檔名不安全的檔案沒有複製（留在原本的地方）。` : '';
+  switch (r.status) {
+    case 'nothingToCopy':
+      return { tone: 'ok', text: `雲端上沒有舊圖庫的圖片，不用複製。${skippedNote}` };
+    case 'passwordMismatch':
+      return {
+        tone: 'error',
+        text: '舊圖庫的圖片用這台的主密碼解不開，所以一張都沒有複製（新舊圖庫要用同一個主密碼，手機才看得到）。請確認以前上傳圖庫時用的主密碼。',
+      };
+    case 'cancelled':
+      return { tone: 'warning', text: `已經取消。這次複製了 ${r.copied} 張；已經複製好的會留著，之後按「再試一次」會從還沒複製的接著做。` };
+    case 'unsupported':
+      return { tone: 'error', text: '這個版本沒辦法複製舊圖庫。' };
+    case 'failed':
+      return {
+        tone: 'error',
+        text: `複製到一半出了問題（可能是連不上雲端），先停下來。這次複製了 ${r.copied} 張；已經複製好的會留著，之後按「再試一次」會接著做。${copyErrorDetail(r.errors)}`,
+      };
+    default: {
+      const problems: string[] = [];
+      if (r.failed > 0) problems.push(`有 ${r.failed} 張沒有複製成功`);
+      if (r.sizeMismatch.length > 0) {
+        problems.push(`有 ${r.sizeMismatch.length} 張複製過去的大小不對（${r.sizeMismatch.slice(0, 5).join('、')}${r.sizeMismatch.length > 5 ? ' 等' : ''}）`);
+      }
+      const counts = `共 ${r.total} 張：這次複製了 ${r.copied} 張，${r.already} 張之前就有了。`;
+      if (problems.length > 0) {
+        return { tone: 'warning', text: `舊圖庫複製完了，但${problems.join('，')}。請按「再試一次」。\n${counts}${skippedNote}${copyErrorDetail(r.errors)}` };
+      }
+      const overwroteNote = run.overwroteServer ? '（這個雲端會蓋掉已有的檔案，所以每張都先確認過才放。）' : '';
+      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${overwroteNote}${skippedNote}` };
+    }
+  }
+}
+
+/** ⑤ 建立「啟用新同步」存檔點的結果（ActivationSavepointRun 的 status；created 但還沒上傳時用 pendingUpload） */
+export function activationSavepointText(status: 'created' | 'pendingUpload' | 'full' | 'unavailable'): { tone: 'ok' | 'warning'; text: string } {
+  switch (status) {
+    case 'created':
+      return { tone: 'ok', text: '已經建立存檔點「啟用新同步」。' };
+    case 'pendingUpload':
+      return { tone: 'ok', text: '已經建立存檔點「啟用新同步」（先存在這台，連上雲端時會自動補傳）。' };
+    case 'full':
+      return { tone: 'warning', text: SAVEPOINTS_FULL_TEXT };
+    default:
+      return { tone: 'warning', text: '現在還不能建立存檔點：要先和雲端同步成功一次（先按「立即同步」）。' };
+  }
 }

@@ -21,6 +21,15 @@
 // 手機版（第 2 階段計畫 D4）用同一個控制器：src/platform/phoneSync.ts 給一個照 DesktopSyncApi 做的手機版 api，
 // 加上 allowConvert: false（只加入）、legacyRestore: false（不碰舊的整份雲端備份）、closeTarget: null。
 // 這些選項不給時（電腦版）行為和以前完全一樣。
+//
+// 第 6 階段（第 6 階段計畫 S3、S6）：安裝版的電腦也可以打開新同步。這時 configSource 是 'user'：
+// - 雲端連線用畫面資料的 cloudConfig（網址、使用者名稱、應用程式密碼、主密碼），完全不呼叫 api.syncTestConfigGet；
+//   缺欄位時 configError 是一句白話（不連雲端）。網址、帳號、應用程式密碼改了由畫面呼叫 reconfigure()；
+//   主密碼一經用上就不換（新同步開著時不能改主密碼，S5）
+// - 有 activation（開關檔裡的啟用紀錄）時，第一次同步前先檢查雲端（newSyncActivation.ts 的 runSyncProbe）：
+//   沒通過就擋下，什麼都不轉換、不上傳；試出來不支援的 COPY、MOVE 記下來，之後開 App 交給引擎（options.support）；
+//   第一次同步成功時記下 firstSync
+// configSource 不給（'test'）、沒有 activation 時，行為和以前完全一樣。
 
 import { createElectronBackend } from './appData.ts';
 import type { AppLoadResult } from './appData.ts';
@@ -61,6 +70,11 @@ import type { SessionOptions } from '../sync/session.ts';
 import type { LifeSyncData } from '../types/data.ts';
 import type { ElectronAPI, SnapshotResult } from '../types/electronApi.ts';
 import { decryptData } from '../utils/crypto.ts';
+import { desktopUserConfigMissingText } from '../domain/newSyncText.ts';
+import type { CloudConfigField } from '../domain/newSyncText.ts';
+import type { ActivationRecord, ActivationRecordPatch, ActivationSupport, NewSyncConfigSource, NewSyncSettingResult } from '../shared/newSyncSetting.ts';
+import { ipcActivationStore, runSyncProbe } from './newSyncActivation.ts';
+import type { ActivationStore } from './newSyncActivation.ts';
 
 /** 控制器用到的 electronAPI（測試可以給假的） */
 export type DesktopSyncApi = Pick<
@@ -130,6 +144,17 @@ export interface DesktopSyncDeps {
    * 手機給 false：永遠不會呼叫 cloudDownload
    */
   legacyRestore?: boolean;
+  /**
+   * 用哪一份雲端設定（第 6 階段 S3；預設 'test'）：
+   * - test：api.syncTestConfigGet()（沙盒的測試設定，只准本機假雲端；手機版的 api 給自己的設定）
+   * - user：畫面資料的 cloudConfig（用戶自己填的），不呼叫 syncTestConfigGet
+   */
+  configSource?: NewSyncConfigSource;
+  /**
+   * 啟用紀錄（第 6 階段，電腦版開關檔的 activation；只在 configSource 'user' 時給）。
+   * 有給時：還沒檢查過雲端（probe 沒有成功的紀錄）就在第一次同步前檢查（S6）；第一次同步成功時記 firstSync
+   */
+  activation?: ActivationStore;
 }
 
 /** 畫面（AppDataContext）提供給控制器的東西 */
@@ -165,6 +190,10 @@ export interface DesktopSyncStatus {
   loadWarning: string | null;
   /** 最近一次加入雲端那組資料前，這台原本的資料備份到哪（快照檔的完整路徑；沒加入過、或不知道時是 null） */
   joinBackupPath: string | null;
+  /** 啟用紀錄（只有給了 activation 的控制器才有這欄；還沒讀到時 null） */
+  activation?: ActivationRecord | null;
+  /** 檢查雲端沒通過，同步擋下來了（只有給了 activation 的控制器才有這欄）；原因在 lastOutcome（step 'probe'） */
+  probeBlocked?: boolean;
 }
 
 /** 讀檔的結果：畫面照常處理 result；needsSave 時要馬上存一次（開檔時補蓋了戳記、或換了裝置代號） */
@@ -238,8 +267,10 @@ export interface DesktopSync {
   /** 整份還原的第二步：換上內容（雲端設定保留這台的）、存檔、同步 */
   finishWholeRestore(content: unknown): Promise<void>;
   /**
-   * 雲端設定改了（手機的雲端設定頁存檔後）：丟掉記住的同步引擎，下一個動作重新讀設定（api.syncTestConfigGet）、
-   * 建新的引擎和連線。已經在跑的動作照舊用原本的引擎跑完。之後通常接著 syncNow()
+   * 雲端設定改了（手機的雲端設定頁存檔後；電腦版 configSource 'user' 時改了網址、使用者名稱、應用程式密碼）：
+   * 丟掉記住的同步引擎，下一個動作重新讀設定（'test' 是 api.syncTestConfigGet，'user' 是畫面資料的 cloudConfig）、
+   * 建新的引擎和連線。已經在跑的動作照舊用原本的引擎跑完。之後通常接著 syncNow()。
+   * 'user' 的主密碼不會因此換掉（S5）；新的引擎照啟用紀錄判斷要不要再檢查雲端（沒通過過的會再檢查）
    */
   reconfigure(): void;
   /**
@@ -247,6 +278,12 @@ export interface DesktopSync {
    * 讀不到雲端設定、或沒有主密碼時回 null。只是拿東西，不會連雲端；reconfigure() 之後拿到的是新設定的
    */
   getCloudAccess(): Promise<GalleryControllerAccess | null>;
+  /** 用哪一份雲端設定（見 DesktopSyncDeps.configSource） */
+  readonly configSource: NewSyncConfigSource;
+  /** 重新讀啟用紀錄（沒有 activation 時 null）；狀態上的 activation 跟著更新 */
+  getActivation(): Promise<ActivationRecord | null>;
+  /** 合併一些步驟進啟用紀錄（newSyncActivation.ts 的步驟用；沒有 activation、或記不進去時 null） */
+  recordActivation(patch: ActivationRecordPatch): Promise<ActivationRecord | null>;
   /** 同步引擎的 host（測試直接呼叫用） */
   readonly engineHost: SyncEngineHost;
 }
@@ -329,6 +366,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   const documentTarget = deps.documentTarget !== undefined ? deps.documentTarget : typeof document !== 'undefined' ? document : null;
   const closeTarget = deps.closeTarget !== undefined ? deps.closeTarget : typeof window !== 'undefined' ? window : null;
   const createTransport = deps.createTransport ?? ((connection: SyncDavConnection) => createElectronSyncTransport(connection, api));
+  const configSource: NewSyncConfigSource = deps.configSource ?? 'test';
+  const activation = deps.activation ?? null;
   const backend = createElectronBackend(api);
   const enqueue = createQueue();
 
@@ -351,6 +390,14 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   // 載入了沒有 _sync 的備份（S2-11）：'armed'＝等第一次同步；加入雲端那組時記下加入前畫面上的資料（備份內容＋之後的修改），
   // 同步完整份還原成它；轉換（雲端是空的）時不必還原
   let restoreAfterJoin: 'armed' | LifeSyncData | null = null;
+  // 第 6 階段：啟用紀錄（記住最近讀到、寫進去的那份）
+  let activationRecord: ActivationRecord | null = null;
+  // 每個引擎的「檢查雲端」：passed＝可以同步；沒通過時記著擋下的結果（自動觸發的同步直接回它、不再連雲端；
+  // 按「立即同步」或 reconfigure() 後才重新檢查）；正在檢查時記著那個 Promise（同時只檢查一次）
+  type ProbeGate = { passed: true } | { passed: false; blocked: SyncOutcome | null; running: Promise<SyncOutcome | null> | null };
+  const gateOf = new WeakMap<SyncEngine, ProbeGate>();
+  // 用戶的主密碼：第一次用上之後就不換（S5：新同步開著時不能改主密碼）
+  let userMasterPassword: string | null = null;
 
   let status: DesktopSyncStatus = {
     mode: 'loading',
@@ -365,6 +412,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     deviceId: null,
     loadWarning: null,
     joinBackupPath: null,
+    ...(activation ? { activation: null, probeBlocked: false } : {}),
   };
   const listeners = new Set<() => void>();
   const publish = (patch: Partial<DesktopSyncStatus> = {}) => {
@@ -653,7 +701,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   };
 
   /** 雲端連線（測試用設定，只准本機假雲端）；讀不到設定時回 null */
-  const getConnection = async (): Promise<GalleryControllerAccess | null> => {
+  const getTestConnection = async (): Promise<GalleryControllerAccess | null> => {
     let res;
     try {
       res = await api.syncTestConfigGet();
@@ -670,12 +718,76 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     return { connection, transport: createTransport(connection), masterPassword };
   };
 
+  /**
+   * 雲端連線（用戶自己的雲端設定，configSource 'user'）：照 source（預設畫面上的資料）的 cloudConfig；
+   * 缺欄位時 configError 是一句白話，回 null（不連雲端）
+   */
+  const getUserConnection = (source: LifeSyncData | null): GalleryControllerAccess | null => {
+    const config = source?.cloudConfig;
+    const url = typeof config?.url === 'string' ? config.url.trim() : '';
+    const username = typeof config?.username === 'string' ? config.username.trim() : '';
+    const password = typeof config?.password === 'string' ? config.password : '';
+    const master = userMasterPassword ?? (typeof config?.masterPassword === 'string' ? config.masterPassword : '');
+    const missing: CloudConfigField[] = [];
+    if (!url) missing.push('url');
+    if (!username) missing.push('username');
+    if (!password) missing.push('password');
+    if (!master) missing.push('masterPassword');
+    if (missing.length > 0) {
+      publish({ configError: desktopUserConfigMissingText(missing) });
+      return null;
+    }
+    userMasterPassword = master;
+    publish({ configError: null });
+    const connection: SyncDavConnection = { url, username, password };
+    return { connection, transport: createTransport(connection), masterPassword: master };
+  };
+
+  /** 雲端連線；讀不到設定時回 null（configError 說原因）。source：用哪份資料的雲端設定（'user' 才用；預設畫面上的） */
+  const getConnection = async (source?: LifeSyncData | null): Promise<GalleryControllerAccess | null> =>
+    configSource === 'user' ? getUserConnection(source === undefined ? screen : source) : getTestConnection();
+
+  /** 合併進啟用紀錄，記住寫進去之後的那份 */
+  const recordActivation = async (patch: ActivationRecordPatch): Promise<ActivationRecord | null> => {
+    if (!activation) return null;
+    let next: ActivationRecord | null = null;
+    try {
+      next = await activation.record(patch);
+    } catch (error) {
+      console.error('[desktopSync] 啟用紀錄寫不進去:', error);
+      next = null;
+    }
+    // 寫不進去時，記憶體裡照樣記上（這次 App 開著時不重做；下次開 App 從沒記到的那步再做）
+    activationRecord = next ?? { ...(activationRecord ?? {}), ...patch };
+    publish({ activation: activationRecord });
+    return next;
+  };
+
+  /** 重新讀啟用紀錄（讀不到時保留記憶體裡的那份） */
+  const readActivation = async (): Promise<ActivationRecord | null> => {
+    if (!activation) return null;
+    let read: ActivationRecord | null = null;
+    try {
+      read = await activation.get();
+    } catch (error) {
+      console.error('[desktopSync] 讀不到啟用紀錄:', error);
+      read = null;
+    }
+    if (read) activationRecord = read;
+    publish({ activation: activationRecord });
+    return activationRecord;
+  };
+
   const getEngine = (): Promise<SyncEngine | null> => {
     if (engine) return engine;
     const made = (async (): Promise<SyncEngine | null> => {
       const connection = await getConnection();
       if (!connection) return null;
       const { transport, masterPassword } = connection;
+      // 第 6 階段：之前檢查雲端通過了，就照那次試出來的 COPY、MOVE 能力開始（S6）
+      const record = activation ? await readActivation() : null;
+      const probed = record?.probe?.ok === true;
+      const support: ActivationSupport | undefined = probed ? record.probe?.support : undefined;
       const created = createSyncEngine({
         transport,
         identity: engineIdentity,
@@ -685,8 +797,10 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         savepoints: ipcSavepointStore(api),
         ...(legacyRestore ? { legacyRestorePoints } : {}),
         ...(allowConvert ? {} : { allowConvert: false }),
+        ...(support ? { support: { ...support } } : {}),
       });
       accessOf.set(created, connection);
+      if (activation) gateOf.set(created, probed ? { passed: true } : { passed: false, blocked: null, running: null });
       return created;
     })();
     engine = made;
@@ -706,10 +820,50 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       notices: outcome.notices,
       conflict: outcome.status === 'blocked' && outcome.reason === 'differentDataSet',
     });
+    // 第 6 階段 ②：第一次同步成功（轉換、加入，或之前就開始過的這台照常同步）記下來
+    if (activation && outcome.status === 'synced' && activationRecord?.firstSync?.ok !== true) {
+      void recordActivation({ firstSync: { at, ok: true, detail: outcome.started ?? 'synced' } });
+    }
   };
 
-  /** 跑一件會同步的事：顯示「同步中」，結束時記下結果 */
-  const running = async <T>(fn: (e: SyncEngine) => Promise<T>, outcomeOf: (r: T) => SyncOutcome | null): Promise<T | null> => {
+  /**
+   * 第 6 階段 S6：這個引擎還沒通過「檢查雲端」就先檢查。回傳 null＝可以同步；否則是擋下的結果（step 'probe'）。
+   * 沒通過（不是連不上）時，自動觸發的同步直接回上次的結果、不再連雲端；trigger 'manual' 才重新檢查
+   */
+  const passProbeGate = async (e: SyncEngine, trigger: string): Promise<SyncOutcome | null> => {
+    const gate = gateOf.get(e);
+    if (!gate || gate.passed) return null;
+    if (gate.running) return gate.running;
+    if (gate.blocked && trigger !== 'manual') return gate.blocked;
+    const run = (async (): Promise<SyncOutcome | null> => {
+      const probe = await runSyncProbe(e, { recordActivation, now });
+      if (probe.status === 'ok') {
+        gateOf.set(e, { passed: true });
+        publish({ probeBlocked: false });
+        return null;
+      }
+      gateOf.set(e, { passed: false, blocked: probe.status === 'offline' ? null : probe.outcome, running: null });
+      publish({ probeBlocked: probe.status !== 'offline' });
+      return probe.outcome;
+    })();
+    gateOf.set(e, { ...gate, running: run });
+    try {
+      return await run;
+    } catch (error) {
+      gateOf.set(e, { passed: false, blocked: null, running: null });
+      throw error;
+    }
+  };
+
+  /**
+   * 跑一件會同步的事：顯示「同步中」，結束時記下結果。
+   * 檢查雲端沒通過時記下擋下的結果、不做 fn，回 blocked(擋下的結果)（預設 null）
+   */
+  const running = async <T>(
+    fn: (e: SyncEngine) => Promise<T>,
+    outcomeOf: (r: T) => SyncOutcome | null,
+    { trigger = 'manual', blocked = () => null }: { trigger?: string; blocked?: (outcome: SyncOutcome) => T | null } = {},
+  ): Promise<T | null> => {
     if (!screen || mode.kind === 'loading' || mode.kind === 'unavailable') return null;
     const e = await getEngine();
     if (!e) return null;
@@ -717,6 +871,11 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     publish();
     let r: T;
     try {
+      const gateBlock = await passProbeGate(e, trigger);
+      if (gateBlock) {
+        record(gateBlock);
+        return blocked(gateBlock);
+      }
       r = await fn(e);
       const outcome = outcomeOf(r);
       if (outcome) record(outcome);
@@ -747,6 +906,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     return running(
       (e) => e.sync(),
       (o) => o,
+      { trigger, blocked: (o) => o },
     );
   };
 
@@ -873,7 +1033,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         // 舊版程式改過、還沒蓋戳記的地方：看雲端是不是已經有這台之後寫的狀態（等太久當成連不上）
         let timer: unknown = null;
         const later = await Promise.race([
-          getConnection()
+          getConnection(result.data)
             .then((c) => (c ? cloudHasLaterWrites(c.transport, c.masterPassword, untracked.meta) : null))
             .catch(() => null),
           new Promise<null>((resolve) => {
@@ -947,6 +1107,12 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     async restorePoint(point) {
       const e = await getEngine();
       if (!e || !screen) return { ok: false, error: '新同步還沒準備好' };
+      // 第 6 階段：還沒通過檢查雲端時不讀回（讀回會先同步、建存檔點）
+      const gateBlock = await passProbeGate(e, 'manual');
+      if (gateBlock) {
+        record(gateBlock);
+        return { ok: false, error: RESTORE_NEEDS_SYNC_MESSAGE, code: RESTORE_NEEDS_SYNC };
+      }
       // 讀出內容、先建「還原前」存檔點（引擎裡會先同步）
       let content: unknown;
       syncingCount += 1;
@@ -973,9 +1139,15 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     },
     async getCloudAccess() {
       const e = await getEngine();
+      // 第 6 階段：還沒通過檢查雲端時，圖庫也先不碰雲端
+      const gate = e ? gateOf.get(e) : undefined;
+      if (gate && !gate.passed) return null;
       const access = e ? accessOf.get(e) : undefined;
       return access && access.masterPassword ? access : null;
     },
+    configSource,
+    getActivation: () => readActivation(),
+    recordActivation,
   };
 }
 
@@ -987,7 +1159,7 @@ let shared: Promise<DesktopSync | null> | null = null;
  * 新同步有沒有打開：問主程序要身分檔。沒開（NEW_SYNC_DISABLED）、不是電腦版、或沒有這個 IPC 時回 null，
  * 畫面照原本的方式讀檔、存檔。打開但身分檔有問題時照樣建立控制器（讀檔時會顯示讀檔失敗畫面，不會用舊方式寫檔）。
  */
-export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined, deps: Omit<DesktopSyncDeps, 'api'> = {}): Promise<DesktopSync | null> {
+export async function detectDesktopSync(api: Partial<DesktopSyncDetectApi> | undefined, deps: Omit<DesktopSyncDeps, 'api'> = {}): Promise<DesktopSync | null> {
   if (!api || typeof api.syncIdentityGet !== 'function') return null;
   let res;
   try {
@@ -996,7 +1168,30 @@ export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined
     return null;
   }
   if (!res || (res.ok === false && res.code === 'NEW_SYNC_DISABLED')) return null;
-  return createDesktopSync({ ...deps, api: api as DesktopSyncApi });
+  // 第 6 階段 S3：用戶的雲端設定（主程序說的）；呼叫端自己指定了就照它
+  const userSource =
+    !deps.configSource && typeof api.newSyncActivationRecord === 'function' && (await pickConfigSource(api)) === 'user'
+      ? { configSource: 'user' as const, activation: ipcActivationStore(api as Pick<DesktopSyncDetectApi, 'newSyncSettingGet' | 'newSyncActivationRecord'>) }
+      : {};
+  return createDesktopSync({ ...userSource, ...deps, api: api as DesktopSyncApi });
+}
+
+/** detectDesktopSync 會用到的 electronAPI：控制器的那些，加上第 6 階段的開關（舊版主程序可能沒有） */
+export type DesktopSyncDetectApi = DesktopSyncApi & Pick<ElectronAPI, 'newSyncSettingGet' | 'newSyncActivationRecord'>;
+
+/**
+ * 第 6 階段 S3：問主程序這次用哪一份雲端設定。只有主程序明確回 active 而且 configSource 'user' 才是 'user'；
+ * 沒有這個 IPC、出錯、或其他回答都照原本的方式（'test'，api.syncTestConfigGet）
+ */
+export async function pickConfigSource(api: Partial<Pick<ElectronAPI, 'newSyncSettingGet'>>): Promise<NewSyncConfigSource> {
+  if (typeof api.newSyncSettingGet !== 'function') return 'test';
+  let res: NewSyncSettingResult | null | undefined;
+  try {
+    res = await api.newSyncSettingGet();
+  } catch {
+    return 'test';
+  }
+  return res && res.active === true && res.configSource === 'user' ? 'user' : 'test';
 }
 
 /**
