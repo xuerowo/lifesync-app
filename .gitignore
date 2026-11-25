@@ -36,6 +36,11 @@ release
 *.sln
 *.sw?
 
+# Android release signing key and its passwords (kept outside the project; never commit them)
+*.jks
+*.keystore
+keystore.properties
+
 # Data files (keep user data out of git)
 data/
 
