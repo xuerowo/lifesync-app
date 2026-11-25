@@ -21,6 +21,7 @@ import NewSyncPanel from './NewSyncPanel.tsx';
 import GalleryCard from './GalleryCard.tsx';
 import BackupZipActions from './BackupZipActions.tsx';
 import PhoneCloudSettings, { PhoneSyncFallback } from './PhoneCloudSettings.tsx';
+import PhoneAlarmCard from './PhoneAlarmCard.tsx';
 import { describeCloudError } from '../../shared/errorMessages.ts';
 import {
   evaluateMasterPassword, masterPasswordBlockMessage, isInsecureWebdavUrl, INSECURE_URL_WARNING,
@@ -38,7 +39,7 @@ const errMessage = (err: unknown): string | undefined => (err as { message?: str
 const COMPUTER_GALLERY_NOTE =
   '上傳只補傳雲端還沒有的圖片，下載只補這台電腦還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
 
-// 鬧鐘小測試只有 Android 測試版用得到，要打開時才載入
+// 「鬧鐘紀錄與小測試」只有 Android 測試版用得到，要打開時才載入
 const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
 
 const SettingsView = () => {
@@ -430,7 +431,7 @@ const SettingsView = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
       {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
-          （例如手機鬧鐘設定）也做成一張卡片插在這一層；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
+          也做成一張卡片插在這一層（手機鬧鐘設定是 PhoneAlarmCard、雲端圖庫是 GalleryCard）；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
 
       {/* 新同步：電腦版只在沙盒加 --new-sync 時出現；手機上一定有（「雲端同步」，控制器沒建好時顯示原因） */}
       {onPhone ? (
@@ -821,15 +822,18 @@ const SettingsView = () => {
       </div>
       )}
 
+      {/* 專注計時的鬧鐘（只有手機）：設定有沒有問題、「重新帶我設定」 */}
+      {onPhone && <PhoneAlarmCard />}
+
       {/* 雲端圖庫（手機、電腦版新同步打開時）：圖片自動同步的狀態；手機還有「下載全部圖片」 */}
       {newBackup && <GalleryCard platform={onPhone ? 'phone' : 'desktop'} disabled={isSyncing} />}
 
-      {/* 鬧鐘小測試（只有 Android 測試版有） */}
+      {/* 鬧鐘紀錄與小測試（只有 Android 測試版有，正式版永遠不顯示） */}
       {testBuild && (
         <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-              <AlarmClock className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 鬧鐘小測試
+              <AlarmClock className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 鬧鐘紀錄與小測試
             </h2>
             <button
               onClick={() => setShowAlarmTest(v => !v)}

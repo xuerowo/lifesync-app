@@ -76,6 +76,27 @@ export class FakeElement extends FakeNode {
     this.childNodes.length = 0;
     if (v !== '' && v != null) this.appendChild(new FakeText(this.ownerDocument, String(v)));
   }
+  private ownValue: string | undefined;
+  /** input、select、option 的 value（沒設過時用 value 屬性） */
+  get value(): string {
+    return this.ownValue ?? this.attributes.get('value') ?? '';
+  }
+  set value(v: string) {
+    this.ownValue = String(v);
+  }
+  /** select 底下的 option（react-dom 設定選哪一個時會用） */
+  get options(): FakeElement[] {
+    const found: FakeElement[] = [];
+    const walk = (el: FakeElement) => {
+      for (const c of el.childNodes) {
+        if (!(c instanceof FakeElement)) continue;
+        if (c.localName === 'option') found.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return found;
+  }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, String(value));
   }
@@ -119,6 +140,10 @@ class FakeDocument {
   removeEventListener = noop;
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag.toLowerCase());
+  }
+  /** 圖示（svg）用；命名空間不記，轉成 HTML 時和一般元素一樣 */
+  createElementNS(_namespace: string, tag: string): FakeElement {
+    return new FakeElement(this, tag);
   }
   createTextNode(text: string): FakeText {
     return new FakeText(this, text);

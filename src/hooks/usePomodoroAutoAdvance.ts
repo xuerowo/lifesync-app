@@ -34,6 +34,16 @@ export interface PomodoroAutoAdvanceOptions {
   /** 等待中的鈴聲已經按「先關掉鈴聲」關掉 */
   alarmMuted: boolean;
   setAlarmMuted: Dispatch<SetStateAction<boolean>>;
+  /**
+   * 手機會自己響鈴（Android 的鬧鐘外掛能用，usePomodoroNativeAlarm 回傳的 systemRings）：時間到時網頁不每 4 秒響一次。
+   * 預設 false（電腦版照舊）
+   */
+  systemRings?: boolean;
+  /**
+   * 先不處理「時間到」（不寫 await_start）：手機版打開 App、還沒問完手機的鬧鐘紀錄之前用（usePomodoroNativeAlarm 的 ready 是 false）。
+   * 預設 false（電腦版照舊）
+   */
+  suspendTimeouts?: boolean;
 }
 
 /** usePomodoroAutoAdvance 回傳的操作 */
@@ -58,6 +68,8 @@ export interface PomodoroAutoAdvance {
  * 倒數是從時間軸算出來的（見 domain/pomodoroClock.ts），這裡只負責寫時間軸事件和「這個階段要倒數幾秒」。
  * 時間到時寫一筆 await_start；在使用者按下按鈕之前，鈴聲每 4 秒重複一次（按「先關掉鈴聲」可以先停掉），
  * Electron 版另外讓工作列的圖示閃爍。
+ * Android 版由手機的鬧鐘響鈴（systemRings），打開 App 時先等手機的鬧鐘紀錄判斷完才處理時間到（suspendTimeouts），
+ * 見 hooks/usePomodoroNativeAlarm.ts；兩個選項預設都是 false，電腦版和以前完全一樣。
  */
 export const usePomodoroAutoAdvance = ({
   status, setStatus,
@@ -70,6 +82,8 @@ export const usePomodoroAutoAdvance = ({
   showSummary, setShowSummary,
   timeline, setTimeline,
   alarmMuted, setAlarmMuted,
+  systemRings = false,
+  suspendTimeouts = false,
 }: PomodoroAutoAdvanceOptions): PomodoroAutoAdvance => {
   const { playNotificationSound } = useAudio();
   // 同一次歸零只處理一次；倒數重新大於 0 才解除
@@ -141,19 +155,22 @@ export const usePomodoroAutoAdvance = ({
       return;
     }
     if (timeoutHandledRef.current) return;
+    // 暫停處理時不記成「處理過」，解除後馬上處理
+    if (suspendTimeouts) return;
     if (!shouldHandleTimeout({ timeLeft, status, isPaused, showSettlement, showSummary, awaiting: hasAwait })) return;
     timeoutHandledRef.current = true;
     handleTimeout();
-  }, [timeLeft, status, isPaused, showSettlement, showSummary, hasAwait]);
+  }, [timeLeft, status, isPaused, showSettlement, showSummary, hasAwait, suspendTimeouts]);
 
-  // 等待中：馬上響一次，之後每 4 秒再響，直到按下按鈕或「先關掉鈴聲」
+  // 等待中：馬上響一次，之後每 4 秒再響，直到按下按鈕或「先關掉鈴聲」（手機自己會響時不用網頁響）
   const ring = useEffectEvent(() => playNotificationSound());
+  const webRings = ringing && !systemRings;
   useEffect(() => {
-    if (!ringing) return undefined;
+    if (!webRings) return undefined;
     ring();
     const id = setInterval(ring, ALARM_REPEAT_MS);
     return () => clearInterval(id);
-  }, [ringing]);
+  }, [webRings]);
 
   // 等待中讓工作列圖示閃爍（只有 Electron 版有；視窗本來就在前面時不閃）
   const isAwaiting = hasAwait && !showSummary && !showSettlement;

@@ -16,6 +16,9 @@ import { computeLotteryStats } from '../../domain/lotteryStats.ts';
 import { clampPage, formatPageRange, getTotalPages } from '../../domain/pagination.ts';
 import { toNonNegativeInt, toNonNegativeNumber } from '../../domain/inputs.ts';
 import AchievementConditionInput from './AchievementConditionInput.tsx';
+import { PhoneGalleryImportCard, PoolDownloadButton } from './PhoneGalleryImport.tsx';
+import { detectPlatform } from '../../platform/detect.ts';
+import { lastPathSegment } from '../../shared/galleryNames.ts';
 import { focusCardTextField } from '../../utils/cardFocus.ts';
 import { formatDisplayDate, formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { Achievement, AchievementCategory, ImagePoolPrize, Rarity, RewardHistoryRecord } from '../../types/data.ts';
@@ -112,6 +115,8 @@ const RewardsView = ({
   // 新同步打開（沙盒限定）時券可能是負數（兩台同時用了券等）：顯示「欠 N 張」，不顯示可以改的數字。平常是 null
   const owedTickets = newSync ? owedTicketsText(data.lotteryTickets) : null;
   const { performLottery } = useLottery();
+  // Android App：「從資料夾加入圖片」換成「從相簿加入圖片」，展開的卡池用行動數據時可以一次下載（第 5 階段計畫 D8、D13）
+  const onPhone = detectPlatform() === 'capacitor';
   
   const [expandedImagePools, setExpandedImagePools] = useState<Record<string, boolean>>({});
   const [rewardHistoryPageState, setRewardHistoryPage] = useState(1);
@@ -458,10 +463,12 @@ const RewardsView = ({
                 ))}
               </div>
             </div>
+            {onPhone ? <PhoneGalleryImportCard /> : (
             <div className="bg-sky-900/5 backdrop-blur-xl rounded-[40px] max-md:rounded-3xl p-8 max-md:p-5 border border-white/50 shadow-xl flex flex-col justify-between">
               <div><div className="flex items-center gap-3 mb-6"><div className="p-2 bg-sky-100 rounded-xl text-sky-500"><ImageIcon className="w-5 h-5" /></div><h3 className="text-xl font-black text-sky-900">從資料夾加入圖片</h3></div><div className="space-y-4"><div className="relative"><input type="text" value={data.rewardFolderPath} onChange={(e) => updateData(prev => ({ ...prev, rewardFolderPath: e.target.value }))} placeholder="資料夾路徑" aria-label="圖片資料夾路徑" className="w-full bg-white p-4 pl-10 rounded-2xl text-sm font-bold text-sky-800 outline-none border-2 border-transparent focus:border-sky-300 shadow-sm" /><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /></div><div className="relative flex-grow"><select id="targetRarity" aria-label="加入哪個稀有度的卡池" className="w-full appearance-none bg-white p-4 rounded-2xl text-sm font-black text-sky-800 outline-none border-2 border-transparent focus:border-sky-300 cursor-pointer"><option value="N">N 級卡池</option><option value="R">R 級卡池</option><option value="SR">SR 級卡池</option><option value="SSR">SSR 級卡池</option><option value="UR">UR 級卡池</option></select><ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-sky-400 pointer-events-none" /></div></div></div>
               <button onClick={() => { const targetRarity = (document.getElementById('targetRarity') as HTMLSelectElement).value as Rarity; /* 上面「加入哪個稀有度的卡池」的下拉選單，一定在畫面上；選項只有五種稀有度 */ scanRewardFolder(data.rewardFolderPath, targetRarity); }} disabled={isScanning} className={`group relative w-full mt-6 py-4 rounded-[1.5rem] font-black transition-all hover:-translate-y-2 hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 overflow-hidden shadow-xl ${isScanning ? 'bg-slate-400/20 text-slate-400 cursor-wait' : 'bg-slate-900/10 backdrop-blur-md border border-slate-900/20 text-slate-900 hover:bg-slate-900/20'}`}>{!isScanning && (<div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full group-hover:animate-shine pointer-events-none" />)}{isScanning ? <RotateCw className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-500" />}{isScanning ? '掃描中……' : '加入卡池'}</button>
             </div>
+            )}
           </div>
           <div className="space-y-8 max-md:space-y-6">
             {RARITIES.map((rarity, idx) => {
@@ -494,7 +501,7 @@ const RewardsView = ({
                                   placeholder="請輸入獎勵內容"
                                 />
                               ) : (
-                                <div className="flex items-center gap-3">{prize.type === 'image-pool' ? (<div className="flex items-center gap-3 w-full"><div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-500"><ImageIcon className="w-5 h-5" /></div><div className="min-w-0"><div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[9px] font-black">圖庫</span><p className="font-bold text-gray-700 break-all text-sm">{prize.folderPath?.split('\\').pop()}</p></div><p className="text-[10px] font-bold text-amber-500 uppercase tracking-wider">{prize.content.length} 張圖片</p></div></div>) : (<div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-sky-100 flex items-center justify-center text-sky-500"><ImageIcon className="w-5 h-5" /></div><span className="font-bold text-gray-700 break-all text-sm">{prize.content.split('\\').pop()}</span></div>)}</div>
+                                <div className="flex items-center gap-3">{prize.type === 'image-pool' ? (<div className="flex items-center gap-3 w-full"><div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-500"><ImageIcon className="w-5 h-5" /></div><div className="min-w-0"><div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[9px] font-black">圖庫</span><p className="font-bold text-gray-700 break-all text-sm">{prize.folderPath && lastPathSegment(prize.folderPath)}</p></div><p className="text-[10px] font-bold text-amber-500 uppercase tracking-wider">{prize.content.length} 張圖片</p></div></div>) : (<div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-sky-100 flex items-center justify-center text-sky-500"><ImageIcon className="w-5 h-5" /></div><span className="font-bold text-gray-700 break-all text-sm">{lastPathSegment(prize.content)}</span></div>)}</div>
                               )}
                             </div></div>
                             {/* 有滑鼠：滑鼠移到卡片上才出現右上角的小工具列（和原本一樣）。
@@ -518,11 +525,13 @@ const RewardsView = ({
                                   <span className="text-xs font-black text-gray-400 uppercase">預覽</span>
                                   <button onClick={() => setBlurImages(!blurImages)} className="text-xs font-bold text-sky-500">{blurImages ? '顯示' : '隱藏'}</button>
                                 </div>
+                                {onPhone && <PoolDownloadButton content={prize.content} />}
                                 <div className="grid grid-cols-5 gap-2 max-h-60 overflow-y-auto pr-2 custom-scrollbar">
                                   {prize.content.map((imgPath, imgIdx) => (
                                     <div key={imgIdx} className="aspect-square rounded-xl overflow-hidden bg-white border border-gray-200 relative group/img">
                                       <IpcImage
                                         src={imgPath}
+                                        autoDownload="unmetered"
                                         className={`w-full h-full object-cover transition-all duration-500 ${blurImages ? 'blur-md scale-110' : 'blur-0 scale-100'}`}
                                       />
                                     </div>
@@ -900,7 +909,7 @@ const RewardsView = ({
                             </div>
                           )}
                           <p className="text-sm font-bold text-sky-900 line-clamp-2 group-hover/row:text-sky-600 transition-colors max-w-[200px]">
-                            {h.prize.type === 'image' ? h.prize.content.split('\\').pop() : h.prize.content}
+                            {h.prize.type === 'image' ? lastPathSegment(h.prize.content) : h.prize.content}
                           </p>
                         </div>
                       </td>
@@ -992,7 +1001,7 @@ const RewardsView = ({
                       )}
                       <div className="min-w-0 flex-1 space-y-1.5">
                         {/* 圖片獎品顯示檔名，和上面表格的寫法一樣 */}
-                        <p className="text-sm font-bold text-sky-900 break-words">{h.prize.type === 'image' ? h.prize.content.split('\\').pop() : h.prize.content}</p>
+                        <p className="text-sm font-bold text-sky-900 break-words">{h.prize.type === 'image' ? lastPathSegment(h.prize.content) : h.prize.content}</p>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <RarityBadge rarity={h.rarity} size="sm" />
                           <span className="text-xs font-bold text-sky-500">抽到 {formatDisplayDate(h.timestamp)} {formatDisplayTime(h.timestamp)}</span>
