@@ -3,11 +3,15 @@
 // 這個檔只在 Android App 裡用 import() 載入（電腦版、瀏覽器永遠不會載入它，也就不會碰到外掛）。
 import { App } from '@capacitor/app';
 import { PomodoroAlarm } from './pomodoroAlarmPlugin.ts';
+import { SETUP_TEST_RING_KIND } from './alarmTest.ts';
 import { isXiaomi } from '../domain/alarmSetup.ts';
 import type { AlarmSetupPage, AlarmSetupStatus } from '../domain/alarmSetup.ts';
 
-/** 試響鈴聲的分類（不是 pomodoro: 開頭：專注計時的對接不會取消它，打開 App 時的判斷也不會拿它來算） */
-export const TEST_RING_KIND = 'setup:testRing';
+/**
+ * 試響鈴聲的分類（不是 pomodoro: 開頭：專注計時的對接不會取消它，打開 App 時的判斷也不會拿它來算）。
+ * 和「鬧鐘紀錄與小測試」共用同一個常數，紀錄上顯示成「設定時試響」。
+ */
+export const TEST_RING_KIND = SETUP_TEST_RING_KIND;
 /** 試響鈴聲的代號開頭 */
 export const TEST_RING_RUN_PREFIX = 'setup-test-ring-';
 
