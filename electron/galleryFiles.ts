@@ -259,6 +259,39 @@ export function galleryTempName(purpose: 'import' | 'download'): string {
   return `.${purpose}-${crypto.randomBytes(8).toString('hex')}${DOWNLOAD_TMP_EXT}`;
 }
 
+/**
+ * 新同步和完整備份 zip 在圖庫裡用的暫存檔名：galleryTempName 的 '.import-…'、'.download-…'，
+ * 和 electron/backupZip.ts 解 zip 用的 '.zip-restore-…'（都是 16 碼小寫十六進位）。
+ */
+const GALLERY_TEMP_RE = /^\.(?:import|download|zip-restore)-[0-9a-f]{16}\.download\.tmp$/;
+
+/**
+ * 清掉圖庫裡上次當機或被強制結束時留下的暫存檔（第 5 階段計畫修訂 C7、C9）。
+ * 只在程式啟動、還沒有任何圖庫動作時呼叫（main.ts，新同步打開時）：那時這些暫存檔一定沒人在用。
+ * 只刪名字完全符合上面樣式的一般檔案，其他檔案一概不碰。圖庫資料夾不存在時什麼都不做。不丟錯，回傳刪了幾個。
+ */
+export async function removeLeftoverGalleryTemps(galleryDir: string): Promise<number> {
+  let names: string[];
+  try {
+    const entries = await fs.readdir(galleryDir, { withFileTypes: true });
+    names = entries.filter((entry) => entry.isFile() && GALLERY_TEMP_RE.test(entry.name)).map((entry) => entry.name);
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const name of names) {
+    const filePath = resolveInsideDir(galleryDir, name);
+    if (!filePath) continue;
+    try {
+      await fs.rm(filePath);
+      removed++;
+    } catch (error) {
+      console.warn('[gallery] 清不掉上次留下的暫存檔:', name, nodeError(error).message);
+    }
+  }
+  return removed;
+}
+
 // 不支援硬連結的磁碟（FAT、部分網路磁碟）會回這些；這時改用「已存在就失敗」的複製
 const NO_HARD_LINK_CODES = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EINVAL', 'EISDIR', 'EMLINK']);
 

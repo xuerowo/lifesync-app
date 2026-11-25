@@ -13,7 +13,7 @@
 // - 下載絕不覆蓋：先寫暫存檔，再用「已存在就失敗」的方式放到正式檔名（galleryFiles.ts 的 placeFileExclusive）。
 // - 連線資料和主密碼每次都由畫面帶來，這裡不記住。
 // - 不丟錯，一律回 { ok: false, code, message }（src/platform/galleryTypes.ts 的 GalleryResult）。
-// 這個檔案刻意不 import electron，讓它能直接在 Node（Vitest）中測試；WP8 才在 main.ts 註冊 IPC。
+// 這個檔案刻意不 import electron（只用型別），讓它能直接在 Node（Vitest）中測試；main.ts 用 setupSyncGalleryHandlers 註冊 IPC。
 import fs from 'fs/promises';
 import type { Dirent } from 'fs';
 import crypto from 'crypto';
@@ -28,7 +28,9 @@ import type { SyncDavRequest, SyncDavResponse } from '../src/shared/syncDav.ts';
 import { GALLERY_DIR as CLOUD_GALLERY_DIR, parseGalleryDirName } from '../src/sync/cloudLayout.ts';
 import type { GalleryDirEntry } from '../src/sync/cloudLayout.ts';
 import type { GalleryCloudAccess, GalleryErrorCode, GalleryFailure, GalleryLocalFile } from '../src/platform/galleryTypes.ts';
+import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
 import type { SyncGalleryOp, SyncGalleryResponse } from '../src/shared/syncGalleryIpc.ts';
+import type { IpcMain } from 'electron';
 
 /** 一張圖最大幾個位元組（上傳時看本機檔，下載時看雲端加密檔減 44）；和完整備份的單張上限相同（D15） */
 export const MAX_GALLERY_IMAGE_BYTES = 256 * 1024 * 1024;
@@ -167,6 +169,35 @@ export async function performSyncGallery(request: unknown, options: SyncGalleryO
     if (error instanceof GalleryProblem) return { ok: false, code: error.code, message: error.message };
     return fileFailure(error);
   }
+}
+
+export interface SyncGalleryHandlerOptions {
+  enabled: boolean;
+  galleryDir: string;
+  /** 這台現在的裝置代號（只在新同步打開、要上傳時才問；身分檔可能已經換過代號，所以每次都問） */
+  getDeviceId: () => string;
+  /** 每個請求之前要等的事（main.ts：啟動時清掉上次留下的暫存檔） */
+  beforeEach?: () => Promise<void>;
+}
+
+/** 在 main.ts 註冊 IPC sync-gallery（新同步沒開時也註冊，只回 NEW_SYNC_DISABLED，不問裝置代號、不碰任何檔案） */
+export function setupSyncGalleryHandlers(ipcMain: Pick<IpcMain, 'handle'>, options: SyncGalleryHandlerOptions): void {
+  ipcMain.handle(SYNC_GALLERY_CHANNEL, (_event, request: unknown) => handleSyncGalleryRequest(request, options));
+}
+
+/** 一個 sync-gallery 請求（setupSyncGalleryHandlers 用；拆出來方便測試） */
+export async function handleSyncGalleryRequest(request: unknown, options: SyncGalleryHandlerOptions): Promise<SyncGalleryResponse> {
+  if (!options.enabled) return performSyncGallery(request, { enabled: false, galleryDir: options.galleryDir });
+  let deviceId: string | undefined;
+  if (isPlainObject(request) && request.op === 'upload') {
+    try {
+      deviceId = options.getDeviceId();
+    } catch (error) {
+      return { ok: false, code: 'FILE_ERROR', message: `Could not read this device's sync identity: ${nodeError(error).message ?? String(error)}` };
+    }
+  }
+  await options.beforeEach?.();
+  return performSyncGallery(request, { enabled: true, galleryDir: options.galleryDir, deviceId });
 }
 
 /** 圖庫裡的檔案：只列一般檔案、名稱能同步的（暫存檔、不安全的名稱、資料夾都不列）；資料夾還沒建時是空的 */

@@ -9,8 +9,10 @@ import { setupSyncDavHandlers } from './syncDavHandlers.ts';
 import { createSyncIdentityStore, isNewSyncEnabled, recordCommittedWrite, setupSyncIdentityHandlers } from './syncIdentity.ts';
 import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
 import { createStorage } from './storage.ts';
-import { resolveImageReadPath, copyImageIntoGallery } from './galleryFiles.ts';
+import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByContent, removeLeftoverGalleryTemps } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
+import { setupSyncGalleryHandlers } from './syncGalleryMain.ts';
+import { createBackupZipMain, setupBackupZipHandlers } from './backupZipMain.ts';
 import { isImportableData, toOutgoingData } from '../src/shared/cloudSecrets.ts';
 import { decideWindowOpen } from './windowOpen.ts';
 import { setupSingleInstance } from './singleInstance.ts';
@@ -300,6 +302,54 @@ setupSyncDavHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED });
 // 沙盒的測試用雲端設定、本機存檔點資料夾（沒開時不註冊）
 setupNewSyncMainHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED, env: process.env, dataDir: DATA_DIR });
 
+// 新同步打開時：啟動先清掉圖庫裡上次當機留下的暫存檔（第 5 階段計畫修訂 C7、C9）。
+// 圖庫同步、解 zip、加圖片都先等它做完，不會刪到正在寫的暫存檔。沒開時什麼都不做、不碰圖庫。
+const galleryTempsCleaned: Promise<void> =
+  NEW_SYNC_ENABLED && isPrimaryInstance
+    ? removeLeftoverGalleryTemps(GALLERY_DIR).then((removed) => {
+        if (removed > 0) console.warn(`[gallery] 清掉上次留下的 ${removed} 個暫存檔`);
+      })
+    : Promise.resolve();
+
+// 圖庫同步（第 5 階段計畫 D11；畫面用 src/platform/desktopGalleryPort.ts）。一定註冊，沒開時只回 NEW_SYNC_DISABLED
+setupSyncGalleryHandlers(ipcMain, {
+  enabled: NEW_SYNC_ENABLED,
+  galleryDir: GALLERY_DIR,
+  // 只在新同步打開、要上傳時才問（沒開時不會讀或建立身分檔）
+  getDeviceId: () => syncIdentity.get().deviceId,
+  beforeEach: () => galleryTempsCleaned,
+});
+
+// 完整備份 zip（D15～D17；畫面用 src/platform/desktopFullBackup.ts）。一定註冊，沒開時只回 NEW_SYNC_DISABLED、不開對話框
+setupBackupZipHandlers(
+  ipcMain,
+  createBackupZipMain({
+    enabled: NEW_SYNC_ENABLED,
+    galleryDir: GALLERY_DIR,
+    beforeGalleryWrite: () => galleryTempsCleaned,
+    dialogs: {
+      async chooseSavePath(suggestedName) {
+        const options = {
+          title: '匯出完整備份',
+          defaultPath: path.join(app.getPath('documents'), suggestedName),
+          filters: [{ name: 'LifeSync 完整備份（zip）', extensions: ['zip'] }],
+        };
+        const { canceled, filePath } = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+        return canceled || !filePath ? null : filePath;
+      },
+      async chooseOpenPath() {
+        const options = {
+          title: '還原完整備份',
+          properties: ['openFile' as const],
+          filters: [{ name: 'LifeSync 完整備份（zip）', extensions: ['zip'] }],
+        };
+        const { canceled, filePaths } = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+        return canceled || !filePaths[0] ? null : filePaths[0];
+      },
+    },
+  }),
+);
+
 // 讀取數據：回傳 { status: 'ok' | 'new' | 'error', ... }
 ipcMain.handle('get-data', async (): Promise<LoadResult> => {
   const result = await storage.load();
@@ -530,12 +580,16 @@ ipcMain.handle('scan-folder', async (event, folderPath: string): Promise<ScanFol
 ipcMain.handle('sync-images', async (event, imagePaths: string[]): Promise<SyncImagesResult> => {
   try {
     await ensureGalleryDir();
+    await galleryTempsCleaned;
     const syncedImages: SyncedImage[] = [];
+    // 新同步打開時檔名用內容雜湊（D4、D14：'<原檔名>-<SHA-256 前 16 碼>.<副檔名>'，兩台加同一張圖名字一樣）；
+    // 沒開時照舊保留原檔名
+    const copyIntoGallery = NEW_SYNC_ENABLED ? copyImageIntoGalleryByContent : copyImageIntoGallery;
 
     for (const sourcePath of imagePaths) {
       try {
         // 同名但內容不同時自動改名，不會蓋掉舊卡池在用的圖片；內容相同就直接沿用
-        const { name: fileName } = await copyImageIntoGallery(sourcePath, GALLERY_DIR);
+        const { name: fileName } = await copyIntoGallery(sourcePath, GALLERY_DIR);
         // 返回相對路徑，增加數據的可移植性
         syncedImages.push({
           originalPath: sourcePath,
@@ -704,10 +758,13 @@ ipcMain.handle('import-full-backup', async (event, backupDir: string): Promise<I
     
     // 2. 恢復圖庫：沒有 gallery 資料夾不算錯；有幾張複製失敗時跳過、繼續下一張，
     //    資料照樣還原，失敗的張數和原因交給畫面告訴使用者
+    //    新同步打開時圖庫裡已經有同名的絕不蓋掉（D17：內容相同略過，不同保留本機的、列成衝突）；沒開時照舊蓋掉
     await ensureGalleryDir();
+    await galleryTempsCleaned;
     const gallery = await restoreBackupGallery(gallerySrcDir, GALLERY_DIR, {
       shouldAbort: () => abortLocalSync,
       onProgress: (progress) => event.sender.send('cloud-progress', progress),
+      overwrite: !NEW_SYNC_ENABLED,
     });
     if (!gallery.found) console.warn('備份中無圖庫');
     if (gallery.listError) console.warn('[import-full-backup] 讀不到備份裡的圖庫:', gallery.listError);
@@ -724,6 +781,8 @@ ipcMain.handle('import-full-backup', async (event, backupDir: string): Promise<I
         failed: gallery.failed,
         errors: gallery.errors,
         listError: gallery.listError,
+        // 只有不覆蓋（新同步打開）時才有這兩個欄位
+        ...(gallery.conflicts ? { skippedSame: gallery.skippedSame ?? 0, conflicts: gallery.conflicts } : {}),
       },
     };
   } catch (error) {
