@@ -405,7 +405,10 @@ export interface ElectronAPI {
   newSyncSettingSet(request: NewSyncSettingSetRequest): Promise<NewSyncSettingSetResult>;
   /** 把啟用步驟的紀錄合併進開關檔（新同步沒開時回 NEW_SYNC_DISABLED） */
   newSyncActivationRecord(patch: ActivationRecordPatch): Promise<ActivationRecordResult>;
-  /** 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND（裡面有 sync/ 時再列一次 /LifeSync/sync/，最多兩次），不跟轉址 */
+  /**
+   * 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND（裡面有 sync/ 時再列一次 /LifeSync/sync/；有裝置檔時再下載最小的一個，
+   * 放在 deviceFile 給畫面確認主密碼），最多三個請求，不跟轉址
+   */
   newSyncPreflight(config: CloudConfig): Promise<NewSyncPreflightResult>;
 }
 

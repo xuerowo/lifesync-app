@@ -41,7 +41,8 @@ export const NEW_SYNC_IPC = {
   activationRecord: 'new-sync-activation-record',
   /**
    * 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND Depth 1；裡面有 sync/ 資料夾時再對 /LifeSync/sync/ 做一次
-   * （看有沒有裝置檔），最多兩次，都不跟轉址（electron/syncDavHandlers.ts 的 performNewSyncPreflight）
+   * （看有沒有裝置檔）；有裝置檔時再 GET 最小的那一個（給畫面確認主密碼）。最多三個請求，都唯讀、不跟轉址
+   * （electron/syncDavHandlers.ts 的 performNewSyncPreflight）
    */
   preflight: 'new-sync-preflight',
 } as const;
@@ -129,6 +130,11 @@ export type NewSyncPreflightResult =
       hasDeviceFiles: boolean;
       /** 本機資料已經有 _sync（之前開過新同步）＝這次是「接著用」 */
       localHasSync: boolean;
+      /**
+       * hasDeviceFiles 時才有：雲端上最小的那個裝置檔（/LifeSync/sync/<name>）原樣的內容（最多 32 MB）。
+       * 畫面用填的主密碼解開它（src/sync/cloudFile.ts 的 decodeLsync），解不開＝主密碼和雲端上新同步的資料不一樣（F10 ②）
+       */
+      deviceFile?: { name: string; data: Uint8Array };
     }
   | {
       ok: false;

@@ -48,6 +48,9 @@ import type { LegacyCopyResult, LegacyCopyProgress } from '../src/platform/legac
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import { CLOUD_DOWNLOAD_NOT_FOUND_REASON } from '../src/shared/errorMessages.ts';
 import type { ActivationRecord, NewSyncPreflightResult, NewSyncSettingSetResult } from '../src/shared/newSyncSetting.ts';
+import { LsyncError, encodeLsync } from '../src/sync/cloudFile.ts';
+import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
+import { checkNewSyncMaster } from '../src/components/Settings/newSyncMasterCheck.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import { click, findElement, installFakeDomGlobals, mountFake, reactProps } from './fakeDom.ts';
 import type { FakeElement, Mounted } from './fakeDom.ts';
@@ -91,6 +94,9 @@ const filledData = (patch: Partial<LifeSyncData['cloudConfig']> = {}): LifeSyncD
   d.cloudConfig = { ...d.cloudConfig, url: 'https://dav.example.test/dav', username: 'someone@example.test', password: 'app-pass', masterPassword: 'master-1', ...patch };
   return d;
 };
+
+/** 主程序下載來的同步檔（內容是假的；畫面怎麼解開由 decodeDeviceFile 決定，真的解法在 newSyncMasterCheck 的測試） */
+const DEVICE_FILE = { name: '0123456789ab.lsync', data: new Uint8Array([1, 2, 3, 4]) };
 
 interface FakeEnable {
   api: EnableApi;
@@ -148,9 +154,16 @@ function mountCard(
   {
     data = filledData(),
     decrypt = async () => '{}',
+    decodeDeviceFile = async () => ({}),
     confirmAction = () => true,
     masterEditing = false,
-  }: { data?: LifeSyncData; decrypt?: (d: Uint8Array, p: string) => Promise<string>; confirmAction?: (m: string) => boolean; masterEditing?: boolean } = {},
+  }: {
+    data?: LifeSyncData;
+    decrypt?: (d: Uint8Array, p: string) => Promise<string>;
+    decodeDeviceFile?: (d: Uint8Array, p: string) => Promise<unknown>;
+    confirmAction?: (m: string) => boolean;
+    masterEditing?: boolean;
+  } = {},
 ): Mounted & { data: LifeSyncData; rerender: (d: LifeSyncData) => void } {
   const element = (d: LifeSyncData) => (
     <NewSyncActivationCard
@@ -164,6 +177,7 @@ function mountCard(
         return true;
       }}
       decrypt={decrypt}
+      decodeDeviceFile={decodeDeviceFile}
       confirmAction={confirmAction}
     />
   );
@@ -300,12 +314,51 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
 
   it('這台以前開過新同步：說「接著用」', async () => {
     const f = fakeEnable();
-    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true };
+    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, deviceFile: DEVICE_FILE };
     const m = mountCard(f);
     await passUntil(m, '④');
     expect(textOf(stepItem(m.container, '④'))).toContain('這次會接著用原本那份同步資料');
     expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
     m.unmount();
+  });
+
+  it('雲端上已經有新同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，⑤⑥ 不會打開', async () => {
+    for (const localHasSync of [true, false]) {
+      const f = fakeEnable();
+      f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync, deviceFile: DEVICE_FILE };
+      const tried: Array<[number, string]> = [];
+      const m = mountCard(f, {
+        decodeDeviceFile: async (data, password) => {
+          tried.push([data.byteLength, password]);
+          throw new LsyncError('LSYNC_WRONG_PASSWORD', '主密碼不正確');
+        },
+      });
+      await passUntil(m, '④');
+      expect(tried).toEqual([[DEVICE_FILE.data.byteLength, 'master-1']]);
+      expect(stateOf(m, '④')).toBe(enableStepStateText('failed'));
+      expect(textOf(stepItem(m.container, '④'))).toContain('主密碼和雲端上新同步的資料用的不一樣');
+      expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
+      expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
+      m.unmount();
+    }
+  });
+
+  it('雲端上已經有新同步的資料，但沒下載到同步檔、讀不懂、或是比較新版本存的：一樣擋下', async () => {
+    const cases: Array<[NewSyncPreflightResult, (() => Promise<unknown>) | null, string]> = [
+      [{ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false }, null, 'NO_DEVICE_FILE'],
+      [{ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE }, async () => { throw new LsyncError('LSYNC_TRUNCATED', 'x'); }, 'LSYNC_TRUNCATED'],
+      [{ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE }, async () => { throw new LsyncError('LSYNC_FORMAT_TOO_NEW', 'x'); }, '更新到最新版'],
+    ];
+    for (const [preflight, decode, expected] of cases) {
+      const f = fakeEnable();
+      f.preflight = preflight;
+      const m = mountCard(f, decode ? { decodeDeviceFile: decode } : {});
+      await passUntil(m, '④');
+      expect(stateOf(m, '④')).toBe(enableStepStateText('failed'));
+      expect(textOf(stepItem(m.container, '④'))).toContain(expected);
+      expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
+      m.unmount();
+    }
   });
 
   it('啟用：照「快照 before-enable-new-sync → 存好 → 寫開關」的順序；成功時說 App 正在重新開啟', async () => {
@@ -344,7 +397,7 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
 
   it('雲端上已經有新同步的資料、這台沒開過：④ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
     const f = fakeEnable();
-    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false };
+    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
     const asked: string[] = [];
     let answer = false;
     const m = mountCard(f, {
@@ -365,6 +418,32 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
     expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
     m.unmount();
+  });
+
+  it('checkNewSyncMaster（真的加解密）：同一個主密碼解得開；換過的主密碼擋下；壞掉的檔案、沒有檔案請再檢查一次', async () => {
+    const deviceId = '0123456789ab';
+    const doc = {
+      notes: [],
+      _sync: {
+        formatVersion: 1,
+        dataSetId: '0123456789abcdef',
+        deviceId,
+        saveNo: 3,
+        clock: formatHlc({ ms: 1_800_000_000_000, counter: 0, deviceId }),
+        floor: ZERO_HLC,
+        stamps: {},
+        created: {},
+        pos: {},
+        deleted: {},
+        counters: {},
+      },
+    };
+    const data = await encodeLsync(doc as never, 'old-master');
+    const file = { name: `${deviceId}.lsync`, data };
+    expect(await checkNewSyncMaster(file, 'old-master')).toBeNull();
+    expect(await checkNewSyncMaster(file, 'new-master')).toContain('主密碼和雲端上新同步的資料用的不一樣');
+    expect(await checkNewSyncMaster({ ...file, data: data.subarray(0, data.length - 5) }, 'old-master')).toContain('LSYNC_TRUNCATED');
+    expect(await checkNewSyncMaster(undefined, 'old-master')).toContain('NO_DEVICE_FILE');
   });
 
   it('檢查過之後改了雲端設定：②③④ 要重做，⑥ 又鎖起來', async () => {

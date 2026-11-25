@@ -569,12 +569,19 @@ export interface NewSyncPreflightOptions {
   localHasSync: () => boolean | Promise<boolean>;
 }
 
+/** 啟用前檢查下載裝置檔的上限：和 src/sync/engine.ts 的 MAX_DEVICE_FILE_BYTES 相同（32 MB；tests/newSyncPreflight.test.ts 對照） */
+export const PREFLIGHT_MAX_DEVICE_FILE_BYTES = 32 * 1024 * 1024;
+
 /**
  * 新同步還沒打開時也能用（用戶在「啟用新同步…」裡按下一步時才呼叫）。config 是用戶剛填的雲端設定（還沒存），
- * 只用 url、username、password（主密碼不用、不送出）。
+ * 只用 url、username、password（主密碼不用、不送出；主密碼對不對由畫面自己解開 deviceFile 來確認）。
  * - 第一個請求：對 /LifeSync/ 做一次 PROPFIND Depth 1。404＝lifeSyncExists false，到此為止。
  * - /LifeSync/ 存在、而且列出來有 sync/ 資料夾時，才對 /LifeSync/sync/ 再做一次 PROPFIND Depth 1，看有沒有裝置檔（*.lsync）。
- *   所以最多兩個請求，都是唯讀的 PROPFIND，只碰 /LifeSync/ 和 /LifeSync/sync/。
+ * - 有裝置檔時（hasDeviceFiles），再 GET 其中最小的一個（大小一樣時照名稱；伺服器沒給大小的排最後），
+ *   上限 PREFLIGHT_MAX_DEVICE_FILE_BYTES，原樣放在 deviceFile 回給畫面（F10 ②：關著時改了主密碼、再重新啟用的情況）。
+ *   最小的超過上限時不下載，回 TOO_LARGE。
+ * - 所以最多三個請求：兩個唯讀的 PROPFIND（/LifeSync/、/LifeSync/sync/）和一個 GET（/LifeSync/sync/<裝置代號>.lsync），
+ *   都只碰 /LifeSync/sync/ 以內（GET 的路徑另外確認只有一層、在 /LifeSync/sync/ 底下）。
  * - 連線和 sync-dav 完全一樣（performSyncDav → createSyncDavClient）：每個請求一條連線，3xx 一律不跟（回 REDIRECT），
  *   同樣的逾時；沙盒照樣只准連本機。
  * 不會丟錯；失敗時回 { ok: false, code, error }，代號同 sync-dav。
@@ -589,7 +596,7 @@ export async function performNewSyncPreflight(config: unknown, options: NewSyncP
 
   const root = await performSyncDav({ op: 'list', path: LIFESYNC_DIR, connection }, davOptions);
   let lifeSyncExists = true;
-  let hasDeviceFiles = false;
+  let deviceFiles: SyncDavEntry[] = [];
   if (!root.ok) {
     if (root.error.code !== 'NOT_FOUND') return { ok: false, code: root.error.code, error: root.error.message };
     lifeSyncExists = false;
@@ -598,16 +605,39 @@ export async function performNewSyncPreflight(config: unknown, options: NewSyncP
     if (!sync.ok) {
       if (sync.error.code !== 'NOT_FOUND') return { ok: false, code: sync.error.code, error: sync.error.message };
     } else {
-      hasDeviceFiles = listItems(sync).some((item) => !item.isDir && parseSyncDirName(item.name)?.kind === 'device');
+      deviceFiles = listItems(sync).filter(
+        (item) => !item.isDir && parseSyncDirName(item.name)?.kind === 'device' && item.path === SYNC_DIR + item.name,
+      );
     }
   }
+  const hasDeviceFiles = deviceFiles.length > 0;
+
+  // 有裝置檔：下載最小的一個，讓畫面用填的主密碼試著解開
+  let deviceFile: { name: string; data: Uint8Array } | undefined;
+  if (hasDeviceFiles) {
+    const sizeOf = (e: SyncDavEntry) => (e.size === null ? Number.POSITIVE_INFINITY : e.size);
+    const smallest = [...deviceFiles].sort((a, b) => sizeOf(a) - sizeOf(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))[0];
+    if (smallest.size !== null && smallest.size > PREFLIGHT_MAX_DEVICE_FILE_BYTES) {
+      return { ok: false, code: 'TOO_LARGE', error: `The smallest device file is ${smallest.size} bytes, more than ${PREFLIGHT_MAX_DEVICE_FILE_BYTES}` };
+    }
+    const path = SYNC_DIR + smallest.name;
+    // 再確認一次：只有一層、就在 /LifeSync/sync/ 底下（performSyncDav 另外只准 /LifeSync/ 以內）
+    if (normalizeSyncDavPath(path) !== path || path.slice(SYNC_DIR.length).includes('/')) {
+      return { ok: false, code: 'PATH_NOT_ALLOWED', error: 'Device file path must be one file inside /LifeSync/sync/' };
+    }
+    const got = await performSyncDav({ op: 'get', path, maxBytes: PREFLIGHT_MAX_DEVICE_FILE_BYTES, connection }, davOptions);
+    if (!got.ok) return { ok: false, code: got.error.code, error: got.error.message };
+    // 複製成一般的 Uint8Array（不是 Node 的 Buffer），經過 IPC 給畫面
+    deviceFile = { name: smallest.name, data: new Uint8Array((got as { data: Uint8Array }).data) };
+  }
+
   let localHasSync = false;
   try {
     localHasSync = (await options.localHasSync()) === true;
   } catch {
     localHasSync = false;
   }
-  return { ok: true, lifeSyncExists, hasDeviceFiles, localHasSync };
+  return { ok: true, lifeSyncExists, hasDeviceFiles, localHasSync, ...(deviceFile ? { deviceFile } : {}) };
 }
 
 /** 註冊 IPC sync-dav。新同步沒開時照樣註冊（畫面會收到清楚的 NEW_SYNC_DISABLED，而不是「沒有這個處理程序」），但什麼都不做 */
