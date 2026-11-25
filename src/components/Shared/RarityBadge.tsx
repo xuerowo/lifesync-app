@@ -1,14 +1,20 @@
 import React from 'react';
 import { RARITY_NAMES } from '../../constants/index.tsx';
+import TouchHint from './TouchHint.tsx';
 import type { Rarity } from '../../types/data.ts';
 
 interface RarityBadgeProps {
   rarity: Rarity;
   /** 只有 'lg' 會放大；'sm'、'xs' 都是一般大小 */
   size?: 'xs' | 'sm' | 'lg';
+  /**
+   * 手指點按時，點一下標籤顯示中文名稱（例如「SR（超稀有）」；有滑鼠時照舊是滑鼠移上去的提示）。
+   * 標籤放在「點了會做事」的卡片上時（待領取的卡片、十連抽的卡片）傳 false，點下去只做卡片本身的事。
+   */
+  hint?: boolean;
 }
 
-const RarityBadge = ({ rarity, size = 'sm' }: RarityBadgeProps) => {
+const RarityBadge = ({ rarity, size = 'sm', hint = true }: RarityBadgeProps) => {
   const isLarge = size === 'lg';
   
   // Glassmorphism variants based on rarity
@@ -20,8 +26,10 @@ const RarityBadge = ({ rarity, size = 'sm' }: RarityBadgeProps) => {
     N: 'bg-slate-500/15 border-slate-500/40 text-slate-600 shadow-slate-200/50'
   };
 
-  return (
-    <div title={RARITY_NAMES[rarity] ? `${rarity}（${RARITY_NAMES[rarity]}）` : undefined} className={`relative inline-flex items-center justify-center font-black backdrop-blur-md overflow-hidden group transition-all duration-300 hover:scale-110 hover:-translate-y-1 active:scale-95 border ${
+  const name = RARITY_NAMES[rarity] ? `${rarity}（${RARITY_NAMES[rarity]}）` : undefined;
+
+  const badge = (
+    <div title={name} className={`relative inline-flex items-center justify-center font-black backdrop-blur-md overflow-hidden group transition-all duration-300 hover:scale-110 hover:-translate-y-1 active:scale-95 border ${
       isLarge ? 'px-6 py-2 rounded-2xl text-xl tracking-tighter shadow-xl' : 'px-3 py-1 rounded-full text-[10px] tracking-wider shadow-sm'
     } ${glassConfigs[rarity]}`}>
       {/* Inner Glossy Gradient */}
@@ -43,6 +51,9 @@ const RarityBadge = ({ rarity, size = 'sm' }: RarityBadgeProps) => {
       </span>
     </div>
   );
+
+  // TouchHint 在有滑鼠時原封不動回傳標籤，電腦版畫面不變
+  return name && hint ? <TouchHint text={name}>{badge}</TouchHint> : badge;
 };
 
 export default RarityBadge;
