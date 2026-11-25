@@ -10,6 +10,8 @@ import { usePomodoroAutoAdvance } from './hooks/usePomodoroAutoAdvance.ts';
 import { useBackHandler, useBackNavigation } from './hooks/useBackHandler.ts';
 import { DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB, backNavStep } from './platform/backStack.ts';
 import { useSystemBarStyle } from './platform/systemBars.ts';
+import { useIsPhoneLayout } from './hooks/useMediaQuery.ts';
+import { useSoftKeyboardOpen } from './utils/softKeyboard.ts';
 
 // Utils & Constants
 import { generateTeethPath } from './utils/index.ts';
@@ -36,6 +38,7 @@ import PriorityManager from './components/Tasks/PriorityManager.tsx';
 import LoadErrorScreen from './components/Shared/LoadErrorScreen.tsx';
 import NoticeBar from './components/Shared/NoticeBar.tsx';
 import SaveErrorBanner from './components/Shared/SaveErrorBanner.tsx';
+import BottomTabBar, { type BottomTab } from './components/Shared/BottomTabBar.tsx';
 import { describeRestoreSuccess, describeSecretsUnavailable } from './domain/loadError.ts';
 import { completionRewardTickets } from './domain/tasks.ts';
 import { LEGACY_POMODORO_KEYS, awaitingOf, lastEventMs, loadPomodoroState, pomodoroClock } from './domain/pomodoroClock.ts';
@@ -102,6 +105,12 @@ const App = () => {
   const [pomodoroAlarmMuted, setPomodoroAlarmMuted] = useState(initialPomodoro.alarmMuted);
   // 時間到、等你按「開始休息／開始專注」（從時間軸的 await_start 判斷）
   const pomodoroAwaiting = pomodoroStatus !== 'idle' ? awaitingOf(pomodoroTimeline) : null;
+
+  // 手機版面（寬度小於 768px）：計時膠囊改浮在底部分頁列上方，動畫方向跟著反過來；鍵盤開著時和分頁列一起藏起來
+  const isPhoneLayout = useIsPhoneLayout();
+  const softKeyboardOpen = useSoftKeyboardOpen();
+  // 主畫面捲動的那一層（手機底部分頁列換頁時捲回最上面）
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   // 等待中不算計時：不必每秒更新，也不記「還活著」的時間（等待的時間本來就不算，重開程式後照樣停在等待）
   const pomodoroRunning = pomodoroStatus !== 'idle' && !pomodoroIsPaused && !pomodoroAwaiting && !pomodoroShowSettlement && !pomodoroShowSummary;
@@ -269,8 +278,38 @@ const App = () => {
     </div>
   );
 
+  // 四個大分頁：電腦版的上方分頁列、手機版的底部分頁列共用
+  const mainTabs: BottomTab[] = [
+    { id: 'indicators', name: '維度', Icon: Layers },
+    { id: 'tasks', name: '規劃', Icon: LayoutDashboard },
+    {
+      id: 'rewards',
+      name: '獎勵庫',
+      Icon: Trophy,
+      badge: data.rewardHistory.filter(h => !h.claimed).length + data.achievements.filter(a => {
+        const currentCount = getIndicatorStats(a.type);
+        return currentCount >= a.condition && !a.claimed;
+      }).length
+    },
+    { id: 'settings', name: '設定', Icon: Settings2 },
+  ];
+
+  // 手機底部分頁列：換到別的分頁時從最上面開始看；點目前這一頁就平順地捲回最上面
+  const selectTabFromBottomBar = (id: string) => {
+    const scroller = scrollRef.current;
+    if (id === activeTab) {
+      scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setActiveTab(id);
+    if (scroller) scroller.scrollTop = 0;
+  };
+
+  // 迷你計時膠囊：計時中、而且不在專注計時頁時出現（手機上鍵盤開著時先藏起來）
+  const showPomodoroPill = pomodoroStatus !== 'idle' && (activeTab !== 'tasks' || taskSubTab !== 'pomodoro') && !(isPhoneLayout && softKeyboardOpen);
+
   return (
-    <div className="app-scroll h-full bg-gradient-to-b from-sky-300 via-sky-100 to-white text-sky-950 font-sans selection:bg-sky-200 selection:text-sky-900">
+    <div ref={scrollRef} className="app-scroll h-full bg-gradient-to-b from-sky-300 via-sky-100 to-white max-md:to-sky-50 text-sky-950 font-sans selection:bg-sky-200 selection:text-sky-900">
       
       {/* 存檔失敗的紅色提示（存好後自動消失） */}
       <SaveErrorBanner saveError={saveError} isRetrying={isRetryingSave} onRetry={retrySaveNow} />
@@ -282,7 +321,8 @@ const App = () => {
                 initial={{ y: 100, x: '-50%', opacity: 0 }}
                 animate={{ y: 0, x: '-50%', opacity: 1 }}
                 exit={{ y: 100, x: '-50%', opacity: 0 }}
-                className="fixed bottom-[calc(2rem+var(--app-safe-bottom))] left-1/2 z-[1000] w-full max-w-md px-6 pointer-events-auto"
+                // 手機：浮在底部分頁列（60px）上方；計時膠囊也在時再往上讓開它
+                className={`fixed bottom-[calc(2rem+var(--app-safe-bottom))] ${showPomodoroPill ? 'max-md:bottom-[calc(60px+4.5rem+var(--app-safe-bottom))]' : 'max-md:bottom-[calc(60px+0.75rem+var(--app-safe-bottom))]'} left-1/2 z-[1000] w-full max-w-md px-6 pointer-events-auto`}
             >
                 <div className="bg-white/90 backdrop-blur-2xl rounded-[32px] border-2 border-sky-400 shadow-[0_20px_50px_rgba(14,165,233,0.3)] p-6 space-y-4 relative overflow-hidden group">
                     <div className="flex items-center justify-between">
@@ -328,18 +368,19 @@ const App = () => {
 
       {/* 迷你懸浮計時器 (當不在番茄鐘頁面且正在計時時顯示) */}
       <AnimatePresence>
-        {pomodoroStatus !== 'idle' && (activeTab !== 'tasks' || taskSubTab !== 'pomodoro') && (
+        {showPomodoroPill && (
           <motion.div
-            initial={{ y: -100, x: '-50%', opacity: 0 }}
+            // 電腦版從上面滑下來；手機版在底部分頁列上方，從下面滑上來
+            initial={{ y: isPhoneLayout ? 100 : -100, x: '-50%', opacity: 0 }}
             animate={{ y: 0, x: '-50%', opacity: 1 }}
-            exit={{ y: -100, x: '-50%', opacity: 0 }}
-            className="fixed top-[calc(0.5rem+var(--app-safe-top))] md:top-[calc(1rem+var(--app-safe-top))] left-1/2 z-[100] px-4 md:px-6 py-1.5 md:py-2 bg-white/80 backdrop-blur-xl rounded-full border border-white shadow-2xl flex items-center gap-3 md:gap-4 cursor-pointer hover:bg-white transition-colors"
+            exit={{ y: isPhoneLayout ? 100 : -100, x: '-50%', opacity: 0 }}
+            className="fixed top-auto bottom-[calc(60px+0.75rem+var(--app-safe-bottom))] md:bottom-auto md:top-[calc(1rem+var(--app-safe-top))] left-1/2 z-[100] px-5 md:px-6 py-2 bg-white/80 backdrop-blur-xl rounded-full border border-white shadow-2xl flex items-center gap-3 md:gap-4 cursor-pointer hover:bg-white transition-colors"
             onClick={() => { setActiveTab('tasks'); setTaskSubTab('pomodoro'); }}
           >
             <div className={`w-2 h-2 md:w-3 md:h-3 rounded-full ${pomodoroAwaiting ? 'bg-amber-400' : pomodoroIsPaused ? 'bg-slate-300' : (pomodoroStatus === 'break' ? 'bg-emerald-400' : 'bg-sky-400')} ${pomodoroIsPaused ? '' : 'animate-pulse'}`} />
             <div className="flex flex-col">
-              <span className="text-[6px] md:text-[8px] font-black text-slate-400 uppercase leading-none">{pomodoroAwaiting ? (pomodoroStatus === 'break' ? '休息結束' : '專注結束') : (pomodoroStatus === 'break' ? '休息中' : '專注中')}</span>
-              <span className="text-xs md:text-sm font-black text-sky-900 font-mono leading-none mt-0.5">
+              <span className="text-[11px] md:text-[8px] font-black text-slate-400 uppercase leading-none">{pomodoroAwaiting ? (pomodoroStatus === 'break' ? '休息結束' : '專注結束') : (pomodoroStatus === 'break' ? '休息中' : '專注中')}</span>
+              <span className="text-[14px] md:text-sm font-black text-sky-900 font-mono leading-none mt-1 md:mt-0.5">
                 {pomodoroAwaiting ? '時間到，點這裡繼續' : pomodoroStatus === 'flow' ? '心流中' : (Math.floor(pomodoroTimeLeft / 60) + ':' + (pomodoroTimeLeft % 60).toString().padStart(2, '0'))}
               </span>
             </div>
@@ -361,7 +402,7 @@ const App = () => {
         <div className="absolute top-[40%] right-[20%] w-32 h-32 bg-amber-200/20 blur-[60px] rounded-full" />
       </div>
 
-      <div className="relative z-10 container mx-auto px-4 py-8 md:px-6 md:py-12 max-w-7xl">
+      <div className="relative z-10 container mx-auto px-4 pt-3 pb-0 md:px-6 md:py-12 max-w-7xl">
         {restoreNotice && (
           <NoticeBar tone="success" lines={describeRestoreSuccess(restoreNotice)} onDismiss={dismissRestoreNotice} />
         )}
@@ -375,7 +416,8 @@ const App = () => {
             onDismiss={dismissSecretsNotice}
           />
         )}
-        <header className="flex flex-col lg:flex-row justify-between items-center mb-10 md:mb-16 gap-8">
+        {/* 電腦版的大標題和上方分頁列；手機版（寬度小於 768px）改用下面那一行小標題和底部分頁列（BottomTabBar） */}
+        <header className="max-md:hidden flex flex-col lg:flex-row justify-between items-center mb-10 md:mb-16 gap-8">
           <div className="text-center lg:text-left group cursor-default">
             <div className="flex items-center justify-center lg:justify-start gap-3">
               <Sun className="w-8 h-8 md:w-10 md:h-10 text-amber-400 animate-[spin_10s_linear_infinite]" />
@@ -395,26 +437,13 @@ const App = () => {
                 };
               })()}
             />
-            {[
-              { id: 'indicators', name: '維度', icon: <Layers className="w-4 h-4" /> },
-              { id: 'tasks', name: '規劃', icon: <LayoutDashboard className="w-4 h-4" /> },
-              {
-                id: 'rewards',
-                name: '獎勵庫',
-                icon: <Trophy className="w-4 h-4" />,
-                badge: data.rewardHistory.filter(h => !h.claimed).length + data.achievements.filter(a => {
-                  const currentCount = getIndicatorStats(a.type);
-                  return currentCount >= a.condition && !a.claimed;
-                }).length
-              },
-              { id: 'settings', name: '設定', icon: <Settings2 className="w-4 h-4" /> },
-            ].map(tab => (
+            {mainTabs.map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`relative z-10 flex-1 flex items-center justify-center gap-1.5 md:gap-2 py-2.5 md:py-3.5 rounded-full md:rounded-[24px] text-[10px] md:text-xs font-black transition-all duration-500 whitespace-nowrap ${activeTab === tab.id ? 'text-white scale-105' : 'text-sky-600 hover:bg-white/40'}`}
               >
-                {tab.icon}
+                <tab.Icon className="w-4 h-4" />
                 <span className="relative hidden sm:inline">
                   {tab.name}
                   {/* 只有獎勵庫有 badge；沒有時原本 undefined > 0 就是 false，?? 0 結果相同 */}
@@ -428,26 +457,32 @@ const App = () => {
                     </motion.span>
                   )}
                 </span>
-                {(tab.badge ?? 0) > 0 && (
-                  <span className="sm:hidden absolute -top-1 -right-1 w-2 h-2 bg-rose-500 rounded-full border border-white" />
-                )}
               </button>
             ))}
           </nav>
         </header>
 
-        <main className="animate-in fade-in duration-700 pb-20">
+        {/* 手機版的小標題：只佔一行，跟著頁面一起捲走 */}
+        <div className="md:hidden flex items-center gap-2 h-8 mb-3">
+          <Sun className="w-5 h-5 text-amber-400 animate-[spin_10s_linear_infinite]" />
+          <p className="text-2xl font-black text-sky-900 tracking-tighter leading-none">LifeSync</p>
+        </div>
+
+        {/* 手機：最下面留出底部分頁列（60px）的高度再多一點，最後一張卡片不會被它蓋住。
+            手勢列不用另外算：#root 已經讓開了（src/index.css），捲動區本來就停在手勢列上方 */}
+        <main className="animate-in fade-in duration-700 pb-20 max-md:pb-[calc(60px+1.5rem)]">
           {activeTab === 'indicators' && <IndicatorsView />}
           {activeTab === 'tasks' && (
-            <div className="space-y-6 md:space-y-10">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-4">
-                <div className="flex items-center gap-4 md:gap-5">
-                  <div className="w-12 h-12 md:w-16 md:h-16 rounded-2xl md:rounded-[2rem] bg-white/40 backdrop-blur-2xl border border-white/60 flex items-center justify-center shadow-xl shadow-sky-100/50 text-sky-500 shrink-0">
-                    <LayoutDashboard className="w-6 h-6 md:w-8 md:h-8" />
+            <div className="space-y-4 md:space-y-10">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-4 max-md:mb-0">
+                {/* 手機：圖示和「規劃」排一行，小分頁在下面排成三欄（中間那層用 contents 拆開，電腦版的結構不變） */}
+                <div className="flex items-center gap-3 md:gap-5 max-md:flex-wrap">
+                  <div className="w-9 h-9 md:w-16 md:h-16 rounded-xl md:rounded-[2rem] bg-white/40 backdrop-blur-2xl border border-white/60 flex items-center justify-center shadow-xl shadow-sky-100/50 text-sky-500 shrink-0">
+                    <LayoutDashboard className="w-5 h-5 md:w-8 md:h-8" />
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-2xl md:text-4xl font-black text-sky-900 tracking-tight">規劃</h2>
-                    <nav className="relative flex gap-4 md:gap-6 mt-2 px-1 overflow-x-auto no-scrollbar pb-1">
+                  <div className="min-w-0 flex-1 max-md:contents">
+                    <h2 className="text-xl md:text-4xl font-black text-sky-900 tracking-tight">規劃</h2>
+                    <nav className="relative flex gap-1.5 md:gap-6 mt-2 px-1 overflow-x-auto no-scrollbar pb-1 max-md:grid max-md:grid-cols-3 max-md:basis-full max-md:mt-0 max-md:px-0 max-md:pb-0 max-md:overflow-visible">
                       {[
                         { id: 'list', name: '計畫清單' },
                         { id: 'pomodoro', name: '專注計時' },
@@ -459,11 +494,11 @@ const App = () => {
                         <button
                           key={tab.id}
                           onClick={() => setTaskSubTab(tab.id)}
-                          className={`relative text-xs md:text-sm font-black transition-all py-1 whitespace-nowrap ${taskSubTab === tab.id ? 'text-sky-600' : 'text-sky-500 hover:text-sky-600'}`}
+                          className={`relative text-[13px] md:text-sm font-black transition-all py-1 whitespace-nowrap max-md:py-2.5 max-md:rounded-xl max-md:border ${taskSubTab === tab.id ? 'text-sky-600 max-md:bg-sky-500 max-md:text-white max-md:border-sky-500 max-md:shadow-md max-md:shadow-sky-200/60' : 'text-sky-500 hover:text-sky-600 max-md:bg-white/50 max-md:border-white/70 max-md:text-sky-700'}`}
                         >
                           {tab.name}
                           {taskSubTab === tab.id && (
-                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-sky-500 rounded-full animate-in zoom-in-x duration-300" />
+                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-sky-500 rounded-full animate-in zoom-in-x duration-300 max-md:hidden" />
                           )}
                         </button>
                       ))}
@@ -600,7 +635,7 @@ const App = () => {
           <div className="absolute inset-0 overflow-hidden pointer-events-none"><div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full blur-[100px] transition-all duration-1000 ${rewardStage === 'revealed' ? (rewardToShow.rarity === 'UR' ? 'bg-rose-500/30' : rewardToShow.rarity === 'SSR' ? 'bg-amber-500/30' : rewardToShow.rarity === 'SR' ? 'bg-purple-500/30' : rewardToShow.rarity === 'R' ? 'bg-sky-500/30' : 'bg-slate-500/30') : 'bg-sky-500/10'}`} /></div>
           <div className={`fixed inset-0 bg-white z-[250] pointer-events-none transition-opacity duration-1000 ${rewardStage === 'opening' ? 'opacity-100' : 'opacity-0'}`} />
           {rewardStage !== 'revealed' && (
-            <div className={`relative w-64 h-96 cursor-pointer transition-all duration-500 ${rewardStage === 'opening' ? 'scale-110' : 'hover:scale-105 animate-float'}`} onClick={() => { if (rewardStage === 'pack') { setRewardStage('opening'); setTimeout(() => setRewardStage('revealed'), 1000); } }}>
+            <div className={`relative w-64 h-96 cursor-pointer transition-all duration-500 max-md:[@media(min-height:580px)_and_(max-height:719px)]:[scale:0.85] max-md:[@media(max-height:579px)]:[scale:0.72] ${rewardStage === 'opening' ? 'scale-110' : 'hover:scale-105 animate-float'}`} onClick={() => { if (rewardStage === 'pack') { setRewardStage('opening'); setTimeout(() => setRewardStage('revealed'), 1000); } }}>
               <div className={`absolute top-[22%] left-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 bg-white shadow-[0_0_100px_50px_rgba(255,255,255,0.8)] rounded-full transition-all duration-1000 z-0 ${rewardStage === 'opening' ? 'scale-[50] opacity-100' : 'scale-0 opacity-0'}`} />
               <div className={`absolute left-1/2 -translate-x-1/2 w-48 h-72 rounded-xl shadow-2xl z-[5] transition-all duration-1000 ease-out ${rewardStage === 'opening' ? '-top-24 scale-100 rotate-0' : 'top-12 scale-95 rotate-3'}`} style={{ background: rewardToShow.rarity === 'UR' ? 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)' : rewardToShow.rarity === 'SSR' ? 'linear-gradient(135deg, #f59e0b 0%, #b45309 100%)' : rewardToShow.rarity === 'SR' ? 'linear-gradient(135deg, #a855f7 0%, #7e22ce 100%)' : rewardToShow.rarity === 'R' ? 'linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%)' : 'linear-gradient(135deg, #94a3b8 0%, #475569 100%)', border: rewardToShow.rarity === 'UR' ? '2px solid rgba(251, 113, 133, 0.5)' : rewardToShow.rarity === 'SSR' ? '2px solid rgba(251, 191, 36, 0.5)' : rewardToShow.rarity === 'SR' ? '2px solid rgba(192, 132, 252, 0.5)' : rewardToShow.rarity === 'R' ? '2px solid rgba(56, 189, 248, 0.5)' : '2px solid rgba(203, 213, 225, 0.5)', boxShadow: '0 0 20px rgba(0,0,0,0.5)' }}><div className="w-full h-full flex items-center justify-center"><div className="w-16 h-16 rounded-full border-2 border-white/30 flex items-center justify-center bg-white/10 backdrop-blur-sm"><Sparkles className="w-8 h-8 text-white/80" /></div></div></div>
               <div className={`absolute top-0 left-0 w-full h-24 z-20 transition-all duration-700 ease-in ${rewardStage === 'opening' ? '-translate-y-[150%] rotate-[-15deg] opacity-0' : ''}`}><svg viewBox="0 0 256 96" className="w-full h-full drop-shadow-2xl" preserveAspectRatio="none"><defs><linearGradient id="gradPackBase" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#312e81" /><stop offset="50%" stopColor="#4338ca" /><stop offset="100%" stopColor="#1e1b4b" /></linearGradient><radialGradient id="gradPackHighlight" cx="50%" cy="0%" r="80%" fx="50%" fy="0%"><stop offset="0%" stopColor="rgba(255,255,255,0.4)" /><stop offset="100%" stopColor="rgba(255,255,255,0)" /></radialGradient></defs><path d={generateTeethPath(256, 96, 20, true)} fill="url(#gradPackBase)" /><path d={generateTeethPath(256, 96, 20, true)} fill="url(#gradPackHighlight)" /><path d={generateTeethPath(256, 96, 20, true)} fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="1" /></svg></div>
@@ -625,12 +660,12 @@ const App = () => {
                 </div>
               </div>
               {rewardStage === 'pack' && (
-                <button onClick={(e) => { e.stopPropagation(); skipLottery(); }} className="absolute -bottom-20 left-1/2 -translate-x-1/2 px-8 py-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400/80 hover:text-rose-400 text-xs font-black rounded-full border border-rose-500/20 transition-all whitespace-nowrap">放棄這次獎勵</button>
+                <button onClick={(e) => { e.stopPropagation(); skipLottery(); }} className="absolute -bottom-20 max-md:-bottom-16 left-1/2 -translate-x-1/2 px-8 py-3 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400/80 hover:text-rose-400 text-xs font-black rounded-full border border-rose-500/20 transition-all whitespace-nowrap">放棄這次獎勵</button>
               )}
             </div>
           )}
           {rewardStage === 'revealed' && (
-            <div className="relative w-full max-w-[95%] md:max-w-lg lg:max-w-xl text-center animate-in zoom-in-50 duration-700 slide-in-from-bottom-10 flex flex-col items-center max-h-[95vh] overflow-y-auto py-4">
+            <div className="relative w-full max-w-[95%] md:max-w-lg lg:max-w-xl text-center animate-in zoom-in-50 duration-700 slide-in-from-bottom-10 flex flex-col items-center max-h-[95vh] max-md:max-h-full overflow-y-auto py-4">
               <div className={`relative w-full max-w-[280px] md:max-w-[320px] aspect-[2/3] rounded-[32px] md:rounded-[40px] overflow-hidden shadow-2xl mb-6 md:mb-8 bg-gray-900 border-4 group transition-transform hover:scale-[1.02] duration-500 shrink-0 flex flex-col ${rewardToShow.rarity === 'UR' ? 'border-rose-500 shadow-rose-500/50' : rewardToShow.rarity === 'SSR' ? 'border-amber-400 shadow-amber-500/50' : rewardToShow.rarity === 'SR' ? 'border-purple-400 shadow-purple-500/50' : rewardToShow.rarity === 'R' ? 'border-sky-400 shadow-sky-500/50' : 'border-slate-400 shadow-slate-500/50'}`}>
                 <div className="absolute top-4 left-4 md:top-6 md:left-6 z-30 scale-100 md:scale-125 origin-top-left">
                   <RarityBadge rarity={rewardToShow.rarity} />
@@ -722,11 +757,17 @@ const App = () => {
            ::-webkit-scrollbar 的樣式就整個不生效，所以要用 scrollbar-width: none 才藏得掉（class 比 * 優先） */
         .no-scrollbar { scrollbar-width: none; }
         .no-scrollbar::-webkit-scrollbar { display: none; }
-        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(14, 165, 233, 0.2); border-radius: 20px; }
+        /* 細捲軸只給有滑鼠的電腦（和 index.css 的捲軸樣式同一個條件）；手機上 phone.css 直接把它藏起來 */
+        @media (hover: hover) and (pointer: fine) {
+          .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+          .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+          .custom-scrollbar::-webkit-scrollbar-thumb { background-color: rgba(14, 165, 233, 0.2); border-radius: 20px; }
+        }
         input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator, input[type="datetime-local"]::-webkit-calendar-picker-indicator { filter: invert(0.5) sepia(1) saturate(5) hue-rotate(175deg); }
       `}</style>
+
+      {/* 手機版的底部分頁列（電腦版不顯示）；和上方分頁列用同一個 activeTab，返回鍵照樣認得 */}
+      <BottomTabBar tabs={mainTabs} activeTab={activeTab} onSelect={selectTabFromBottomBar} />
     </div>
   );
 };
