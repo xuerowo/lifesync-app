@@ -32,16 +32,24 @@ import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import {
   CLOUD_HAS_DATA_TEXT,
+  CLOUD_OTHER_DATA_SET_TEXT,
   CONFIRM_CLOSE_NEW_SYNC,
+  CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_USE_CLOUD,
   ENABLE_FLUSH_FAILED_TEXT,
   ENABLE_MASTER_NO_BACKUP,
   ENABLE_MASTER_OK,
   ENABLE_MASTER_WRONG,
+  ENABLE_NOT_AVAILABLE_TEXT,
   ENABLE_RELAUNCHING_TEXT,
+  ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
   ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
+  ACTIVATION_KEEP_SEPARATELY_BUTTON,
+  ACTIVATION_KEEP_SEPARATELY_HINT,
+  activationResetText,
   enableStepStateText,
+  preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
 import { ACTIVATION_STEP_TEXT } from '../src/domain/newSyncText.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';
@@ -49,6 +57,7 @@ import { PROBE_RESET_DETAIL, cloudTargetChanged, nextActivationStep } from '../s
 import type { LegacyCopyResult, LegacyCopyProgress } from '../src/platform/legacyGalleryCopy.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import { CLOUD_DOWNLOAD_NOT_FOUND_REASON } from '../src/shared/errorMessages.ts';
+import { mergeActivationRecord } from '../src/shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult, NewSyncSettingSetResult } from '../src/shared/newSyncSetting.ts';
 import { LsyncError, encodeLsync } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
@@ -322,14 +331,58 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     m.unmount();
   });
 
-  it('這台以前開過新同步：說「接著用」', async () => {
+  it('這台以前開過新同步、雲端上是同一組資料（資料組代號一樣）：說「接著用」，啟用時不再問', async () => {
     const f = fakeEnable();
-    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, deviceFile: DEVICE_FILE };
-    const m = mountCard(f);
+    f.preflight = {
+      ok: true,
+      lifeSyncExists: true,
+      hasDeviceFiles: true,
+      localHasSync: true,
+      localDataSetId: 'aaaaaaaaaaaaaaaa',
+      cloudDataSetId: 'aaaaaaaaaaaaaaaa',
+      deviceFile: DEVICE_FILE,
+    };
+    const asked: string[] = [];
+    const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), true) });
     await passUntil(m, '④');
     expect(textOf(stepItem(m.container, '④'))).toContain('這次會接著用原本那份同步資料');
     expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+    f.calls.length = 0;
+    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    expect(asked).toEqual([]);
+    expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
     m.unmount();
+  });
+
+  it('這台以前開過新同步，但雲端上是另一組資料（或認不出是哪一組）：不說「接著用」，啟用時再問一次；按取消什麼都不做', async () => {
+    const cases: Array<Partial<Extract<NewSyncPreflightResult, { ok: true }>>> = [
+      { localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
+      { localDataSetId: null, cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
+      // 舊的主程序：沒有這兩欄
+      {},
+    ];
+    for (const ids of cases) {
+      const f = fakeEnable();
+      f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, deviceFile: DEVICE_FILE, ...ids };
+      const asked: string[] = [];
+      let answer = false;
+      const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), answer) });
+      await passUntil(m, '④');
+      const text = textOf(stepItem(m.container, '④'));
+      expect(text, JSON.stringify(ids)).toContain(CLOUD_OTHER_DATA_SET_TEXT);
+      expect(text).not.toContain('這次會接著用原本那份同步資料');
+      expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+      f.calls.length = 0;
+      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      expect(asked).toEqual([CONFIRM_ENABLE_OTHER_DATA_SET]);
+      expect(f.calls).toEqual([]);
+      answer = true;
+      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
+      m.unmount();
+    }
+    // 雲端上沒有同步檔（只有這台以前留下的 _sync）：接著用
+    expect(preflightKind({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: true, localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: null })).toBe('resume');
   });
 
   it('雲端上已經有新同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，⑤⑥ 不會打開', async () => {
@@ -403,6 +456,21 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     expect(g.calls).toEqual(['snapshot:before-enable-new-sync', 'flush']);
     expect(textOf(stepItem(n.container, '⑥'))).toContain(ENABLE_FLUSH_FAILED_TEXT);
     n.unmount();
+  });
+
+  it('拍快照被略過（主程序沒有 snapshotData）：說明真正的原因（不是「只有電腦版才能啟用」），不存檔、不寫開關', async () => {
+    const f = fakeEnable();
+    delete f.api.snapshotData;
+    const m = mountCard(f);
+    await passUntil(m, '④');
+    f.calls.length = 0;
+    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    expect(f.calls).toEqual([]);
+    const text = textOf(stepItem(m.container, '⑥'));
+    expect(text).toContain(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT);
+    expect(text).not.toContain(ENABLE_NOT_AVAILABLE_TEXT);
+    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（新同步還是關著，什麼都沒有改）');
+    m.unmount();
   });
 
   it('雲端上已經有新同步的資料、這台沒開過：④ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
@@ -515,7 +583,7 @@ function fakeController(initial: ActivationRecord, statusPatch: Partial<DesktopS
     },
     getActivation: async () => status.activation ?? null,
     recordActivation: async (patch: Partial<ActivationRecord>) => {
-      status = { ...status, activation: { ...(status.activation ?? {}), ...patch } };
+      status = { ...status, activation: mergeActivationRecord(status.activation ?? {}, patch, 4242) };
       for (const l of listeners) l();
       return status.activation ?? null;
     },
@@ -544,6 +612,7 @@ const copyResult = (patch: Partial<LegacyCopyResult> = {}): LegacyCopyResult =>
     skippedUnsafe: 0,
     skippedNames: [],
     sizeMismatch: [],
+    existingDiffers: [],
     errors: [],
     ...patch,
   }) as LegacyCopyResult;
@@ -597,16 +666,18 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
         signal = options.signal;
         return new Promise((resolve) => {
           finishFirst = () => {
+            const record = { ...ok, ok: false, status: 'cancelled' as const, total: 3, copied: 1, already: 0, failed: 0 };
             void ctx.controller
-              .recordActivation({ galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 3, copied: 1, already: 0, failed: 0 } })
-              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 1 }), overwroteServer: false }));
+              .recordActivation({ galleryCopy: record })
+              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 1 }), overwroteServer: false, record }));
           };
         });
       },
     );
     steps.runLegacyGalleryCopy.mockImplementationOnce(async (ctx: { controller: DesktopSync }) => {
-      await ctx.controller.recordActivation({ galleryCopy: { ...ok, status: 'done', total: 3, copied: 2, already: 1, failed: 0, sizeMismatch: [] } });
-      return { status: 'ran', result: copyResult({ copied: 2, already: 1 }), overwroteServer: false };
+      const record = { ...ok, status: 'done' as const, total: 3, copied: 2, already: 1, failed: 0, sizeMismatch: [] };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ copied: 2, already: 1 }), overwroteServer: false, record };
     });
     steps.createActivationSavepoint.mockImplementation(async (ctx: { controller: DesktopSync }) => {
       await ctx.controller.recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at });
@@ -681,6 +752,94 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     expect(hasButton(stepItem(m.container, 'savepoint'), '再試一次')).toBe(true);
     m.unmount();
   });
+
+  it('新圖庫本來就有同名、大小不一樣的（F14）：說出是哪幾張、為什麼；可以選「分開保留」往下做，不會一直卡住', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok });
+    steps.runLegacyGalleryCopy.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      const record = { ...ok, ok: false, status: 'done' as const, total: 4, copied: 2, already: 2, failed: 0, sizeMismatch: [], existingDiffers: ['cat.jpg', 'dog.png'] };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ total: 4, copied: 2, already: 2, existingDiffers: ['cat.jpg', 'dog.png'] }), overwroteServer: false, record };
+    });
+    steps.createActivationSavepoint.mockResolvedValue({ status: 'unavailable', reason: 'notReady' });
+    const m = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    const item = () => stepItem(m.container, 'galleryCopy');
+    expect(stepState(m, 'galleryCopy')).toBe('current');
+    expect(textOf(item())).toContain('有 2 張沒有複製：cat.jpg、dog.png');
+    expect(textOf(item())).toContain('新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
+    expect(textOf(item())).toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
+    expect(hasButton(item(), '再試一次')).toBe(true);
+    expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
+
+    await press(button(item(), ACTIVATION_KEEP_SEPARATELY_BUTTON));
+    expect(c.status.activation?.galleryCopy).toMatchObject({ ok: true, status: 'done', existingDiffers: ['cat.jpg', 'dog.png'], keptSeparately: ['cat.jpg', 'dog.png'] });
+    expect(nextActivationStep(c.status.activation)).toBe('savepoint');
+    expect(stepState(m, 'galleryCopy')).toBe('done');
+    expect(textOf(item())).toContain('有 2 張你選了分開保留（cat.jpg、dog.png）');
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    m.unmount();
+  });
+
+  it('F14 第 1 點：換了雲端、步驟從頭再做（reset）：清單上面說明原因；這次開 App 自動做過的步驟會再自動做一次，舊的結果不留', async () => {
+    const A = { url: 'https://a.example.test/dav', username: 'u' };
+    const B = { url: 'https://b.example.test/dav', username: 'u' };
+    const c = fakeController({ target: A, probe: ok, firstSync: ok });
+    steps.runGalleryProbe.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ galleryProbe: { ...ok, detail: 'ok' } });
+      return { status: 'ok', result: { ok: true, reportsSize: true, move: 'keepsExisting', copy: 'keepsExisting', problems: [] } };
+    });
+    steps.runLegacyGalleryCopy.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      const record = { ...ok, status: 'nothingToCopy' as const, total: 0 };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ status: 'nothingToCopy', total: 0, copied: 0 }), overwroteServer: false, record };
+    });
+    steps.createActivationSavepoint.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at });
+      return { status: 'created', uploaded: true, result: {} };
+    });
+    const m = mountProgress(c);
+    await settle();
+    expect(nextActivationStep(c.status.activation)).toBe('completed');
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
+    expect(m.html()).not.toContain('從頭再做一次');
+
+    // 檢查雲端通過時發現換成 B：之前的步驟都不算數
+    await act(async () => {
+      await c.sync.recordActivation({ target: B, probe: ok });
+    });
+    expect(c.status.activation).toEqual({ target: B, probe: ok, reset: { at: 4242, detail: 'targetChanged', from: A } });
+    expect(textOf(m.container)).toContain(activationResetText(c.status.activation!.reset!));
+    expect(textOf(m.container)).toContain('之前是 https://a.example.test/dav');
+    await act(async () => {
+      await c.sync.recordActivation({ firstSync: ok });
+    });
+    await settle();
+    // ③④⑤ 對 B 再自動做一次
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(2);
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(2);
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(2);
+    expect(nextActivationStep(c.status.activation)).toBe('completed');
+    m.unmount();
+  });
+
+  it('重開 App 時紀錄只差「分開保留」：看紀錄說是哪幾張，也有「分開保留」的按鈕', async () => {
+    const c = fakeController({
+      probe: ok,
+      firstSync: ok,
+      galleryProbe: ok,
+      galleryCopy: { ...ok, ok: false, status: 'done', total: 2, copied: 1, already: 1, failed: 0, sizeMismatch: [], existingDiffers: ['fox.gif'] },
+    });
+    const m = mountProgress(c);
+    await settle();
+    // 有紀錄：不自己再跑一次
+    expect(steps.runLegacyGalleryCopy).not.toHaveBeenCalled();
+    const item = stepItem(m.container, 'galleryCopy');
+    expect(textOf(item)).toContain('有 1 張沒有複製：fox.gif');
+    expect(hasButton(item, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
+    expect(hasButton(item, '再試一次')).toBe(true);
+    m.unmount();
+  });
 });
 
 describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正在跑的那一步（F12 第 3 點）', () => {
@@ -695,9 +854,10 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
         signal = options.signal;
         return new Promise((resolve) => {
           finish = () => {
+            const record = { ...ok, ok: false, status: 'cancelled' as const, total: 3, copied: 2, already: 0, failed: 0 };
             void ctx.controller
-              .recordActivation({ galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 3, copied: 2, already: 0, failed: 0 } })
-              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 2 }), overwroteServer: false }));
+              .recordActivation({ galleryCopy: record })
+              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 2 }), overwroteServer: false, record }));
           };
         });
       },
@@ -886,6 +1046,56 @@ describe('「關閉新同步…」', () => {
     expect(calls).toEqual([]);
     expect(m.html()).toContain('目前的修改沒有存好');
     m.unmount();
+  });
+
+  it('沒給 confirmAction 時：「關閉新同步…」和啟用時「改用雲端上的資料」的確認，都走預設按「取消」的那種（window.confirmDestructive）', async () => {
+    const win = window as unknown as { confirm?: unknown; confirmDestructive?: unknown };
+    const destructive = vi.fn(() => false);
+    const plain = vi.fn(() => true);
+    win.confirmDestructive = destructive;
+    win.confirm = plain;
+    try {
+      const c = fakeController({});
+      const calls: string[] = [];
+      const panel = mountFake(
+        <NewSyncPanel
+          sync={c.sync}
+          status={c.status}
+          variant="desktopUser"
+          desktopUser={{ settingApi: { newSyncSettingSet: async () => (calls.push('set'), { ok: true, relaunching: true }) }, flushPendingSave: async () => true }}
+        />,
+      );
+      await press(button(panel.container, '關閉新同步…'));
+      expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_CLOSE_NEW_SYNC]);
+      expect(calls).toEqual([]);
+      panel.unmount();
+
+      destructive.mockClear();
+      const f = fakeEnable();
+      f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
+      const card = mountFake(
+        <NewSyncActivationCard
+          data={filledData()}
+          masterEditing={false}
+          busy={false}
+          api={f.api}
+          flushPendingSave={f.flush}
+          onCloudUpload={async () => true}
+          decrypt={async () => '{}'}
+          decodeDeviceFile={async () => ({})}
+        />,
+      );
+      await passUntil(card, '④');
+      f.calls.length = 0;
+      await press(button(stepItem(card.container, '⑥'), '啟用新同步'));
+      expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
+      expect(f.calls).toEqual([]);
+      expect(plain).not.toHaveBeenCalled();
+      card.unmount();
+    } finally {
+      delete win.confirmDestructive;
+      delete win.confirm;
+    }
   });
 
   it('確認文字照 §2：回到手動上傳、手機繼續同步但電腦看不到、舊備份是最後一次上傳、要整個復原用 before-enable-new-sync', () => {

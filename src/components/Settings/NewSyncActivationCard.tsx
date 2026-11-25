@@ -2,7 +2,7 @@
 // 按「啟用新同步…」打開檢查清單，每一項過了才能做下一項：
 // ① 先留一份更新前那一版的安裝檔（勾選）→ ② 雲端設定填好、測試連線 → ③ 主密碼打得開雲端上的舊備份（沒有舊備份就略過）
 // → ④ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有新同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
-//   而且這台沒開過 → 啟用時再問一次；這台開過 → 接著用）
+//   而且這台沒開過 → 啟用時再問一次；這台開過、雲端上是同一組資料 → 接著用；這台開過、雲端上是另一組 → 啟用時再問一次）
 // → ⑤（建議，可以不做）再上傳一次舊備份 → ⑥ 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
 // 檢查過之後雲端設定改了，②③④ 要重做。收起來的時候（沒按「啟用新同步…」）畫面上只有標題、說明和那個按鈕。
 // 文字都在 src/domain/newSyncEnableText.ts。
@@ -11,6 +11,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { CheckCircle2, Circle, CloudCog, Lock } from 'lucide-react';
 import {
+  CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_USE_CLOUD,
   ENABLE_CARD_INTRO,
   ENABLE_CARD_TITLE,
@@ -32,6 +33,7 @@ import {
   ENABLE_RUNNING_FLUSH,
   ENABLE_RUNNING_SET,
   ENABLE_RUNNING_SNAPSHOT,
+  ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
   ENABLE_STEP_TEXT,
   ENABLE_UPLOAD_DONE,
   enableConfigMissingText,
@@ -51,6 +53,7 @@ import { decodeLsync } from '../../sync/cloudFile.ts';
 import type { LifeSyncData } from '../../types/data.ts';
 import type { ElectronAPI } from '../../types/electronApi.ts';
 import { decryptData } from '../../utils/crypto.ts';
+import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 import { checkNewSyncMaster } from './newSyncMasterCheck.ts';
 import type { DecodeDeviceFile } from './newSyncMasterCheck.ts';
 
@@ -72,7 +75,7 @@ export interface NewSyncActivationCardProps {
   flushPendingSave: () => Promise<boolean>;
   /** 設定頁原本的「上傳到雲端」（會先確認）；回傳有沒有上傳成功 */
   onCloudUpload: () => Promise<boolean>;
-  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框 */
+  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框（預設 confirmDestructive：預設按鈕是「取消」） */
   decrypt?: (data: Uint8Array, password: string) => Promise<string>;
   decodeDeviceFile?: DecodeDeviceFile;
   confirmAction?: (message: string) => boolean;
@@ -156,7 +159,7 @@ const NewSyncActivationCard = ({
   onCloudUpload,
   decrypt = decryptData,
   decodeDeviceFile = decodeLsync,
-  confirmAction = (message) => confirm(message),
+  confirmAction = (message) => confirmDestructive(message),
 }: NewSyncActivationCardProps) => {
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
@@ -264,12 +267,19 @@ const NewSyncActivationCard = ({
   const handleEnable = () => {
     const pre = valid(preflight)?.value;
     if (!pre || !preflightOk) return;
-    if (preflightKind(pre) === 'cloudHasData' && !confirmAction(CONFIRM_ENABLE_USE_CLOUD)) return;
+    const kind = preflightKind(pre);
+    if (kind === 'cloudHasData' && !confirmAction(CONFIRM_ENABLE_USE_CLOUD)) return;
+    if (kind === 'otherDataSet' && !confirmAction(CONFIRM_ENABLE_OTHER_DATA_SET)) return;
     void run(ENABLE_RUNNING_SNAPSHOT, async () => {
       setEnableMessage({ tone: 'info', text: ENABLE_RUNNING_SNAPSHOT });
       const snapshot = await snapshotBeforeOverwrite(api, { reason: SNAPSHOT_REASONS.enableNewSync, data });
-      if (!snapshot.ok || snapshot.skipped) {
-        setEnableMessage({ tone: 'error', text: enableSnapshotFailedText(snapshot.ok ? ENABLE_NOT_AVAILABLE_TEXT : snapshotFailureReason(snapshot)) });
+      if (!snapshot.ok) {
+        setEnableMessage({ tone: 'error', text: enableSnapshotFailedText(snapshotFailureReason(snapshot)) });
+        return;
+      }
+      // 略過（skipped）＝主程序沒有拍快照的功能（electronAPI 裡沒有 snapshotData）：沒有備份就不啟用
+      if (snapshot.skipped) {
+        setEnableMessage({ tone: 'error', text: ENABLE_SNAPSHOT_UNAVAILABLE_TEXT });
         return;
       }
       setEnableMessage({ tone: 'info', text: ENABLE_RUNNING_FLUSH });

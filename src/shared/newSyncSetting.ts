@@ -56,8 +56,32 @@ export interface ActivationStepRecord {
   detail?: string;
 }
 
+/** 啟用紀錄是對哪個雲端做的（網址＋使用者名稱，整理過；絕不含密碼） */
+export interface ActivationTarget {
+  url: string;
+  username: string;
+}
+
+/** 換了雲端、啟用的步驟從頭再做時留的紀錄 */
+export interface ActivationReset {
+  at: number;
+  detail: typeof ACTIVATION_RESET_DETAIL;
+  /** 之前那個雲端 */
+  from?: ActivationTarget;
+}
+
+/** ActivationReset.detail：雲端網址或使用者名稱和之前做步驟時的不一樣 */
+export const ACTIVATION_RESET_DETAIL = 'targetChanged';
+
 /** 啟用的進度（§2 電腦版 ON 的六步）；每一步做完記一次，之後重開 App 從沒做完的那步接著做 */
 export interface ActivationRecord {
+  /**
+   * 這些步驟是對哪個雲端做的（檢查雲端通過時記下）。之後檢查雲端通過時的雲端和這個不一樣，
+   * 之前的步驟都不算數，從頭再做（mergeActivationRecord），留下 reset
+   */
+  target?: ActivationTarget;
+  /** 最近一次因為換了雲端、步驟從頭再做的紀錄 */
+  reset?: ActivationReset;
   /** ① 檢查雲端（S6）：engine.probe() 的結果；有值才會開始第一次同步 */
   probe?: ActivationStepRecord & { result?: ActivationProbeResult; support?: ActivationSupport };
   /** ② 第一次同步（轉換、上傳）成功 */
@@ -72,6 +96,13 @@ export interface ActivationRecord {
     already?: number;
     failed?: number;
     sizeMismatch?: string[];
+    /** 新圖庫本來就有同名、但大小不一樣的（圖庫檔名；LegacyCopyResult.existingDiffers）：沒有複製、也沒有蓋掉 */
+    existingDiffers?: string[];
+    /**
+     * 用戶選了「分開保留」的（圖庫檔名，existingDiffers 裡的）：不算複製失敗，啟用可以往下走；
+     * 舊圖庫的這幾張留在原本的地方，清掉舊版雲端檔案時也不會刪（大小對不上）
+     */
+    keptSeparately?: string[];
     /** 伺服器不理 Overwrite: F 時仍然複製了（S7） */
     overwroteServer?: boolean;
   };
@@ -79,6 +110,57 @@ export interface ActivationRecord {
   savepoint?: ActivationStepRecord & { name?: string };
   /** ⑥ 全部做完的時間 */
   completedAt?: number;
+}
+
+/**
+ * 整理成可以比較的雲端：網址去掉頭尾空白、網址裡的帳號密碼、結尾的斜線，協定和主機名稱改小寫（URL 的規則）；
+ * 使用者名稱去掉頭尾空白。網址看不懂時只去掉空白和結尾斜線
+ */
+export function activationTargetOf(url: string, username: string): ActivationTarget {
+  const trimmed = url.trim();
+  let normalized: string;
+  try {
+    const u = new URL(trimmed);
+    u.username = '';
+    u.password = '';
+    u.hash = '';
+    normalized = `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+  } catch {
+    normalized = trimmed.replace(/\/+$/, '');
+  }
+  return { url: normalized, username: username.trim() };
+}
+
+export const sameActivationTarget = (a: ActivationTarget | null | undefined, b: ActivationTarget | null | undefined): boolean =>
+  Boolean(a && b && a.url === b.url && a.username === b.username);
+
+/**
+ * 把一部分合併進啟用紀錄（主程序的開關檔、畫面寫不進去時記憶體裡的那份、測試的假的都照這個）：
+ * patch 裡有的步驟整個換掉，沒有的保留。patch 帶了 target、而且和紀錄裡的不一樣（換了雲端）時，
+ * 之前的步驟都不算數：全部拿掉，留下 reset（什麼時候、之前是哪個雲端），再放上 patch。
+ * 紀錄裡還沒有 target（第一次、或舊版的紀錄）時直接記上，不拿掉步驟
+ */
+export function mergeActivationRecord(base: ActivationRecord, patch: ActivationRecordPatch, now: number): ActivationRecord {
+  if (patch.target && base.target && !sameActivationTarget(patch.target, base.target)) {
+    return { ...patch, reset: { at: now, detail: ACTIVATION_RESET_DETAIL, from: base.target } };
+  }
+  return { ...base, ...patch };
+}
+
+/** 新圖庫本來就有、大小不一樣，用戶還沒選「分開保留」的（圖庫檔名） */
+export function galleryCopyUndecided(copy: ActivationRecord['galleryCopy'] | null | undefined): string[] {
+  const kept = new Set(copy?.keptSeparately ?? []);
+  return (copy?.existingDiffers ?? []).filter((name) => !kept.has(name));
+}
+
+/**
+ * 舊圖庫「複製完了」（啟用的第 ④ 步、清掉舊版雲端檔案的條件共用）：沒東西要複製；或做完了，沒有失敗、
+ * 這次複製的大小都對，新圖庫本來就有、大小不一樣的每一張用戶都選了「分開保留」。不含用戶選了不複製（skipped）
+ */
+export function galleryCopyComplete(copy: ActivationRecord['galleryCopy'] | null | undefined): boolean {
+  if (!copy) return false;
+  if (copy.status === 'nothingToCopy') return true;
+  return copy.status === 'done' && (copy.failed ?? 0) === 0 && (copy.sizeMismatch?.length ?? 0) === 0 && galleryCopyUndecided(copy).length === 0;
 }
 
 /** 開關檔的內容 */
@@ -128,8 +210,12 @@ export type NewSyncPreflightResult =
       lifeSyncExists: boolean;
       /** /LifeSync/sync/ 裡有沒有裝置檔（*.lsync）：有＝雲端上已經有新同步的資料 */
       hasDeviceFiles: boolean;
-      /** 本機資料已經有 _sync（之前開過新同步）＝這次是「接著用」 */
+      /** 本機資料已經有 _sync（之前開過新同步）；雲端上的同步檔也是同一組資料（見下面兩個代號）時，這次是「接著用」 */
       localHasSync: boolean;
+      /** 本機 _sync 的資料組代號；沒有 _sync 或格式不對時 null（舊的主程序沒有這欄） */
+      localDataSetId?: string | null;
+      /** 下載來的同步檔（deviceFile）明文檔頭裡的資料組代號；沒有同步檔或讀不懂時 null（舊的主程序沒有這欄） */
+      cloudDataSetId?: string | null;
       /**
        * hasDeviceFiles 時才有：雲端上最小的那個裝置檔（/LifeSync/sync/<name>）原樣的內容（最多 32 MB）。
        * 畫面用填的主密碼解開它（src/sync/cloudFile.ts 的 decodeLsync），解不開＝主密碼和雲端上新同步的資料不一樣（F10 ②）

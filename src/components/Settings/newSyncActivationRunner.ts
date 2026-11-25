@@ -10,6 +10,9 @@
 
 import {
   createActivationSavepoint,
+  galleryCopyFinished,
+  galleryCopyNeedsDecision,
+  keepLegacyCopiesSeparately,
   runGalleryProbe,
   runLegacyGalleryCopy,
   skipLegacyGalleryCopy,
@@ -18,15 +21,18 @@ import type { ActivationStep } from '../../platform/newSyncActivation.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
 import type { ActivationRecord } from '../../shared/newSyncSetting.ts';
 import { activationSavepointText, galleryProbeText, legacyCopyProgressText, legacyCopyResultText } from '../../domain/newSyncText.ts';
-import { ACTIVATION_GALLERY_COPY_STARTING, galleryCopyRecordText } from '../../domain/newSyncEnableText.ts';
+import { ACTIVATION_COPY_RECORD_MISSING, ACTIVATION_GALLERY_COPY_STARTING, galleryCopyRecordText } from '../../domain/newSyncEnableText.ts';
 
 /** 啟用步驟要的控制器功能（電腦版的 DesktopSync 都有） */
 export type ActivationProgressSync = Pick<DesktopSync, 'getStatus' | 'getCloudAccess' | 'createSavepoint' | 'recordActivation' | 'getActivation'>;
 
 export type ActivationTone = 'ok' | 'warning' | 'error' | 'info';
 export type ActivationMessage = { tone: ActivationTone; text: string };
-/** 這次開 App 某一步自己跑出來的結果；action：結果下面放哪個按鈕 */
-export type ActivationStepResult = { message: ActivationMessage; action?: 'retry' | 'skip' };
+/**
+ * 這次開 App 某一步自己跑出來的結果；action：結果下面放哪個按鈕
+ * （skip：再試一次＋不複製舊圖庫；keepSeparately：分開保留＋再試一次）
+ */
+export type ActivationStepResult = { message: ActivationMessage; action?: 'retry' | 'skip' | 'keepSeparately' };
 
 export interface ActivationRunnerState {
   /** 正在做的那一步（同時只有一步） */
@@ -48,14 +54,22 @@ export interface ActivationRunner {
   savepoint(): Promise<void>;
   /** 不複製舊圖庫，繼續下一步 */
   skip(): Promise<void>;
+  /** 新圖庫本來就有同名、大小不一樣的那幾張分開保留，繼續下一步 */
+  keepSeparately(): Promise<void>;
   /** 取消正在跑的複製（處理完手上那張就停） */
   cancel(): void;
 }
+
+/** 舊圖庫還沒複製完時，結果下面放哪個按鈕：只差用戶決定「分開保留」時是 keepSeparately，其他是再試一次 */
+export const galleryCopyActionFor = (copy: ActivationRecord['galleryCopy'] | null | undefined): 'keepSeparately' | 'retry' =>
+  galleryCopyNeedsDecision(copy) ? 'keepSeparately' : 'retry';
 
 function createActivationRunner(sync: ActivationProgressSync): ActivationRunner {
   let state: ActivationRunnerState = { running: null, progress: null, results: {} };
   const listeners = new Set<() => void>();
   const autoRan = new Set<ActivationStep>();
+  // 最近看到的 activation.reset.at（undefined＝還沒看過紀錄）
+  let seenResetAt: number | null | undefined;
   let abort: { aborted: boolean } | null = null;
 
   const update = (patch: Partial<ActivationRunnerState>) => {
@@ -93,9 +107,18 @@ function createActivationRunner(sync: ActivationProgressSync): ActivationRunner 
         { controller: sync, record: latestRecord() },
         { onProgress: (p) => update({ progress: legacyCopyProgressText(p) }), signal },
       );
-      const r = run.status === 'ran' ? run.result : null;
-      const finished = Boolean(r && (r.status === 'nothingToCopy' || (r.status === 'done' && r.failed === 0 && r.sizeMismatch.length === 0)));
-      return { message: legacyCopyResultText(run), ...(finished ? {} : { action: 'retry' as const }) };
+      const record = run.status === 'ran' ? run.record : undefined;
+      return { message: legacyCopyResultText(run), ...(galleryCopyFinished(record) ? {} : { action: galleryCopyActionFor(record) }) };
+    });
+
+  const keepSeparately = () =>
+    runStep('galleryCopy', async () => {
+      const run = await keepLegacyCopiesSeparately({ controller: sync, record: latestRecord() });
+      if (run.status === 'kept') return { message: galleryCopyRecordText(run.record) };
+      // 沒有要決定的（例如紀錄已經變了）：照紀錄說現在怎樣
+      const copy = latestRecord()?.galleryCopy;
+      if (!copy) return { message: { tone: 'warning', text: ACTIVATION_COPY_RECORD_MISSING }, action: 'retry' };
+      return { message: galleryCopyRecordText(copy), ...(galleryCopyFinished(copy) ? {} : { action: galleryCopyActionFor(copy) }) };
     });
 
   const savepoint = () =>
@@ -120,6 +143,13 @@ function createActivationRunner(sync: ActivationProgressSync): ActivationRunner 
       };
     },
     autoRun: (step, record, mode) => {
+      // 換了雲端、步驟從頭再做（activation.reset 變了）：這次開 App 之前的結果都是舊雲端的，不算數；每一步可以再自動做一次
+      const resetAt = record?.reset?.at ?? null;
+      if (resetAt !== seenResetAt) {
+        seenResetAt = resetAt;
+        autoRan.clear();
+        if (!state.running && Object.keys(state.results).length > 0) update({ results: {} });
+      }
       if (state.running || mode !== 'active' || autoRan.has(step)) return;
       if (step === 'galleryProbe' && !record?.galleryProbe) {
         autoRan.add(step);
@@ -136,6 +166,7 @@ function createActivationRunner(sync: ActivationProgressSync): ActivationRunner 
     copy,
     savepoint,
     skip,
+    keepSeparately,
     cancel: () => {
       if (abort) abort.aborted = true;
     },

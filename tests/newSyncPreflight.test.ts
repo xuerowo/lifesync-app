@@ -10,7 +10,10 @@ import os from 'os';
 import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PREFLIGHT_MAX_DEVICE_FILE_BYTES, performNewSyncPreflight } from '../electron/syncDavHandlers.ts';
+import { dataFileHasSyncMeta, dataFileSyncDataSetId } from '../electron/newSyncSetting.ts';
+import { encodeLsync } from '../src/sync/cloudFile.ts';
 import { MAX_DEVICE_FILE_BYTES } from '../src/sync/engine.ts';
+import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 
@@ -50,13 +53,13 @@ const mkdir = (...segments: string[]) => fs.mkdirSync(path.join(server.davDir, .
 
 describe('啟用前的檢查', () => {
   it('雲端還沒有 /LifeSync/：只有一個 PROPFIND，lifeSyncExists false', async () => {
-    expect(await performNewSyncPreflight(config, loopback)).toEqual({ ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false });
+    expect(await performNewSyncPreflight(config, loopback)).toEqual({ ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false, localDataSetId: null, cloudDataSetId: null });
     expect(methods(requests)).toEqual(['PROPFIND /LifeSync/']);
   });
 
   it('有 /LifeSync/ 但沒有 sync/：還是只有一個 PROPFIND', async () => {
     mkdir('LifeSync', 'gallery');
-    expect(await performNewSyncPreflight(config, loopback)).toEqual({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: false });
+    expect(await performNewSyncPreflight(config, loopback)).toEqual({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: false, localDataSetId: null, cloudDataSetId: null });
     expect(methods(requests)).toEqual(['PROPFIND /LifeSync/']);
   });
 
@@ -75,6 +78,9 @@ describe('啟用前的檢查', () => {
       lifeSyncExists: true,
       hasDeviceFiles: true,
       localHasSync: true,
+      // 'x' 不是同步檔，讀不出檔頭：雲端的資料組代號不明；沒給 localDataSetId 時本機的也不明
+      localDataSetId: null,
+      cloudDataSetId: null,
       deviceFile: { name: '0123456789ab.lsync', data: new Uint8Array(Buffer.from('x')) },
     });
     // 有裝置檔：多一個 GET（下載那個裝置檔給畫面確認主密碼），共三個請求
@@ -120,6 +126,44 @@ describe('啟用前的檢查', () => {
 
   it('下載上限和同步引擎讀裝置檔的上限一樣（32 MB）', () => {
     expect(PREFLIGHT_MAX_DEVICE_FILE_BYTES).toBe(MAX_DEVICE_FILE_BYTES);
+  });
+
+  it('回報雲端同步檔（明文檔頭）和本機 _sync 的資料組代號，給畫面判斷是不是同一組（不是同一組就不算「接著用」）', async () => {
+    const deviceId = '0123456789ab';
+    const doc = {
+      notes: [],
+      _sync: {
+        formatVersion: 1,
+        dataSetId: 'aaaaaaaaaaaaaaaa',
+        deviceId,
+        saveNo: 1,
+        clock: formatHlc({ ms: 1_800_000_000_000, counter: 0, deviceId }),
+        floor: ZERO_HLC,
+        stamps: {},
+        created: {},
+        pos: {},
+        deleted: {},
+        counters: {},
+      },
+    };
+    mkdir('LifeSync', 'sync');
+    fs.writeFileSync(path.join(server.davDir, 'LifeSync', 'sync', `${deviceId}.lsync`), await encodeLsync(doc as never, 'some-master'));
+    // 本機資料檔（真的讀檔：electron/newSyncSetting.ts 的 dataFileSyncDataSetId）
+    const dataFile = path.join(tmpRoot, 'lifesync-data.json');
+    const local = (dataSetId: unknown) => fs.writeFileSync(dataFile, JSON.stringify({ notes: [], _sync: { v: 1, dataSetId } }));
+    const options = { ...loopback, localHasSync: () => dataFileHasSyncMeta(dataFile), localDataSetId: () => dataFileSyncDataSetId(dataFile) };
+
+    local('aaaaaaaaaaaaaaaa');
+    expect(await performNewSyncPreflight(config, options)).toMatchObject({ ok: true, localHasSync: true, localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: 'aaaaaaaaaaaaaaaa' });
+    local('bbbbbbbbbbbbbbbb');
+    expect(await performNewSyncPreflight(config, options)).toMatchObject({ ok: true, localHasSync: true, localDataSetId: 'bbbbbbbbbbbbbbbb', cloudDataSetId: 'aaaaaaaaaaaaaaaa' });
+    // 本機的代號格式不對：不明（null），不是空字串之類的
+    local('not-a-data-set');
+    expect(await performNewSyncPreflight(config, options)).toMatchObject({ ok: true, localHasSync: true, localDataSetId: null, cloudDataSetId: 'aaaaaaaaaaaaaaaa' });
+    // 本機沒有 _sync：不讀代號
+    fs.writeFileSync(dataFile, JSON.stringify({ notes: [] }));
+    expect(await performNewSyncPreflight(config, options)).toMatchObject({ ok: true, localHasSync: false, localDataSetId: null });
+    fs.rmSync(dataFile, { force: true });
   });
 
   it('讀本機資料出錯當成沒有 _sync', async () => {

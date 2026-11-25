@@ -16,6 +16,7 @@ import { createSyncDavClient } from '../electron/guardedWebdav.ts';
 import { CLEANUP_MAX_HEADER_FILE_BYTES, CLEANUP_SKIP_REASONS, createLegacyCleanup } from '../electron/legacyCleanupMain.ts';
 import type { LegacyCleanupConfig } from '../electron/legacyCleanupMain.ts';
 import { performSyncDav } from '../electron/syncDavHandlers.ts';
+import { CLEANUP_KEPT_REASON_TEXT, cleanupSkipReasonText } from '../src/domain/legacyCleanupText.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockRequestEntry, MockWebDavServer } from '../scripts/mock-webdav.ts';
 import {
@@ -306,6 +307,25 @@ describe('buildCleanupPlan：條件', () => {
     expect(plan.items.filter((i) => i.kind === 'gallery').map((i) => i.path)).toEqual(['/gallery/a#b.jpg.e2ee', '/gallery/cat.jpg.e2ee']);
     // 平常（複製完）的計畫不會標 galleryCopySkipped
     expect(buildCleanupPlan(okInput(), NOW).galleryCopySkipped).toBe(false);
+  });
+
+  it('新圖庫本來就有同名、大小不一樣的（F14）：還沒選分開保留時擋；選了之後不擋，那幾張舊圖照樣留著（原因是 keptSeparately）', () => {
+    const input = okInput();
+    input.listings.legacyGallery = [...input.listings.legacyGallery!, { name: 'dog.png.e2ee', isDir: false, size: 80 }];
+    input.listings.newGallery = [...input.listings.newGallery!, { name: 'dog.png.e2ee', isDir: false, size: 33 }];
+    input.activation!.galleryCopy = { ...input.activation!.galleryCopy!, existingDiffers: ['dog.png'] };
+    expect(buildCleanupPlan(input, NOW).blockers).toEqual(['galleryCopyIncomplete']);
+
+    input.activation!.galleryCopy!.keptSeparately = ['dog.png'];
+    const plan = buildCleanupPlan(input, NOW);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.items.filter((i) => i.kind === 'gallery').map((i) => i.path)).toEqual(['/gallery/a#b.jpg.e2ee', '/gallery/cat.jpg.e2ee']);
+    expect(plan.kept).toEqual([{ path: '/gallery/dog.png.e2ee', reason: 'keptSeparately' }]);
+    expect(CLEANUP_KEPT_REASON_TEXT.keptSeparately).toContain('分開保留');
+
+    // 大小後來變得一樣（例如手機把那張換回來了）：和平常一樣，確認複製過去了才刪
+    input.listings.newGallery = input.listings.newGallery!.map((e) => (e.name === 'dog.png.e2ee' ? { ...e, size: 80 } : e));
+    expect(buildCleanupPlan(input, NOW).items.map((i) => i.path)).toContain('/gallery/dog.png.e2ee');
   });
 
   it('剛好滿 7 天就可以', () => {
@@ -629,6 +649,81 @@ describe('createLegacyCleanup：整個流程', () => {
     expect(result.status).toBe('partial');
     expect(exists('/gallery/cat.jpg.e2ee')).toBe(true);
     expect(clients).toBe(log.length);
+  });
+
+  /** 伺服器的 PROPFIND 回應拿掉某些屬性（模擬不給大小、不給 ETag、不給最後修改時間的伺服器） */
+  const cleanupWithout = (props: readonly string[]) =>
+    createLegacyCleanup({
+      getConfig: () => config,
+      readLocalSync: () => localSync,
+      now: () => clock,
+      mode: 'loopback-only',
+      clientFactory: (url, credentials) => {
+        const client = createSyncDavClient(url, credentials, 'loopback-only');
+        const original = client.customRequest.bind(client);
+        client.customRequest = async (p, options) => {
+          const response = await original(p, options);
+          if (options.method !== 'PROPFIND') return response;
+          let xml = await response.text();
+          for (const prop of props) xml = xml.replace(new RegExp(`<d:${prop}>[^<]*</d:${prop}>`, 'g'), '');
+          const headers: Record<string, string> = {};
+          response.headers.forEach((value, key) => {
+            headers[key] = value;
+          });
+          // 用戶端只用 status、headers.get、text()，全域的 Response 就夠用
+          return new Response(xml, { status: response.status, headers }) as unknown as typeof response;
+        };
+        return client;
+      },
+    });
+
+  it('伺服器不給大小：根目錄的檔計畫裡大小是 0，刪之前改比 ETag；計畫之後被改過的不刪，沒改過的照刪', async () => {
+    const cleanup = cleanupWithout(['getcontentlength']);
+    const planned = await cleanup.plan();
+    const token = tokenOf(planned);
+    if (!planned.ok) return;
+    // 不給大小：圖庫檔確認不了，全部留著；根目錄的檔大小記 0
+    expect(planned.plan.items.map((i) => [i.path, i.size])).toEqual([
+      [OLD_V1, 0],
+      [OLD_V2, 0],
+      [LEGACY_BACKUP_PATH, 0],
+    ]);
+    // 計畫之後，主備份又被舊版上傳了一次（內容變了）
+    write(LEGACY_BACKUP_PATH, 'a newer old-style upload, longer');
+    log.length = 0;
+    const result = okResult(await cleanup.execute(token, yes));
+    expect(result.deleted).toEqual([OLD_V1, OLD_V2]);
+    expect(result.skipped).toEqual([{ path: LEGACY_BACKUP_PATH, reason: CLEANUP_SKIP_REASONS.changedSincePlan }]);
+    expect(result.status).toBe('partial');
+    expect(exists(LEGACY_BACKUP_PATH)).toBe(true);
+    expect(deletes().map((e) => e.path)).toEqual([OLD_V1, OLD_V2]);
+  });
+
+  it('伺服器不給大小也不給 ETag：改比最後修改時間；計畫之後改過的不刪', async () => {
+    const cleanup = cleanupWithout(['getcontentlength', 'getetag']);
+    const token = tokenOf(await cleanup.plan());
+    // 舊版 1 被換掉（修改時間不同）；其他的沒動
+    const file = davFile(...OLD_V1.split('/').filter(Boolean));
+    fs.writeFileSync(file, 'replaced');
+    const later = new Date(Date.UTC(2026, 10, 20, 1, 2, 3));
+    fs.utimesSync(file, later, later);
+    const result = okResult(await cleanup.execute(token, yes));
+    expect(result.deleted).toEqual([OLD_V2, LEGACY_BACKUP_PATH]);
+    expect(result.skipped).toEqual([{ path: OLD_V1, reason: CLEANUP_SKIP_REASONS.changedSincePlan }]);
+    expect(exists(OLD_V1)).toBe(true);
+  });
+
+  it('大小、ETag、最後修改時間都不給：確認不了有沒有被改過，一個都不刪（unverifiable），主備份留著', async () => {
+    const cleanup = cleanupWithout(['getcontentlength', 'getetag', 'getlastmodified']);
+    const token = tokenOf(await cleanup.plan());
+    log.length = 0;
+    const result = okResult(await cleanup.execute(token, yes));
+    expect(result.deleted).toEqual([]);
+    expect(result.skipped).toEqual([OLD_V1, OLD_V2, LEGACY_BACKUP_PATH].map((p) => ({ path: p, reason: CLEANUP_SKIP_REASONS.unverifiable })));
+    expect(result.status).toBe('partial');
+    expect(deletes()).toEqual([]);
+    for (const p of [OLD_V1, OLD_V2, LEGACY_BACKUP_PATH]) expect(exists(p), p).toBe(true);
+    expect(cleanupSkipReasonText(CLEANUP_SKIP_REASONS.unverifiable)).toContain('先留著');
   });
 
   it('按取消（或確認視窗出錯）什麼都不刪，權杖也作廢', async () => {

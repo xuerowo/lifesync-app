@@ -13,7 +13,7 @@ import {
   setupNewSyncSettingHandlers,
 } from '../electron/newSyncSetting.ts';
 import type { NewSyncSettingHandlerOptions } from '../electron/newSyncSetting.ts';
-import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncSetting.ts';
+import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME, activationTargetOf, sameActivationTarget } from '../src/shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncSetting } from '../src/shared/newSyncSetting.ts';
 
 let dir: string;
@@ -38,7 +38,19 @@ const fullActivation: ActivationRecord = {
   },
   firstSync: { at: 2, ok: true },
   galleryProbe: { at: 3, ok: true, result: { ok: true, reportsSize: true, move: 'keepsExisting', copy: 'overwrote', problems: [] } },
-  galleryCopy: { at: 4, ok: true, status: 'done', total: 3, copied: 2, already: 1, failed: 0, sizeMismatch: [], overwroteServer: true },
+  galleryCopy: {
+    at: 4,
+    ok: true,
+    status: 'done',
+    total: 3,
+    copied: 2,
+    already: 1,
+    failed: 0,
+    sizeMismatch: [],
+    existingDiffers: ['dog.png'],
+    keptSeparately: ['dog.png'],
+    overwroteServer: true,
+  },
   savepoint: { at: 5, ok: true, name: '啟用新同步' },
   completedAt: 6,
 };
@@ -48,6 +60,15 @@ const good: NewSyncSetting = { v: 1, enabled: true, enabledAt: 1000, disabledAt:
 describe('開關檔的格式（嚴格）', () => {
   it('完整、合格的內容原樣接受；空的 activation 也可以', () => {
     expect(parseNewSyncSetting(good)).toEqual(good);
+    const withTarget = {
+      ...good,
+      activation: {
+        ...fullActivation,
+        target: { url: 'https://new.example.test/dav', username: 'a' },
+        reset: { at: 7, detail: 'targetChanged' as const, from: { url: 'https://old.example.test/dav', username: 'a' } },
+      },
+    };
+    expect(parseNewSyncSetting(withTarget)).toEqual(withTarget);
     expect(parseNewSyncSetting({ v: 1, enabled: false, enabledAt: null, disabledAt: 5, activation: {} })).toEqual({
       v: 1,
       enabled: false,
@@ -80,6 +101,12 @@ describe('開關檔的格式（嚴格）', () => {
       { ...good, activation: { galleryCopy: { at: 1, ok: true, status: 'halfway' } } },
       { ...good, activation: { galleryCopy: { at: 1, ok: true, status: 'done', copied: -1 } } },
       { ...good, activation: { galleryCopy: { at: 1, ok: true, status: 'done', sizeMismatch: [1] } } },
+      { ...good, activation: { galleryCopy: { at: 1, ok: true, status: 'done', existingDiffers: 'dog.png' } } },
+      { ...good, activation: { galleryCopy: { at: 1, ok: true, status: 'done', keptSeparately: [null] } } },
+      { ...good, activation: { target: { url: 'https://x.test', username: 'a', password: 'p' } } },
+      { ...good, activation: { target: { url: 'https://x.test' } } },
+      { ...good, activation: { reset: { at: 1, detail: 'whatever' } } },
+      { ...good, activation: { reset: { at: 1, detail: 'targetChanged', from: { url: 1, username: 'a' } } } },
       { ...good, activation: { galleryProbe: { at: 1, ok: true, result: { ok: true, reportsSize: true, move: 'maybe', copy: 'error', problems: [] } } } },
       { ...good, activation: { probe: { at: 1, ok: true, result: { mkcol: true } } } },
       { ...good, activation: { probe: { at: 1, ok: true, support: { copy: 'no' } } } },
@@ -174,6 +201,22 @@ describe('寫開關檔', () => {
     expect(readFile()).toEqual(store.read().setting);
   });
 
+  it('F14 第 1 點：關著時打開（OFF→ON）一定拿掉上次的 probe（要重新檢查雲端）；開著時再按打開不動', () => {
+    let now = 1000;
+    const store = createNewSyncSettingStore({ dir, now: () => now });
+    store.write({ ...good, enabled: false, disabledAt: 900 });
+    now = 2000;
+    const { probe: _probe, ...withoutProbe } = fullActivation;
+    expect(store.setEnabled(true)).toEqual({ v: 1, enabled: true, enabledAt: 2000, disabledAt: 900, activation: withoutProbe });
+    expect(readFile()).toEqual(store.read().setting);
+    // 已經開著（例如重送一次）：什麼都不拿掉
+    store.mergeActivation({ probe: fullActivation.probe });
+    now = 3000;
+    expect(store.setEnabled(true).activation).toEqual(fullActivation);
+    // 關掉時也不拿掉
+    expect(store.setEnabled(false).activation).toEqual(fullActivation);
+  });
+
   it('原本的檔壞掉時，用戶按開關：壞檔改名保留，再寫新的', () => {
     fs.writeFileSync(fileIn(dir), '{broken');
     const store = createNewSyncSettingStore({ dir, now: () => Date.UTC(2026, 10, 25, 1, 2, 3), warn: () => {} });
@@ -193,6 +236,36 @@ describe('合併啟用紀錄', () => {
     expect(readFile()).toEqual({ ...good, activation: merged });
     // 空的 patch：什麼都不掉
     expect(store.mergeActivation({})).toEqual(merged);
+  });
+
+  it('F14 第 1 點：patch 的雲端（target）和紀錄的不一樣 → 之前的步驟全部拿掉、留下 reset；一樣或紀錄沒有雲端時照常合併', () => {
+    const store = createNewSyncSettingStore({ dir, now: () => 7777 });
+    const oldTarget = { url: 'https://old.example.test/dav', username: 'a' };
+    const newTarget = { url: 'https://new.example.test/dav', username: 'a' };
+    // 紀錄還沒有雲端（舊版）：記上，步驟留著
+    store.write(good);
+    expect(store.mergeActivation({ target: oldTarget })).toEqual({ ...fullActivation, target: oldTarget });
+    // 同一個雲端：照常合併
+    expect(store.mergeActivation({ target: oldTarget, firstSync: { at: 8, ok: true } })).toEqual({ ...fullActivation, target: oldTarget, firstSync: { at: 8, ok: true } });
+    // 換了雲端
+    const probe = { at: 9, ok: true, detail: 'ok' };
+    const reset = store.mergeActivation({ target: newTarget, probe });
+    expect(reset).toEqual({ target: newTarget, probe, reset: { at: 7777, detail: 'targetChanged', from: oldTarget } });
+    expect(readFile()).toEqual({ ...good, activation: reset });
+    // 之後的合併保留 reset
+    expect(store.mergeActivation({ firstSync: { at: 10, ok: true } })).toEqual({ ...reset, firstSync: { at: 10, ok: true } });
+  });
+
+  it('雲端整理成可以比較的樣子：大小寫、結尾斜線、空白、網址裡的帳號密碼都去掉', () => {
+    expect(activationTargetOf('  HTTPS://User:Secret@Dav.Example.TEST:443/Remote.php/DAV/// ', ' bob ')).toEqual({
+      url: 'https://dav.example.test/Remote.php/DAV',
+      username: 'bob',
+    });
+    expect(JSON.stringify(activationTargetOf('https://u:pw@x.test/', 'u'))).not.toContain('pw');
+    expect(activationTargetOf('not a url//', 'x')).toEqual({ url: 'not a url', username: 'x' });
+    expect(sameActivationTarget(activationTargetOf('https://x.test/dav/', 'a'), activationTargetOf('https://X.test/dav', 'a '))).toBe(true);
+    expect(sameActivationTarget(activationTargetOf('https://x.test/dav', 'a'), activationTargetOf('https://x.test/dav', 'b'))).toBe(false);
+    expect(sameActivationTarget(undefined, activationTargetOf('https://x.test/dav', 'a'))).toBe(false);
   });
 
   it('還沒有開關檔（沙盒 --new-sync）：建一個 enabled: false 的檔放紀錄', () => {
@@ -319,6 +392,38 @@ describe('開關的 IPC', () => {
     });
     expect(await call(NEW_SYNC_IPC.settingSet, { enabled: false })).toEqual({ ok: true, relaunching: true });
     expect(order).toEqual(['write:false', 'relaunch']);
+  });
+
+  it('set 開→關：同步完了開關檔卻寫不進去：回 WRITE_FAILED、不重新啟動，關窗前同步改回平常的樣子（cancelSyncBeforeDisable）', async () => {
+    fs.writeFileSync(fileIn(dir), JSON.stringify(good));
+    const { call, order, options } = setup({
+      active: true,
+      configSource: 'user',
+      syncBeforeDisable: async () => {
+        order.push('sync');
+      },
+      cancelSyncBeforeDisable: () => {
+        order.push('cancelPresync');
+      },
+    });
+    vi.spyOn(fs, 'openSync').mockImplementation(() => {
+      throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    });
+    expect(await call(NEW_SYNC_IPC.settingSet, { enabled: false })).toMatchObject({ ok: false, code: 'WRITE_FAILED' });
+    expect(order).toEqual(['sync', 'write:false', 'cancelPresync']);
+    expect(options.relaunch).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(readFile()).toEqual(good);
+  });
+
+  it('set 關→開寫不進去：沒做關窗前同步，也不用改回去', async () => {
+    const cancelSyncBeforeDisable = vi.fn();
+    const { call } = setup({ active: false, syncBeforeDisable: vi.fn(async () => {}), cancelSyncBeforeDisable });
+    vi.spyOn(fs, 'openSync').mockImplementation(() => {
+      throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    });
+    expect(await call(NEW_SYNC_IPC.settingSet, { enabled: true })).toMatchObject({ ok: false, code: 'WRITE_FAILED' });
+    expect(cancelSyncBeforeDisable).not.toHaveBeenCalled();
   });
 
   it('set 寫不進去：回 WRITE_FAILED，不重新啟動', async () => {

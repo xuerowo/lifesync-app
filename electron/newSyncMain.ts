@@ -102,6 +102,11 @@ export interface CloseSyncOptions {
 export interface CloseSyncHandle {
   readonly phase: 'open' | 'syncing' | 'presynced' | 'closing';
   syncBeforeQuit(): Promise<void>;
+  /**
+   * syncBeforeQuit() 之後決定不關了（例如關掉新同步時開關檔寫不進去，App 不會重新啟動）：回到 'open'，
+   * 之後用戶關窗時照常先同步再關。只有在 'presynced' 時才有作用（已經在關、或正在等畫面時不動）
+   */
+  cancelPresync(): void;
 }
 
 export function setupCloseSync(
@@ -210,6 +215,9 @@ export function setupCloseSync(
       return phase;
     },
     syncBeforeQuit,
+    cancelPresync: () => {
+      if (phase === 'presynced') phase = 'open';
+    },
   };
 }
 

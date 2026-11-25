@@ -67,6 +67,8 @@ export const CLEANUP_SKIP_REASONS = {
   newCopyMissing: 'newCopyMissing',
   /** 刪之前再查一次，新圖庫那份的大小不一樣 */
   newCopySizeMismatch: 'newCopySizeMismatch',
+  /** 計畫時大小不明（或是 0），伺服器也沒給 ETag、最後修改時間：確認不了計畫之後有沒有被改過，寧可留著 */
+  unverifiable: 'unverifiable',
 } as const;
 
 /** 主程序拿來清理的設定（WP8 從開關檔、身分檔、雲端設定組出來） */
@@ -233,7 +235,13 @@ function createCleanupDav(connection: SyncDavConnection, deviceId: string, optio
   }
 
   const isNotFound = (error: unknown) => error instanceof CleanupDavError && error.info.code === 'NOT_FOUND';
-  const entryOf = (item: ParsedItem, name: string): CleanupListEntry => ({ name, isDir: item.isDir, size: item.size });
+  const entryOf = (item: ParsedItem, name: string): CleanupListEntry => ({
+    name,
+    isDir: item.isDir,
+    size: item.size,
+    etag: item.etag,
+    lastModified: item.lastModified,
+  });
 
   return {
     async list(path) {
@@ -291,8 +299,12 @@ async function readDataSetId(dav: CleanupDav, path: string): Promise<string | nu
   }
 }
 
-/** 列出雲端、讀檔頭和本機的資料組代號，算出計畫（token 是 null） */
-async function collectPlan(dav: CleanupDav, config: LegacyCleanupConfig, deps: Required<Pick<LegacyCleanupDeps, 'readLocalSync' | 'now'>>): Promise<CleanupPlan> {
+/** 列出雲端、讀檔頭和本機的資料組代號，算出計畫（token 是 null）；root 是根目錄的清單（權杖記大小不明的檔的 ETag 用） */
+async function collectPlan(
+  dav: CleanupDav,
+  config: LegacyCleanupConfig,
+  deps: Required<Pick<LegacyCleanupDeps, 'readLocalSync' | 'now'>>,
+): Promise<{ plan: CleanupPlan; root: CleanupListEntry[] }> {
   const root = (await dav.list('/')) ?? [];
   const legacyGallery = await dav.list(LEGACY_GALLERY_DIR);
   const newGallery = await dav.list(GALLERY_DIR);
@@ -321,7 +333,7 @@ async function collectPlan(dav: CleanupDav, config: LegacyCleanupConfig, deps: R
   }
 
   const setting = config.setting;
-  return buildCleanupPlan(
+  const plan = buildCleanupPlan(
     {
       newSyncEnabled: setting?.enabled === true,
       enabledAt: setting?.enabledAt ?? null,
@@ -334,16 +346,54 @@ async function collectPlan(dav: CleanupDav, config: LegacyCleanupConfig, deps: R
     },
     deps.now(),
   );
+  return { plan, root };
 }
 
 // ── 權杖 ─────────────────────────────────────────────────────────────────────
+
+/**
+ * 根目錄的檔（舊版、主備份）計畫時列出來的樣子。計畫裡的大小是 0（伺服器沒給大小，或真的是 0）時，
+ * 大小比不出有沒有被改過，刪之前改比 ETag，沒有 ETag 時比最後修改時間；兩個都沒有就不刪（CLEANUP_SKIP_REASONS.unverifiable）
+ */
+interface PlannedFingerprint {
+  /** 清單上的大小（沒給時 null） */
+  listedSize: number | null;
+  etag: string | null;
+  lastModified: number | null;
+}
 
 interface IssuedToken {
   token: string;
   expiresAt: number;
   /** 雲端網址 + 帳號：換了雲端設定，權杖就不算數 */
   connectionKey: string;
-  items: { path: string; size: number; kind: LegacyCleanupItem['kind'] }[];
+  /** fingerprint 只有根目錄的檔有（圖庫檔另外比對新圖庫那份的大小） */
+  items: { path: string; size: number; kind: LegacyCleanupItem['kind']; fingerprint?: PlannedFingerprint }[];
+}
+
+/** 根目錄清單裡這個檔（'/<名稱>'）的樣子；找不到時 undefined */
+function fingerprintOf(root: readonly CleanupListEntry[], path: string): PlannedFingerprint | undefined {
+  const entry = root.find((e) => !e.isDir && `/${e.name}` === path);
+  if (!entry) return undefined;
+  return {
+    listedSize: typeof entry.size === 'number' ? entry.size : null,
+    etag: typeof entry.etag === 'string' && entry.etag !== '' ? entry.etag : null,
+    lastModified: typeof entry.lastModified === 'number' && Number.isFinite(entry.lastModified) ? entry.lastModified : null,
+  };
+}
+
+/**
+ * 大小不明（或是 0）的檔，計畫之後有沒有被改過：先比清單上有給的大小，再比 ETag，沒有 ETag 時比最後修改時間。
+ * 兩邊都沒有 ETag、也沒有最後修改時間時是 'unknown'（確認不了）
+ */
+function compareFingerprint(planned: PlannedFingerprint | undefined, now: CleanupListEntry): 'same' | 'changed' | 'unknown' {
+  if (!planned) return 'unknown';
+  if (planned.listedSize !== null && typeof now.size === 'number' && now.size !== planned.listedSize) return 'changed';
+  const nowEtag = typeof now.etag === 'string' && now.etag !== '' ? now.etag : null;
+  if (planned.etag !== null && nowEtag !== null) return planned.etag === nowEtag ? 'same' : 'changed';
+  const nowModified = typeof now.lastModified === 'number' && Number.isFinite(now.lastModified) ? now.lastModified : null;
+  if (planned.lastModified !== null && nowModified !== null) return planned.lastModified === nowModified ? 'same' : 'changed';
+  return 'unknown';
 }
 
 const connectionKeyOf = (connection: SyncDavConnection) => JSON.stringify([connection?.url ?? '', connection?.username ?? '']);
@@ -411,8 +461,9 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
       const config = loaded.config;
       if (!config) return failure('NEW_SYNC_DISABLED', '新同步沒開');
       let result: CleanupPlan;
+      let root: CleanupListEntry[];
       try {
-        result = await collectPlan(createCleanupDav(config.connection, config.deviceId, options), config, collectDeps);
+        ({ plan: result, root } = await collectPlan(createCleanupDav(config.connection, config.deviceId, options), config, collectDeps));
       } catch (error) {
         return errorResult(error);
       }
@@ -422,7 +473,10 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
         token,
         expiresAt: now() + LEGACY_CLEANUP_TOKEN_TTL_MS,
         connectionKey: connectionKeyOf(config.connection),
-        items: result.items.map((i) => ({ path: i.path, size: i.size, kind: i.kind })),
+        items: result.items.map((i) => {
+          const fingerprint = i.kind === 'gallery' ? undefined : fingerprintOf(root, i.path);
+          return { path: i.path, size: i.size, kind: i.kind, ...(fingerprint ? { fingerprint } : {}) };
+        }),
       };
       return { ok: true, plan: { ...result, token } };
     } finally {
@@ -463,7 +517,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
       let fresh: CleanupPlan;
       try {
         dav = createCleanupDav(config.connection, config.deviceId, options);
-        fresh = await collectPlan(dav, config, collectDeps);
+        fresh = (await collectPlan(dav, config, collectDeps)).plan;
       } catch (error) {
         return errorResult(error);
       }
@@ -476,6 +530,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
       const skipped: { path: string; reason: string }[] = [];
       const failed: { path: string; code: string; error: string }[] = [];
       const planned = new Map(current.items.map((i) => [i.path, i.size]));
+      const fingerprints = new Map(current.items.map((i) => [i.path, i.fingerprint]));
       const freshPaths = new Set(fresh.items.map((i) => i.path));
       for (const item of current.items) {
         if (freshPaths.has(item.path)) continue;
@@ -491,7 +546,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
 
       for (const item of todo) {
         try {
-          const reason = await checkBeforeDelete(dav, item);
+          const reason = await checkBeforeDelete(dav, item, fingerprints.get(item.path));
           if (reason) {
             skipped.push({ path: item.path, reason });
             continue;
@@ -523,9 +578,11 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
 
 /**
  * 刪之前再查一次（PROPFIND Depth 0）：還在、是檔案、大小和計畫一樣；圖庫檔另外查新圖庫那份還在、大小一樣。
+ * 根目錄的檔計畫時大小是 0（伺服器沒給大小、或真的是 0）時，大小比不出變化：改比計畫時記下的 ETag 或最後修改時間
+ * （fingerprint），兩個都沒有就不刪（unverifiable：寧可留著，也不要刪掉一個可能被改過的檔）。
  * 可以刪時回傳 null，不刪時回傳原因；連不上等錯誤照樣丟（呼叫端會停下來）。
  */
-async function checkBeforeDelete(dav: CleanupDav, item: LegacyCleanupItem): Promise<string | null> {
+async function checkBeforeDelete(dav: CleanupDav, item: LegacyCleanupItem, fingerprint?: PlannedFingerprint): Promise<string | null> {
   const now = await dav.stat(item.path);
   if (now === null) return CLEANUP_SKIP_REASONS.alreadyGone;
   if (now.isDir) return CLEANUP_SKIP_REASONS.notAFile;
@@ -538,7 +595,11 @@ async function checkBeforeDelete(dav: CleanupDav, item: LegacyCleanupItem): Prom
     if (copy.isDir || copy.size !== item.size) return CLEANUP_SKIP_REASONS.newCopySizeMismatch;
     return null;
   }
-  // 舊版和主備份：大小要和計畫一樣（計畫裡大小不明時記 0，這時只要是檔案就好）
-  if (item.size !== 0 && now.size !== item.size) return CLEANUP_SKIP_REASONS.changedSincePlan;
+  // 舊版和主備份：大小要和計畫一樣
+  if (item.size !== 0) return now.size !== item.size ? CLEANUP_SKIP_REASONS.changedSincePlan : null;
+  // 計畫裡大小是 0（不明）：比 ETag 或最後修改時間
+  const verdict = compareFingerprint(fingerprint, now);
+  if (verdict === 'changed') return CLEANUP_SKIP_REASONS.changedSincePlan;
+  if (verdict === 'unknown') return CLEANUP_SKIP_REASONS.unverifiable;
   return null;
 }

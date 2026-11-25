@@ -472,6 +472,30 @@ describe('關掉新同步之前的同步（syncBeforeQuit）', () => {
     expect(win.destroyed).toBe(true);
   });
 
+  it('做完之後沒關成（cancelPresync，例如開關檔寫不進去）：回到平常的樣子，之後關窗照樣先藏視窗、同步再關', async () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const fake = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: true })!;
+    const done = handle.syncBeforeQuit();
+    fake.ipc.emit('sync-close-ready', { sender: win.webContents });
+    await done;
+    expect(handle.phase).toBe('presynced');
+    handle.cancelPresync();
+    expect(handle.phase).toBe('open');
+    // 之後用戶按 X：擋下來、藏視窗、再送一次 sync-before-close，畫面回報後才關
+    expect(win.userClose()).toBe(true);
+    expect(win.hidden).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close', 'sync-before-close']);
+    expect(win.destroyed).toBe(false);
+    fake.ipc.emit('sync-close-ready', { sender: win.webContents });
+    expect(handle.phase).toBe('closing');
+    expect(win.closed).toBeGreaterThan(0);
+    // 已經在關的時候不會被改回去
+    handle.cancelPresync();
+    expect(handle.phase).toBe('closing');
+  });
+
   it('畫面已經當掉：不送訊息，直接算做完', async () => {
     const win = new FakeWindow();
     win.contentsCrashed = true;

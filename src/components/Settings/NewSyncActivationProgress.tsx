@@ -3,6 +3,7 @@
 // ① 檢查雲端、② 第一次同步由控制器自己做（同步時）；③ 檢查圖庫、④ 複製舊圖庫、⑤ 建立存檔點在這一頁開著時自動做
 // （每一步這次開 App 只自動做一次；沒成功時有「再試一次」，取消了也要按「再試一次」才接著做）。
 // ③ 說伺服器不給大小（noSize）時可以選擇不複製舊圖庫（skipLegacyGalleryCopy）、繼續往下。
+// ④ 新同步圖庫裡本來就有同名、大小不一樣的圖片時，可以選「分開保留」（keepLegacyCopiesSeparately）、繼續往下。
 // 全部做完後收起來，只留 ⑥「現在可以在手機安裝正式版」和「看每一步的紀錄」。
 // ③④⑤ 由 newSyncActivationRunner.ts 的執行者做（每個控制器一個、放在模組裡）：離開設定頁時複製不會停，
 // 回到設定頁時接上正在跑的那一步（看得到進度、「取消」照樣有用），不會再開第二個。
@@ -21,6 +22,8 @@ import {
   ACTIVATION_GALLERY_COPY_STARTING,
   ACTIVATION_GALLERY_PROBE_RUNNING,
   ACTIVATION_HIDE_STEPS,
+  ACTIVATION_KEEP_SEPARATELY_BUTTON,
+  ACTIVATION_KEEP_SEPARATELY_HINT,
   ACTIVATION_PROBE_BLOCKED,
   ACTIVATION_PROBE_RESET,
   ACTIVATION_PROBE_WAITING,
@@ -31,10 +34,11 @@ import {
   ACTIVATION_SHOW_STEPS,
   ACTIVATION_SKIP_COPY_BUTTON,
   ACTIVATION_SKIP_COPY_HINT,
+  activationResetText,
   activationStepTimeText,
   galleryCopyRecordText,
 } from '../../domain/newSyncEnableText.ts';
-import { activationRunnerFor } from './newSyncActivationRunner.ts';
+import { activationRunnerFor, galleryCopyActionFor } from './newSyncActivationRunner.ts';
 import type {
   ActivationMessage as Message,
   ActivationProgressSync,
@@ -167,14 +171,20 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
       const recorded = recordedGalleryProbe(record);
       if (recorded) result = { message: galleryProbeText(recorded), action: recorded.status === 'noSize' ? 'skip' : 'retry' };
     }
-    if (!result && s === 'galleryCopy' && record?.galleryCopy) result = { message: galleryCopyRecordText(record.galleryCopy), action: 'retry' };
+    if (!result && s === 'galleryCopy' && record?.galleryCopy) result = { message: galleryCopyRecordText(record.galleryCopy), action: galleryCopyActionFor(record.galleryCopy) };
     // 馬上會自動開始做
     if (!result) return null;
     return (
       <div className="space-y-2">
         <Box message={result.message} />
         {result.action === 'skip' && <p className="text-[11px] md:text-xs font-bold text-sky-700">{ACTIVATION_SKIP_COPY_HINT}</p>}
+        {result.action === 'keepSeparately' && <p className="text-[11px] md:text-xs font-bold text-sky-700">{ACTIVATION_KEEP_SEPARATELY_HINT}</p>}
         <div className="flex flex-wrap gap-3 max-md:flex-col">
+          {result.action === 'keepSeparately' && (
+            <button type="button" onClick={() => void runner.keepSeparately()} disabled={running !== null} className={buttonClass}>
+              {ACTIVATION_KEEP_SEPARATELY_BUTTON}
+            </button>
+          )}
           {result.action && (
             <button type="button" onClick={() => void retryFor(s)()} disabled={running !== null} className={buttonClass}>
               {ACTIVATION_RETRY_BUTTON}
@@ -213,6 +223,7 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
         <h3 className="text-base md:text-lg font-black text-sky-900">{completed ? ACTIVATION_DONE_HEADING : ACTIVATION_PROGRESS_HEADING}</h3>
         {!completed && <p className="text-[11px] md:text-xs font-bold text-sky-700">{ACTIVATION_PROGRESS_HINT}</p>}
       </div>
+      {!completed && record?.reset && <Box message={{ tone: 'info', text: activationResetText(record.reset) }} />}
       <ol className="space-y-2">
         {ACTIVATION_STEPS.map((s, i) => {
           const state: StepState =

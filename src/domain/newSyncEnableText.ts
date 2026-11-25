@@ -4,7 +4,8 @@
 //   （NewSyncActivationProgress.tsx、NewSyncPanel.tsx 的 variant 'desktopUser'、SettingsView.tsx）
 // 啟用步驟每一步的名稱和說明、檢查圖庫和複製舊圖庫的結果在 newSyncText.ts（WP2）。純文字，不碰 React。
 
-import { formatSyncTime } from './newSyncText.ts';
+import { formatSyncTime, galleryNameList, legacyExistingDiffersText, legacyKeptSeparatelyText } from './newSyncText.ts';
+import { galleryCopyUndecided } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult } from '../shared/newSyncSetting.ts';
 
 // ── 新同步關著：「雲端同步（新）」卡片 ─────────────────────────────────────────
@@ -115,18 +116,31 @@ export const enableMasterDownloadFailedText = (error: string): string =>
 
 export const ENABLE_PREFLIGHT_RUNNING = '正在列出雲端上的資料……';
 
-/** 檢查雲端結果的種類：first＝雲端上還沒有新同步；cloudHasData＝要改用雲端上的；resume＝這台以前開過，接著用 */
-export type PreflightKind = 'first' | 'cloudHasData' | 'resume' | 'redirect' | 'error';
+/**
+ * 檢查雲端結果的種類：first＝雲端上還沒有新同步；cloudHasData＝要改用雲端上的；
+ * resume＝這台以前開過，雲端上是同一組資料（或雲端上沒有同步檔），接著用；
+ * otherDataSet＝這台以前開過，但雲端上的同步檔是另一組資料（或認不出是哪一組）：第一次同步會停下來讓用戶選
+ */
+export type PreflightKind = 'first' | 'cloudHasData' | 'resume' | 'otherDataSet' | 'redirect' | 'error';
 
 export function preflightKind(result: NewSyncPreflightResult): PreflightKind {
   if (!result.ok) return result.code === 'REDIRECT' ? 'redirect' : 'error';
-  if (result.localHasSync) return 'resume';
+  if (result.localHasSync) {
+    if (!result.hasDeviceFiles) return 'resume';
+    // 兩邊的資料組代號都知道、而且一樣，才是接著用同一份；不知道（舊的主程序、讀不懂）時當成不一樣，寧可多問一次
+    const same = typeof result.localDataSetId === 'string' && result.localDataSetId !== '' && result.localDataSetId === result.cloudDataSetId;
+    return same ? 'resume' : 'otherDataSet';
+  }
   if (result.hasDeviceFiles) return 'cloudHasData';
   return 'first';
 }
 
 /** 雲端上已經有新同步的資料、這台沒開過（§2 的說法） */
 export const CLOUD_HAS_DATA_TEXT = '雲端上已經有新同步的資料，這台會改用雲端上的資料（先拍快照）。';
+
+/** 這台以前開過新同步，但雲端上的同步資料是另一組（otherDataSet） */
+export const CLOUD_OTHER_DATA_SET_TEXT =
+  '雲端上已經有新同步的資料，但和這台以前開新同步時用的不是同一組（可能在別台裝置上重新開始過新同步）。';
 
 const PREFLIGHT_CODE_HINTS: Record<string, string> = {
   AUTH_FAILED: '雲端不讓這個帳號登入：使用者名稱或應用程式密碼不對（應用程式密碼不是你的登入密碼）。',
@@ -156,6 +170,14 @@ export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok
         text:
           `${CLOUD_HAS_DATA_TEXT}\n` +
           '換之前，這台目前的資料會先備份到 backups 資料夾；換了之後，這台和雲端上的是同一份資料。按「啟用新同步」時會再問你一次。',
+      };
+    case 'otherDataSet':
+      return {
+        tone: 'warning',
+        text:
+          `${CLOUD_OTHER_DATA_SET_TEXT}\n` +
+          '啟用後第一次同步會先停下來，在設定頁最上面的「雲端同步」問你要「用雲端的」還是「用這台的」；選之前，兩邊的資料都不會被換掉。' +
+          '按「啟用新同步」時會再問你一次。',
       };
     case 'redirect': {
       const r = result as Extract<NewSyncPreflightResult, { ok: false }>;
@@ -201,6 +223,14 @@ export const CONFIRM_ENABLE_USE_CLOUD =
   '（注意：匯入後另一台同步時也會跟著換成那份資料）。\n\n' +
   '確定要啟用新同步嗎？';
 
+/** 按「啟用新同步」時，這台以前開過、雲端上卻是另一組資料：再問一次（預設按取消＝不啟用） */
+export const CONFIRM_ENABLE_OTHER_DATA_SET =
+  `${CLOUD_OTHER_DATA_SET_TEXT}\n\n` +
+  '啟用時這台目前的資料會先備份一份到 backups 資料夾。啟用後第一次同步會先停下來，在「雲端同步」問你要用哪一組：\n' +
+  '・用雲端的：這台的資料整個換成雲端上的那一組（換之前會再備份一份）。\n' +
+  '・用這台的：雲端上那一組會移到雲端的舊版區保留，之後雲端只用這台這組；正在用那一組的裝置，下次同步時也要重新選擇。\n\n' +
+  '確定要啟用新同步嗎？';
+
 // ⑤ 再上傳一次
 
 export const ENABLE_UPLOAD_DONE = '已經上傳到雲端。';
@@ -212,6 +242,13 @@ export const ENABLE_RUNNING_FLUSH = '正在存檔……';
 export const ENABLE_RUNNING_SET = '正在打開新同步……';
 export const enableSnapshotFailedText = (reason: string): string =>
   `沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n原因：${reason}`;
+/**
+ * 拍快照被略過（snapshotBeforeOverwrite 回 skipped）：畫面拿不到主程序「備份目前資料」的功能
+ * （electronAPI 裡沒有 snapshotData，例如程式檔案新舊混在一起）。沒有備份就不啟用
+ */
+export const ENABLE_SNAPSHOT_UNAVAILABLE_TEXT =
+  '沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n' +
+  '原因：這個 LifeSync 程式裡找不到「備份目前資料」的功能，可能是安裝不完整。請重新安裝 LifeSync 之後再試；一直這樣的話，請回報給開發者。';
 export const ENABLE_FLUSH_FAILED_TEXT =
   '目前的修改沒有存好，所以這次沒有啟用（新同步還是關著）。請等畫面上方的存檔錯誤提示消失之後，再按一次「啟用新同步」。';
 export const enableSetFailedText = (code: string, error: string): string =>
@@ -228,6 +265,18 @@ export const ACTIVATION_DONE_HEADING = '啟用的步驟都做完了';
 export const ACTIVATION_SHOW_STEPS = '看每一步的紀錄';
 export const ACTIVATION_HIDE_STEPS = '收起每一步的紀錄';
 
+/**
+ * 換了雲端、啟用的步驟從頭再做（activation.reset）時，步驟清單上面的說明（全部做完就不顯示）。
+ * from 是之前那個雲端的網址（沒記到時不說）
+ */
+export function activationResetText(reset: NonNullable<ActivationRecord['reset']>): string {
+  const from = reset.from?.url ? `（之前是 ${reset.from.url}）` : '';
+  return (
+    `現在的雲端網址或使用者名稱，和上次做這些步驟時的不一樣${from}，所以下面的步驟會對現在這個雲端從頭再做一次。` +
+    '之前那個雲端上的檔案不會被動到。'
+  );
+}
+
 /** 正在做的那一步，下面那一行說明（還沒有這次的結果時） */
 export const ACTIVATION_PROBE_WAITING = '第一次同步之前會先做這一步。一直停在這裡的話，請按上面的「立即同步」。';
 export const ACTIVATION_PROBE_RESET = '雲端網址或使用者名稱改過了，下一次同步之前會再檢查一次雲端。';
@@ -242,6 +291,17 @@ export const ACTIVATION_SKIP_COPY_HINT =
   '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進新同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。' +
   '之後用「清掉舊版雲端檔案」時，這些舊圖片也會留著不刪。';
 export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步';
+
+/**
+ * 新同步圖庫裡本來就有同名、大小不一樣的圖片（existingDiffers）時，讓用戶選「分開保留」、繼續往下（F14）。
+ * 兩邊都不刪、不蓋掉：選了之後不會少任何一張圖
+ */
+export const ACTIVATION_KEEP_SEPARATELY_HINT =
+  '選「分開保留」的話，兩邊的圖都不會刪、也不會被蓋掉：新同步圖庫裡的那張保持原樣（手機看到的是那一張），' +
+  '舊圖庫的這張留在雲端原本的 gallery 資料夾，之後用「清掉舊版雲端檔案」時也不會刪，想要的話還找得到。';
+export const ACTIVATION_KEEP_SEPARATELY_BUTTON = '分開保留，繼續下一步';
+/** 按了「分開保留」，但找不到上次複製的紀錄（很少見，例如紀錄被別的動作換掉了） */
+export const ACTIVATION_COPY_RECORD_MISSING = '找不到上次複製舊圖庫的紀錄，請按「再試一次」重新複製（已經複製好的不會重複複製）。';
 
 export const ACTIVATION_RETRY_BUTTON = '再試一次';
 export const ACTIVATION_CANCEL_BUTTON = '取消';
@@ -260,11 +320,20 @@ export function galleryCopyRecordText(copy: NonNullable<ActivationRecord['galler
       return { tone: 'error', text: `上次（${when}）舊圖庫的圖片用這台的主密碼解不開，一張都沒有複製。請確認以前上傳圖庫時用的主密碼。` };
     case 'unsupported':
       return { tone: 'error', text: '這個版本沒辦法複製舊圖庫。' };
-    case 'done':
+    case 'done': {
+      const undecided = galleryCopyUndecided(copy);
+      const kept = new Set(copy.keptSeparately ?? []);
+      const keptNames = (copy.existingDiffers ?? []).filter((name) => kept.has(name));
       if ((copy.failed ?? 0) > 0 || (copy.sizeMismatch?.length ?? 0) > 0) {
-        return { tone: 'warning', text: `上次（${when}）複製完了，但有圖片沒有複製好。${counts}請按「再試一次」。` };
+        const mismatch = copy.sizeMismatch?.length ? `複製過去之後大小不對的：${galleryNameList(copy.sizeMismatch)}。` : '';
+        const differsNote = undecided.length > 0 ? `\n另外，${legacyExistingDiffersText(undecided)}` : '';
+        return { tone: 'warning', text: `上次（${when}）複製完了，但有圖片沒有複製好。${counts}${mismatch}請按「再試一次」。${differsNote}` };
       }
-      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}` };
+      if (undecided.length > 0) {
+        return { tone: 'warning', text: `上次（${when}）舊圖庫的其他圖片都複製好了，${legacyExistingDiffersText(undecided)}\n${counts}` };
+      }
+      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${keptNames.length > 0 ? `\n${legacyKeptSeparatelyText(keptNames)}` : ''}` };
+    }
     case 'skipped':
       return { tone: 'ok', text: '你選了不複製舊圖庫。' };
     default:

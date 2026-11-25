@@ -22,6 +22,7 @@ release
 *.AppImage
 *.deb
 *.rpm
+*.apk
 *.zip
 *.tar.gz
 

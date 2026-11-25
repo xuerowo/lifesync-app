@@ -339,6 +339,8 @@ export interface ElectronAPI {
   alertSync(message: string): void;
   /** 取代 window.confirm：按「確定」才是 true */
   confirmSync(message: string): boolean;
+  /** 同 confirmSync，但預設按鈕（按 Enter）是「取消」：會改資料、不能輕易復原的確認用 */
+  confirmDestructiveSync(message: string): boolean;
   /** 點了畫面、頁面卻沒有鍵盤焦點時，請主程序把焦點交回頁面 */
   refocusPage(): void;
   /** 焦點診斷記錄有沒有開 */
@@ -423,5 +425,10 @@ declare global {
   interface Window {
     /** 只有在 Electron 裡才有；瀏覽器模式（server.ts）沒有 */
     electronAPI?: ElectronAPI;
+    /**
+     * 會改資料、不能輕易復原的確認（預設按鈕是「取消」）；Electron 裡由 src/utils/nativeDialogs.ts 的 installNativeDialogs 裝上，
+     * 瀏覽器模式、手機沒有（呼叫端用 confirmDestructive()，沒有時改用一般的 confirm）
+     */
+    confirmDestructive?: (message?: unknown) => boolean;
   }
 }

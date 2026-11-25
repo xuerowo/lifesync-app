@@ -177,7 +177,7 @@ describe('新同步沒打開時 main.ts 的新功能不起作用', () => {
   it('啟用前的檢查只在呼叫時連雲端：一個 PROPFIND /LifeSync/，不寫任何東西（沙盒照樣只准本機）', async () => {
     const config = { type: 'webdav', url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD, masterPassword: 'test-master', enabled: true };
     const { result } = await invoke(NEW_SYNC_IPC.preflight, config);
-    expect(result).toEqual({ ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false });
+    expect(result).toEqual({ ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false, localDataSetId: null, cloudDataSetId: null });
     expect(requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual(['PROPFIND /LifeSync/']);
     expect((await invoke(NEW_SYNC_IPC.preflight, { ...config, url: 'https://app.koofr.net/dav/Koofr' })).result).toMatchObject({
       ok: false,

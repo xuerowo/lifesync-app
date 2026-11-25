@@ -51,6 +51,7 @@ import type {
 } from '../src/shared/syncDav.ts';
 import { galleryFilePath, LIFESYNC_DIR, parseSyncDirName, SYNC_DIR } from '../src/sync/cloudLayout.ts';
 import type { NewSyncPreflightResult } from '../src/shared/newSyncSetting.ts';
+import { peekHeader } from '../src/sync/cloudFile.ts';
 
 /** 每個請求最久等多久（毫秒）；到了算 TIMEOUT */
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -567,6 +568,8 @@ export interface NewSyncPreflightOptions {
   timeoutMs?: number;
   /** 本機資料檔有沒有 _sync（只讀；electron/newSyncSetting.ts 的 dataFileHasSyncMeta） */
   localHasSync: () => boolean | Promise<boolean>;
+  /** 本機資料檔 _sync 的資料組代號（只讀；electron/newSyncSetting.ts 的 dataFileSyncDataSetId）；沒給時算 null */
+  localDataSetId?: () => string | null | Promise<string | null>;
 }
 
 /** 啟用前檢查下載裝置檔的上限：和 src/sync/engine.ts 的 MAX_DEVICE_FILE_BYTES 相同（32 MB；tests/newSyncPreflight.test.ts 對照） */
@@ -579,7 +582,8 @@ export const PREFLIGHT_MAX_DEVICE_FILE_BYTES = 32 * 1024 * 1024;
  * - /LifeSync/ 存在、而且列出來有 sync/ 資料夾時，才對 /LifeSync/sync/ 再做一次 PROPFIND Depth 1，看有沒有裝置檔（*.lsync）。
  * - 有裝置檔時（hasDeviceFiles），再 GET 其中最小的一個（大小一樣時照名稱；伺服器沒給大小的排最後），
  *   上限 PREFLIGHT_MAX_DEVICE_FILE_BYTES，原樣放在 deviceFile 回給畫面（F10 ②：關著時改了主密碼、再重新啟用的情況）。
- *   最小的超過上限時不下載，回 TOO_LARGE。
+ *   最小的超過上限時不下載，回 TOO_LARGE。它明文檔頭裡的資料組代號放在 cloudDataSetId，
+ *   本機 _sync 的資料組代號放在 localDataSetId：兩個一樣才算「接著用」（不一樣時畫面要另外確認）。
  * - 所以最多三個請求：兩個唯讀的 PROPFIND（/LifeSync/、/LifeSync/sync/）和一個 GET（/LifeSync/sync/<裝置代號>.lsync），
  *   都只碰 /LifeSync/sync/ 以內（GET 的路徑另外確認只有一層、在 /LifeSync/sync/ 底下）。
  * - 連線和 sync-dav 完全一樣（performSyncDav → createSyncDavClient）：每個請求一條連線，3xx 一律不跟（回 REDIRECT），
@@ -631,13 +635,30 @@ export async function performNewSyncPreflight(config: unknown, options: NewSyncP
     deviceFile = { name: smallest.name, data: new Uint8Array((got as { data: Uint8Array }).data) };
   }
 
+  // 下載來的同步檔明文檔頭裡的資料組代號（讀不懂時 null；主密碼對不對由畫面解開來確認）
+  let cloudDataSetId: string | null = null;
+  if (deviceFile) {
+    try {
+      cloudDataSetId = peekHeader(deviceFile.data).dataSetId;
+    } catch {
+      cloudDataSetId = null;
+    }
+  }
+
   let localHasSync = false;
   try {
     localHasSync = (await options.localHasSync()) === true;
   } catch {
     localHasSync = false;
   }
-  return { ok: true, lifeSyncExists, hasDeviceFiles, localHasSync, ...(deviceFile ? { deviceFile } : {}) };
+  let localDataSetId: string | null = null;
+  try {
+    const id = localHasSync && options.localDataSetId ? await options.localDataSetId() : null;
+    localDataSetId = typeof id === 'string' && id ? id : null;
+  } catch {
+    localDataSetId = null;
+  }
+  return { ok: true, lifeSyncExists, hasDeviceFiles, localHasSync, localDataSetId, cloudDataSetId, ...(deviceFile ? { deviceFile } : {}) };
 }
 
 /** 註冊 IPC sync-dav。新同步沒開時照樣註冊（畫面會收到清楚的 NEW_SYNC_DISABLED，而不是「沒有這個處理程序」），但什麼都不做 */
