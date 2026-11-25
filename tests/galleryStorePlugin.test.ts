@@ -13,7 +13,8 @@ import {
 
 const root = path.resolve(import.meta.dirname, '..');
 const galleryDir = path.join(root, 'android', 'app', 'src', 'main', 'java', 'com', 'lifesync', 'app', 'gallery');
-const read = (file: string) => fs.readFileSync(file, 'utf8');
+// 換行一律當成 LF：Windows 上 Git 可能把檔案取出成 CRLF
+const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const store = read(path.join(galleryDir, 'GalleryStore.kt'));
 const importer = read(path.join(galleryDir, 'GalleryImport.kt'));
 const plugin = read(path.join(galleryDir, 'GalleryStorePlugin.kt'));
