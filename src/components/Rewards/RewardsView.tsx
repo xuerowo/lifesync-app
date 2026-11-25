@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { ReactElement } from 'react';
 import { motion } from 'framer-motion';
 import IpcImage from '../Shared/IpcImage.tsx';
@@ -7,6 +7,8 @@ import { useAppData } from '../../contexts/useAppData.ts';
 import { useLottery } from '../../hooks/useLottery.ts';
 import { RARITY_STYLES, RARITY_NAMES, ITEMS_PER_PAGE } from '../../constants/index.tsx';
 import RarityBadge from '../Shared/RarityBadge.tsx';
+import MoreActionsButton from '../Shared/MoreActionsButton.tsx';
+import { useOutsideTap } from '../../hooks/useOutsideTap.ts';
 import { deleteAchievementMessage } from '../../domain/confirmations.ts';
 import { OWED_TICKETS_NOTE, owedTicketsText } from '../../domain/newSyncText.ts';
 import { RARITIES, effectiveOdds, emptyPoolFallbacks, getPrizeSortName, hasAnyUsablePrize, movePoolPrize, prizeKeys, removePoolPrize, updatePoolPrize } from '../../domain/lottery.ts';
@@ -117,6 +119,28 @@ const RewardsView = ({
   const rewardHistoryTotalPages = getTotalPages(data.rewardHistory.length, ITEMS_PER_PAGE);
   const rewardHistoryPage = clampPage(rewardHistoryPageState, data.rewardHistory.length, ITEMS_PER_PAGE);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState<string[]>([]);
+  // 這一頁的抽卡紀錄（電腦版的表格、手機版的卡片共用）
+  const pageHistory = data.rewardHistory.slice((rewardHistoryPage - 1) * ITEMS_PER_PAGE, rewardHistoryPage * ITEMS_PER_PAGE);
+  const setHistorySelected = (id: string, selected: boolean) => {
+    if (selected) setSelectedHistoryIds(prev => [...prev, id]);
+    else setSelectedHistoryIds(prev => prev.filter(x => x !== id));
+  };
+  const setPageSelected = (selected: boolean) => setSelectedHistoryIds(selected ? pageHistory.map(h => h.id) : []);
+  const unclaimHistory = (id: string) => {
+    if (confirm('要把這個獎勵改回「待領取」嗎？')) updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.map(item => item.id === id ? { ...item, claimed: false, claimedAt: null } : item) }));
+  };
+  const deleteHistory = (h: RewardHistoryRecord) => {
+    if (confirm(deleteRewardRecordsMessage([h]))) updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.filter(item => item.id !== h.id) }));
+  };
+
+  // 手指點按時，獎品卡片右上角的「⋯」打開的選單（同時只開一張；值是 `稀有度:卡片 key`）。
+  // 有滑鼠時用不到：選單照舊是滑鼠移到卡片上才出現
+  const [openPrizeMenu, setOpenPrizeMenu] = useState<string | null>(null);
+  // 選單裡「移到其他稀有度」有沒有展開
+  const [prizeMoveOpen, setPrizeMoveOpen] = useState(false);
+  const prizeMenuRef = useRef<HTMLDivElement>(null);
+  const closePrizeMenu = useCallback(() => { setOpenPrizeMenu(null); setPrizeMoveOpen(false); }, []);
+  useOutsideTap(prizeMenuRef, openPrizeMenu !== null, closePrizeMenu);
 
   const scanRewardFolder = async (folderPath: string, targetRarity: Rarity = 'R') => {
     if (!folderPath || !folderPath.trim()) { alert('請輸入資料夾路徑'); return; }
@@ -248,8 +272,9 @@ const RewardsView = ({
           <div className="min-w-0 flex-1">
             <h2 className="text-2xl md:text-4xl font-black text-sky-900 tracking-tight">獎勵庫</h2>
             {/* 可以左右捲動的容器會把超出範圍的東西切掉，數字徽章的紅色光暈（陰影）會被切到。
-                四邊加內距留出光暈的空間，再用負的外距抵銷，位置和原本（mt-1、pb-1）一樣 */}
-            <nav className="flex gap-4 -mx-4 px-4 -mt-2 pt-3 -mb-4 pb-5 overflow-x-auto no-scrollbar">
+                四邊加內距留出光暈的空間，再用負的外距抵銷，位置和原本（mt-1、pb-1）一樣。
+                手機寬度：五個分頁放不下一行，改成自動換行、不捲動（捲動時看不出後面還有分頁），也就不會切到光暈 */}
+            <nav className="flex gap-4 max-md:gap-x-3 max-md:gap-y-1 max-md:flex-wrap max-md:overflow-visible -mx-4 px-4 -mt-2 pt-3 -mb-4 pb-5 overflow-x-auto no-scrollbar">
               {[
                 { id: 'lottery', name: '抽卡大廳' },
                 { id: 'config', name: '卡池設定' },
@@ -313,6 +338,10 @@ const RewardsView = ({
                     </>)}
                   </div>
                 </div>
+                {/* 手指點按時沒有「滑鼠移上去的說明」，欠券的原因直接寫在下面 */}
+                {owedTickets && (
+                  <p className="hidden no-hover:block -mt-2 mb-4 max-w-xs mx-auto text-xs font-bold text-rose-500 leading-relaxed">{OWED_TICKETS_NOTE}</p>
+                )}
                 <h3 className="text-3xl md:text-4xl font-black text-sky-900 tracking-tight mb-1 md:mb-2">幸運抽卡</h3>
                 <p className="text-xs md:text-sm text-sky-500 font-bold">消耗抽卡券，抽一個隨機獎勵</p>
                 {(() => {
@@ -337,14 +366,15 @@ const RewardsView = ({
                 })()}
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-4 md:gap-6 w-full max-w-2xl justify-center">
+              {/* 手機寬度（小於 640px）：兩個按鈕左右並排、高度照內容，不再各佔一整個螢幕高；sm: 以上不變 */}
+              <div className="flex gap-3 sm:gap-4 md:gap-6 w-full max-w-2xl justify-center">
                 <button
                   onClick={() => handleDraw(1)}
                   disabled={(data.lotteryTickets || 0) < 1}
-                  className="group relative flex-1 aspect-[4/5] sm:aspect-auto sm:w-64 sm:h-80 bg-white/60 hover:bg-white rounded-[32px] border-2 border-white shadow-xl transition-all hover:-translate-y-2 hover:shadow-2xl flex flex-col items-center justify-center gap-4 md:gap-6 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-xl p-6"
+                  className="group relative flex-1 sm:w-64 sm:h-80 bg-white/60 hover:bg-white rounded-3xl sm:rounded-[32px] border-2 border-white shadow-xl transition-all hover:-translate-y-2 hover:shadow-2xl flex flex-col items-center justify-center gap-3 sm:gap-4 md:gap-6 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-xl p-6 max-md:px-3 max-md:py-5"
                 >
-                  <div className="w-16 h-16 md:w-24 md:h-24 bg-gradient-to-br from-sky-400 to-blue-500 rounded-full flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform duration-500">
-                    <Sparkles className="w-8 h-8 md:w-12 md:h-12" />
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-24 md:h-24 bg-gradient-to-br from-sky-400 to-blue-500 rounded-full flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform duration-500">
+                    <Sparkles className="w-7 h-7 sm:w-8 sm:h-8 md:w-12 md:h-12" />
                   </div>
                   <div className="text-center">
                     <h4 className="text-xl md:text-2xl font-black text-sky-900 mb-0.5 md:mb-1">單抽</h4>
@@ -355,18 +385,19 @@ const RewardsView = ({
                 <button
                   onClick={() => handleDraw(10)}
                   disabled={(data.lotteryTickets || 0) < 9}
-                  className="group relative flex-1 aspect-[4/5] sm:aspect-auto sm:w-64 sm:h-80 bg-gradient-to-br from-amber-50 to-orange-50 hover:from-white hover:to-white rounded-[32px] border-2 border-amber-200 hover:border-amber-300 shadow-xl transition-all hover:-translate-y-2 hover:shadow-2xl flex flex-col items-center justify-center gap-4 md:gap-6 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-xl p-6"
+                  className="group relative flex-1 sm:w-64 sm:h-80 bg-gradient-to-br from-amber-50 to-orange-50 hover:from-white hover:to-white rounded-3xl sm:rounded-[32px] border-2 border-amber-200 hover:border-amber-300 shadow-xl transition-all hover:-translate-y-2 hover:shadow-2xl flex flex-col items-center justify-center gap-3 sm:gap-4 md:gap-6 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-xl p-6 max-md:px-3 max-md:py-5"
                 >
-                  <div className="absolute top-3 right-3 md:top-4 md:right-4 px-2 md:px-3 py-1 bg-rose-500 text-white text-[8px] md:text-[10px] font-black rounded-full shadow-md">10 抽只要 9 張</div>
-                  <div className="w-16 h-16 md:w-24 md:h-24 bg-gradient-to-br from-amber-400 to-orange-500 rounded-full flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform duration-500">
+                  {/* 小於 640px 時按鈕比較窄，標籤改成橫跨在按鈕上緣正中間，不會蓋到圖示 */}
+                  <div className="absolute top-3 right-3 md:top-4 md:right-4 max-sm:top-0 max-sm:right-auto max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:-translate-y-1/2 max-sm:whitespace-nowrap px-2 md:px-3 py-1 bg-rose-500 text-white text-[8px] md:text-[10px] font-black rounded-full shadow-md">10 抽只要 9 張</div>
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 md:w-24 md:h-24 bg-gradient-to-br from-amber-400 to-orange-500 rounded-full flex items-center justify-center text-white shadow-lg group-hover:scale-110 transition-transform duration-500">
                     <div className="relative">
-                      <Sparkles className="w-8 h-8 md:w-12 md:h-12" />
+                      <Sparkles className="w-7 h-7 sm:w-8 sm:h-8 md:w-12 md:h-12" />
                       <Sparkles className="w-4 h-4 md:w-6 md:h-6 absolute -top-1 -right-3 md:-top-2 md:-right-4 text-yellow-200 animate-pulse" />
                     </div>
                   </div>
                   <div className="text-center">
                     <h4 className="text-xl md:text-2xl font-black text-amber-800 mb-0.5 md:mb-1">十連抽</h4>
-                    <p className="text-amber-600 font-bold text-xs md:text-sm">消耗 <span className="line-through opacity-50 mr-1">10</span> <span className="text-rose-500 font-black">9</span> 張抽卡券</p>
+                    <p className="text-amber-600 font-bold text-xs md:text-sm">消耗 <span className="line-through opacity-50 mr-1">10</span> <span className="whitespace-nowrap"><span className="text-rose-500 font-black">9</span> 張抽卡券</span></p>
                   </div>
                 </button>
               </div>
@@ -376,10 +407,10 @@ const RewardsView = ({
       )}
 
       {rewardSubTab === 'config' && (
-        <div className="space-y-8 animate-in slide-up">
+        <div className="space-y-8 max-md:space-y-6 animate-in slide-up">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-white/60 backdrop-blur-xl rounded-[40px] p-8 border border-white shadow-xl">
-              <div className="flex justify-between items-center mb-6">
+            <div className="lg:col-span-2 bg-white/60 backdrop-blur-xl rounded-[40px] max-md:rounded-3xl p-8 max-md:p-5 border border-white shadow-xl">
+              <div className="flex justify-between items-center mb-6 max-md:flex-wrap max-md:gap-3">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-sky-100 rounded-xl text-sky-500"><Percent className="w-5 h-5" /></div>
                   <h3 className="text-xl font-black text-sky-900">機率分布</h3>
@@ -411,7 +442,10 @@ const RewardsView = ({
                     const style = RARITY_STYLES[r];
                     const prob = data.lotteryProbability[r];
                     if (prob <= 0) return null;
-                    return (<div key={r} className={`h-full transition-all duration-1000 flex items-center justify-center relative group bg-gradient-to-r ${style.gradient} border-r border-white/30 last:border-r-0`} style={{ width: `${prob}%` }}>{(r === 'UR' || r === 'SSR') && (<div className="absolute inset-0 animate-pulse bg-white/20 mix-blend-overlay" />)}<div className="relative z-20 flex flex-col items-center -gap-1 pointer-events-none"><span className="text-[10px] font-black text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]">{r}</span><span className="text-[7px] font-black text-white/90 drop-shadow-sm">{prob}%</span></div><div className="absolute inset-0 bg-white/30 opacity-0 group-hover:opacity-100 transition-opacity z-30" /></div>);
+                    // 手機寬度：太窄的一段（不到 10%，360px 寬時不到約 27px）放不下「SSR」這類字，會蓋到隔壁，就不寫字；
+                    // 各稀有度的數字在下面的格子裡都看得到
+                    const labelClass = prob < 10 ? 'max-md:hidden' : '';
+                    return (<div key={r} className={`h-full transition-all duration-1000 flex items-center justify-center relative group bg-gradient-to-r ${style.gradient} border-r border-white/30 last:border-r-0`} style={{ width: `${prob}%` }}>{(r === 'UR' || r === 'SSR') && (<div className="absolute inset-0 animate-pulse bg-white/20 mix-blend-overlay" />)}<div className={`relative z-20 flex flex-col items-center -gap-1 pointer-events-none ${labelClass}`}><span className="text-[10px] font-black text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)]">{r}</span><span className="text-[7px] font-black text-white/90 drop-shadow-sm">{prob}%</span></div><div className="absolute inset-0 bg-white/30 opacity-0 group-hover:opacity-100 transition-opacity z-30" /></div>);
                   })}
                 </div>
               </div>
@@ -424,24 +458,27 @@ const RewardsView = ({
                 ))}
               </div>
             </div>
-            <div className="bg-sky-900/5 backdrop-blur-xl rounded-[40px] p-8 border border-white/50 shadow-xl flex flex-col justify-between">
+            <div className="bg-sky-900/5 backdrop-blur-xl rounded-[40px] max-md:rounded-3xl p-8 max-md:p-5 border border-white/50 shadow-xl flex flex-col justify-between">
               <div><div className="flex items-center gap-3 mb-6"><div className="p-2 bg-sky-100 rounded-xl text-sky-500"><ImageIcon className="w-5 h-5" /></div><h3 className="text-xl font-black text-sky-900">從資料夾加入圖片</h3></div><div className="space-y-4"><div className="relative"><input type="text" value={data.rewardFolderPath} onChange={(e) => updateData(prev => ({ ...prev, rewardFolderPath: e.target.value }))} placeholder="資料夾路徑" aria-label="圖片資料夾路徑" className="w-full bg-white p-4 pl-10 rounded-2xl text-sm font-bold text-sky-800 outline-none border-2 border-transparent focus:border-sky-300 shadow-sm" /><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /></div><div className="relative flex-grow"><select id="targetRarity" aria-label="加入哪個稀有度的卡池" className="w-full appearance-none bg-white p-4 rounded-2xl text-sm font-black text-sky-800 outline-none border-2 border-transparent focus:border-sky-300 cursor-pointer"><option value="N">N 級卡池</option><option value="R">R 級卡池</option><option value="SR">SR 級卡池</option><option value="SSR">SSR 級卡池</option><option value="UR">UR 級卡池</option></select><ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-sky-400 pointer-events-none" /></div></div></div>
               <button onClick={() => { const targetRarity = (document.getElementById('targetRarity') as HTMLSelectElement).value as Rarity; /* 上面「加入哪個稀有度的卡池」的下拉選單，一定在畫面上；選項只有五種稀有度 */ scanRewardFolder(data.rewardFolderPath, targetRarity); }} disabled={isScanning} className={`group relative w-full mt-6 py-4 rounded-[1.5rem] font-black transition-all hover:-translate-y-2 hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 overflow-hidden shadow-xl ${isScanning ? 'bg-slate-400/20 text-slate-400 cursor-wait' : 'bg-slate-900/10 backdrop-blur-md border border-slate-900/20 text-slate-900 hover:bg-slate-900/20'}`}>{!isScanning && (<div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full group-hover:animate-shine pointer-events-none" />)}{isScanning ? <RotateCw className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-500" />}{isScanning ? '掃描中……' : '加入卡池'}</button>
             </div>
           </div>
-          <div className="space-y-8">
+          <div className="space-y-8 max-md:space-y-6">
             {RARITIES.map((rarity, idx) => {
               const prizes = data.lotteryPrizes[rarity];
               const keys = prizeKeys(prizes);
               const style = RARITY_STYLES[rarity];
               return (
-                <div key={rarity} className={`bg-white/40 backdrop-blur-md rounded-[40px] border-2 ${style.border} shadow-xl relative`} style={{ zIndex: 10 - idx }}>
-                  <div className={`p-6 bg-gradient-to-r ${style.gradient} relative overflow-hidden flex justify-between items-center rounded-t-[38px]`}><div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3" /><div className="relative z-10 flex items-center gap-4"><div className="p-2 bg-white/20 backdrop-blur-sm rounded-xl text-white">{style.icon}</div><h3 className="text-3xl font-black text-white italic tracking-tighter">{rarity}</h3><span className="px-3 py-1 bg-white/20 rounded-full text-xs font-bold text-white backdrop-blur-sm border border-white/30">{prizes.length} 個獎品</span></div><button onClick={() => { updateData(prev => ({ ...prev, lotteryPrizes: { ...prev.lotteryPrizes, [rarity]: [...prev.lotteryPrizes[rarity], { id: crypto.randomUUID(), type: 'text', content: '' }] } })); }} className="group relative z-10 p-3 bg-white/20 hover:bg-white text-white hover:text-sky-600 rounded-2xl transition-all backdrop-blur-sm shadow-xl border border-white/30 hover:scale-110 active:scale-90" title="新增文字獎品"><Plus className="w-6 h-6 group-hover:rotate-90 transition-transform duration-500" /></button></div>
-                  <div className="p-6">
+                <div key={rarity} className={`bg-white/40 backdrop-blur-md rounded-[40px] max-md:rounded-3xl border-2 ${style.border} shadow-xl relative`} style={{ zIndex: 10 - idx }}>
+                  <div className={`p-6 max-md:px-5 max-md:py-4 bg-gradient-to-r ${style.gradient} relative overflow-hidden flex justify-between items-center rounded-t-[38px] max-md:rounded-t-[22px]`}><div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3" /><div className="relative z-10 flex items-center gap-4"><div className="p-2 bg-white/20 backdrop-blur-sm rounded-xl text-white">{style.icon}</div><h3 className="text-3xl font-black text-white italic tracking-tighter">{rarity}</h3><span className="px-3 py-1 bg-white/20 rounded-full text-xs font-bold text-white backdrop-blur-sm border border-white/30">{prizes.length} 個獎品</span></div><button onClick={() => { updateData(prev => ({ ...prev, lotteryPrizes: { ...prev.lotteryPrizes, [rarity]: [...prev.lotteryPrizes[rarity], { id: crypto.randomUUID(), type: 'text', content: '' }] } })); }} className="group relative z-10 p-3 bg-white/20 hover:bg-white text-white hover:text-sky-600 rounded-2xl transition-all backdrop-blur-sm shadow-xl border border-white/30 hover:scale-110 active:scale-90" title="新增文字獎品"><Plus className="w-6 h-6 group-hover:rotate-90 transition-transform duration-500" /></button></div>
+                  <div className="p-6 max-md:p-4">
                     {prizes.length === 0 ? (<div className={`py-12 text-center border-2 border-dashed ${style.border} rounded-3xl bg-white/30`}><p className={`${style.color} font-bold text-sm opacity-60`}>還沒有獎品</p></div>) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {prizes.map((prize, pIdx) => (
-                          <div key={keys[pIdx]} onMouseDown={prize.type === 'text' ? focusCardTextField : undefined} className={`group bg-white hover:bg-sky-50 p-4 rounded-3xl border border-sky-100 shadow-sm hover:shadow-md transition-all duration-200 relative hover:z-20 flex flex-col h-auto ${prize.type === 'text' ? 'cursor-text' : ''}`}>{/* 文字獎品：點卡片上的空白也能直接打字，見 utils/cardFocus.ts */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-md:gap-3">
+                        {prizes.map((prize, pIdx) => {
+                          const menuId = `${rarity}:${keys[pIdx]}`;
+                          const menuOpen = openPrizeMenu === menuId;
+                          return (
+                          <div key={keys[pIdx]} onMouseDown={prize.type === 'text' ? focusCardTextField : undefined} className={`group bg-white hover:bg-sky-50 p-4 no-hover:pr-12 rounded-3xl border border-sky-100 shadow-sm hover:shadow-md transition-all duration-200 relative hover:z-20 flex flex-col h-auto ${prize.type === 'text' ? 'cursor-text' : ''} ${menuOpen ? 'z-20' : ''}`}>{/* 文字獎品：點卡片上的空白也能直接打字，見 utils/cardFocus.ts */}
                             <div className="flex items-start gap-4"><span className={`flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-2xl text-xs font-black ${style.lightBg} ${style.color}`}>{pIdx + 1}</span><div className="flex-grow min-w-0 pt-1">
                               {prize.type === 'text' ? (
                                 <EditableContent
@@ -460,10 +497,20 @@ const RewardsView = ({
                                 <div className="flex items-center gap-3">{prize.type === 'image-pool' ? (<div className="flex items-center gap-3 w-full"><div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-500"><ImageIcon className="w-5 h-5" /></div><div className="min-w-0"><div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[9px] font-black">圖庫</span><p className="font-bold text-gray-700 break-all text-sm">{prize.folderPath?.split('\\').pop()}</p></div><p className="text-[10px] font-bold text-amber-500 uppercase tracking-wider">{prize.content.length} 張圖片</p></div></div>) : (<div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-sky-100 flex items-center justify-center text-sky-500"><ImageIcon className="w-5 h-5" /></div><span className="font-bold text-gray-700 break-all text-sm">{prize.content.split('\\').pop()}</span></div>)}</div>
                               )}
                             </div></div>
-                            <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white/80 backdrop-blur-sm p-1 rounded-xl shadow-sm z-30 pointer-events-none group-hover:pointer-events-auto">
-                              {prize.type === 'image-pool' && (<button onClick={() => setExpandedImagePools(prev => ({ ...prev, [prize.id]: !prev[prize.id] }))} title={expandedImagePools[prize.id] ? '收合圖片' : '展開圖片'} aria-label={expandedImagePools[prize.id] ? '收合圖片' : '展開圖片'} className="p-2 text-sky-400 hover:bg-sky-50 rounded-lg">{expandedImagePools[prize.id] ? <ChevronDown className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}</button>)}
-                              <div className="relative group/move"><button title="移到其他稀有度" aria-label="移到其他稀有度" className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg"><ArrowUp className="w-4 h-4 rotate-45" /></button><div className="absolute right-0 top-full w-32 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden hidden group-hover/move:block z-50 pt-1">{RARITIES.filter(r => r !== rarity).map(r => (<button key={r} onClick={() => { updateData(prev => ({ ...prev, lotteryPrizes: movePoolPrize(prev.lotteryPrizes, rarity, r, prize, pIdx) })); }} className="w-full text-left px-4 py-2 text-xs font-bold text-gray-600 hover:bg-sky-50 hover:text-sky-600">移到 {r}</button>))}</div></div>
-                              <button onClick={() => { if(confirm('確定要刪除這個獎品嗎？刪除後無法復原，已抽到的紀錄不受影響。')) updateData(prev => ({ ...prev, lotteryPrizes: removePoolPrize(prev.lotteryPrizes, rarity, prize, pIdx) })) }} title="刪除獎品" aria-label="刪除獎品" className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg"><Trash2 className="w-4 h-4" /></button>
+                            {/* 有滑鼠：滑鼠移到卡片上才出現右上角的小工具列（和原本一樣）。
+                                手指點按：右上角固定有「⋯」，點了在下面打開有文字的選單；點選單以外的地方就收起。
+                                contents 這層不產生任何方框，只是讓「點選單以外的地方」的判斷把「⋯」和選單算在一起 */}
+                            <div ref={menuOpen ? prizeMenuRef : undefined} className="contents">
+                            <MoreActionsButton
+                              open={menuOpen}
+                              onToggle={() => { setPrizeMoveOpen(false); setOpenPrizeMenu(menuOpen ? null : menuId); }}
+                              className="absolute top-2.5 right-2 z-30"
+                            />
+                            <div data-open={menuOpen} className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white/80 backdrop-blur-sm p-1 rounded-xl shadow-sm z-30 pointer-events-none group-hover:pointer-events-auto no-hover:top-12 no-hover:flex-col no-hover:gap-0.5 no-hover:min-w-[10.5rem] no-hover:p-1.5 no-hover:bg-white no-hover:border no-hover:border-sky-100 no-hover:shadow-xl no-hover:rounded-2xl no-hover:data-[open=true]:opacity-100 no-hover:data-[open=true]:pointer-events-auto">
+                              {prize.type === 'image-pool' && (<button onClick={() => { setExpandedImagePools(prev => ({ ...prev, [prize.id]: !prev[prize.id] })); closePrizeMenu(); }} title={expandedImagePools[prize.id] ? '收合圖片' : '展開圖片'} aria-label={expandedImagePools[prize.id] ? '收合圖片' : '展開圖片'} className="p-2 text-sky-400 hover:bg-sky-50 rounded-lg no-hover:flex no-hover:items-center no-hover:gap-2 no-hover:px-3 no-hover:py-2.5 no-hover:text-sm no-hover:font-bold no-hover:text-sky-600 no-hover:active:bg-sky-50">{expandedImagePools[prize.id] ? <ChevronDown className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}<span className="hidden no-hover:inline">{expandedImagePools[prize.id] ? '收合圖片' : '展開圖片'}</span></button>)}
+                              <div className="relative group/move"><button onClick={() => setPrizeMoveOpen(v => !v)} aria-expanded={menuOpen ? prizeMoveOpen : undefined} title="移到其他稀有度" aria-label="移到其他稀有度" className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg no-hover:w-full no-hover:flex no-hover:items-center no-hover:gap-2 no-hover:px-3 no-hover:py-2.5 no-hover:text-sm no-hover:font-bold no-hover:text-sky-600 no-hover:active:bg-sky-50"><ArrowUp className="w-4 h-4 rotate-45" /><span className="hidden no-hover:inline">移到其他稀有度</span></button><div className={`absolute right-0 top-full w-32 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden hidden group-hover/move:block z-50 pt-1 no-hover:static no-hover:w-full no-hover:shadow-none no-hover:border-0 no-hover:pt-0 no-hover:pl-6 ${menuOpen && prizeMoveOpen ? 'no-hover:block' : ''}`}>{RARITIES.filter(r => r !== rarity).map(r => (<button key={r} onClick={() => { updateData(prev => ({ ...prev, lotteryPrizes: movePoolPrize(prev.lotteryPrizes, rarity, r, prize, pIdx) })); closePrizeMenu(); }} className="w-full text-left px-4 py-2 text-xs font-bold text-gray-600 hover:bg-sky-50 hover:text-sky-600 no-hover:py-2.5 no-hover:text-sm no-hover:rounded-xl no-hover:active:bg-sky-50">移到 {r}</button>))}</div></div>
+                              <button onClick={() => { closePrizeMenu(); if(confirm('確定要刪除這個獎品嗎？刪除後無法復原，已抽到的紀錄不受影響。')) updateData(prev => ({ ...prev, lotteryPrizes: removePoolPrize(prev.lotteryPrizes, rarity, prize, pIdx) })) }} title="刪除獎品" aria-label="刪除獎品" className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg no-hover:flex no-hover:items-center no-hover:gap-2 no-hover:px-3 no-hover:py-2.5 no-hover:text-sm no-hover:font-bold no-hover:text-rose-500 no-hover:active:bg-rose-50"><Trash2 className="w-4 h-4" /><span className="hidden no-hover:inline">刪除獎品</span></button>
+                            </div>
                             </div>
                             {prize.type === 'image-pool' && expandedImagePools[prize.id] && (
                               <div className="mt-4 p-4 bg-gray-50/80 rounded-2xl border border-gray-100 animate-in slide-down">
@@ -484,7 +531,8 @@ const RewardsView = ({
                               </div>
                             )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -496,7 +544,7 @@ const RewardsView = ({
       )}
 
       {rewardSubTab === 'achievements' && (
-        <div className="space-y-10 animate-in slide-up">
+        <div className="space-y-10 max-md:space-y-6 animate-in slide-up">
           {([
             { id: 'total', name: '總成就', icon: <Trophy className="w-6 h-6" />, color: 'from-slate-400 to-slate-600' },
             { id: 'growth', name: '成長成就', icon: <Sprout className="w-6 h-6" />, color: 'from-blue-400 to-indigo-400' },
@@ -513,10 +561,11 @@ const RewardsView = ({
             const currentCount = getIndicatorStats(category.id);
             
             return (
-              <div key={category.id} className="bg-white/40 backdrop-blur-xl rounded-[40px] p-8 border border-white shadow-xl">
-                <div className="flex justify-between items-center mb-8">
-                  <div className="flex items-center gap-4">
-                    <div className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${category.color} flex items-center justify-center text-white shadow-lg`}>{category.icon}</div>
+              <div key={category.id} className="bg-white/40 backdrop-blur-xl rounded-[40px] max-md:rounded-3xl p-8 max-md:p-5 border border-white shadow-xl">
+                {/* 手機寬度：標題和「新增成就」放不下一行時，按鈕換到下一行 */}
+                <div className="flex justify-between items-center mb-8 max-md:mb-5 max-md:flex-wrap max-md:gap-3">
+                  <div className="flex items-center gap-4 max-md:gap-3">
+                    <div className={`w-12 h-12 max-md:w-10 max-md:h-10 rounded-2xl bg-gradient-to-br ${category.color} flex items-center justify-center text-white shadow-lg`}>{category.icon}</div>
                     <div>
                       <h3 className="text-2xl font-black text-sky-900">{category.name}</h3>
                       <p className="text-[10px] font-black text-sky-400 uppercase tracking-widest">已完成 {currentCount} 次任務</p>
@@ -527,14 +576,14 @@ const RewardsView = ({
                     const maxCondition = existingAchievements.length > 0 ? Math.max(...existingAchievements.map(a => a.condition || 0)) : 0;
                     const newAchievement: Achievement = { id: crypto.randomUUID(), type: category.id, title: '', condition: maxCondition + 10, rewardText: '', claimed: false, createdAt: new Date().toISOString() };
                     updateData(prev => ({ ...prev, achievements: [...prev.achievements, newAchievement] }));
-                  }} className="group relative px-5 py-3 bg-white/40 backdrop-blur-md border border-white/60 text-sky-600 rounded-2xl hover:bg-white/60 hover:-translate-y-1.5 hover:scale-[1.05] active:scale-95 transition-all duration-300 flex items-center gap-2 font-black text-xs shadow-sm overflow-hidden">
+                  }} className="group relative px-5 max-md:px-4 py-3 bg-white/40 backdrop-blur-md border border-white/60 text-sky-600 rounded-2xl hover:bg-white/60 hover:-translate-y-1.5 hover:scale-[1.05] active:scale-95 transition-all duration-300 flex items-center gap-2 font-black text-xs shadow-sm overflow-hidden max-md:whitespace-nowrap">
                     <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full group-hover:animate-shine pointer-events-none" />
                     <Plus className="w-4 h-4 group-hover:rotate-90 transition-transform duration-500" />
                     <span className="relative">新增成就</span>
                   </button>
                 </div>
                 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-md:gap-4">
                   {categoryAchievements.map(achievement => {
                     const isAchieved = currentCount >= achievement.condition;
                     const progress = Math.min(100, (currentCount / achievement.condition) * 100);
@@ -542,7 +591,7 @@ const RewardsView = ({
                     return (
                       // 改了條件次數後卡片會換位置：用 layout 動畫讓它滑過去，看得出移到哪裡
                       // （不用 transition-all，CSS 的位移動畫會和 layout 動畫互相干擾）
-                      <motion.div layout="position" transition={{ layout: { duration: 0.35, ease: 'easeInOut' } }} key={achievement.id} data-achievement-card className={`relative group p-6 rounded-[32px] border-2 transition-[background-color,border-color,opacity,box-shadow] ${achievement.claimed ? 'bg-emerald-50/50 border-emerald-100 opacity-80' : isAchieved ? 'bg-amber-50/50 border-amber-200 shadow-amber-100 shadow-lg' : 'bg-white/60 border-white hover:border-sky-200'}`}>
+                      <motion.div layout="position" transition={{ layout: { duration: 0.35, ease: 'easeInOut' } }} key={achievement.id} data-achievement-card className={`relative group p-6 max-md:p-5 rounded-[32px] max-md:rounded-3xl border-2 transition-[background-color,border-color,opacity,box-shadow] ${achievement.claimed ? 'bg-emerald-50/50 border-emerald-100 opacity-80' : isAchieved ? 'bg-amber-50/50 border-amber-200 shadow-amber-100 shadow-lg' : 'bg-white/60 border-white hover:border-sky-200'}`}>
                         <div className="flex justify-between items-start mb-4">
                           <div className="flex-grow min-w-0">
                             <input
@@ -562,7 +611,7 @@ const RewardsView = ({
                               <span className="text-[10px] font-black text-sky-300 uppercase tracking-widest">次任務</span>
                             </div>
                           </div>
-                          <button onClick={() => { if (confirm(deleteAchievementMessage(achievement))) updateData(prev => ({ ...prev, achievements: prev.achievements.filter(a => a.id !== achievement.id) })); }} title="刪除成就" className="p-2 text-sky-200 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"><Trash2 className="w-4 h-4" /></button>
+                          <button onClick={() => { if (confirm(deleteAchievementMessage(achievement))) updateData(prev => ({ ...prev, achievements: prev.achievements.filter(a => a.id !== achievement.id) })); }} title="刪除成就" aria-label="刪除成就" className="p-2 text-sky-200 hover:text-red-400 opacity-0 group-hover:opacity-100 no-hover:opacity-100 no-hover:text-sky-300 touch-target transition-all"><Trash2 className="w-4 h-4" /></button>
                         </div>
                         <div className="space-y-4">
                           <div className="flex items-center gap-3">
@@ -594,7 +643,7 @@ const RewardsView = ({
                                 </div>
                                 <button
                                   onClick={() => { if (confirm('要把這個成就改回還沒領取嗎？之後可以在成就區再領一次。')) updateData(prev => ({ ...prev, achievements: prev.achievements.map(a => a.id === achievement.id ? { ...a, claimed: false, claimedAt: null } : a) })); }}
-                                  className="p-1.5 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-lg transition-all"
+                                  className="p-1.5 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-lg transition-all touch-target"
                                   title="改回未領取"
                                   aria-label="改回未領取"
                                 >
@@ -626,12 +675,12 @@ const RewardsView = ({
 
       {rewardSubTab === 'pending' && (
         <div className="space-y-6 animate-in slide-up">
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-8">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-8 max-md:gap-4">
             {(() => {
               const pendingRewards = data.rewardHistory.filter(h => !h.claimed);
               if (pendingRewards.length === 0) {
                 return (
-                  <div className="col-span-full bg-white/20 border-4 border-dashed border-white/60 rounded-[40px] p-16 flex flex-col items-center justify-center gap-6 min-h-[400px] animate-in fade-in">
+                  <div className="col-span-full bg-white/20 border-4 border-dashed border-white/60 rounded-[40px] max-md:rounded-3xl p-16 max-md:p-8 max-md:min-h-[280px] flex flex-col items-center justify-center gap-6 min-h-[400px] animate-in fade-in">
                     <div className="w-20 h-20 rounded-3xl bg-white/40 backdrop-blur-xl border border-white/60 flex items-center justify-center shadow-xl shadow-sky-100/50 text-sky-200">
                       <Gift className="w-10 h-10" />
                     </div>
@@ -692,7 +741,8 @@ const RewardsView = ({
                       onClick={() => { setRewardToShow({ ...reward, groupIds: group.map(r => r.id), totalInStack: count }); setRewardStage('revealed'); }}
                     >
                       <div className="absolute top-3 left-3 z-20">
-                        <RarityBadge rarity={reward.rarity} size="xs" />
+                        {/* 整張卡片點了是打開獎勵，標籤不另外跳說明 */}
+                        <RarityBadge rarity={reward.rarity} size="xs" hint={false} />
                       </div>
                       
                       {/* 數量標籤 */}
@@ -723,9 +773,9 @@ const RewardsView = ({
       )}
 
       {rewardSubTab === 'history' && (
-        <div className="space-y-8 animate-in slide-up">
-          <div className="bg-white/60 backdrop-blur-md rounded-[40px] p-8 border border-white shadow-xl">
-            <div className="flex items-center gap-3 mb-8">
+        <div className="space-y-8 max-md:space-y-6 animate-in slide-up">
+          <div className="bg-white/60 backdrop-blur-md rounded-[40px] max-md:rounded-3xl p-8 max-md:p-5 border border-white shadow-xl">
+            <div className="flex items-center gap-3 mb-8 max-md:mb-5">
               <div className="p-2 bg-sky-100 rounded-xl text-sky-500"><BarChart3 className="w-5 h-5" /></div>
               <h3 className="text-xl font-black text-sky-900">機率統計</h3>
             </div>
@@ -734,11 +784,11 @@ const RewardsView = ({
               const stats = computeLotteryStats(data.rewardHistory);
               return (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 max-md:gap-3">
                     {stats.rarities.map(({ rarity: r, count, actualPercent, expectedCount, expectedPercent, comparison }) => {
                       const isLucky = comparison === 'higher';
                       return (
-                        <div key={r} className="relative group bg-white/40 backdrop-blur-md rounded-3xl p-5 border border-white/60 shadow-sm transition-all hover:shadow-md hover:-translate-y-2 hover:scale-[1.02]">
+                        <div key={r} className="relative group bg-white/40 backdrop-blur-md rounded-3xl p-5 max-md:p-4 border border-white/60 shadow-sm transition-all hover:shadow-md hover:-translate-y-2 hover:scale-[1.02]">
                           <div className="flex flex-col items-center gap-3">
                             <RarityBadge rarity={r} size="sm" />
                             <div className="text-center">
@@ -783,8 +833,8 @@ const RewardsView = ({
               );
             })()}
           </div>
-          <div className="bg-white/40 backdrop-blur-md rounded-[40px] border border-white shadow-xl overflow-hidden flex flex-col">
-            <div className="p-8 pb-4 flex items-center justify-between">
+          <div className="bg-white/40 backdrop-blur-md rounded-[40px] max-md:rounded-3xl border border-white shadow-xl overflow-hidden flex flex-col">
+            <div className="p-8 pb-4 max-md:p-5 max-md:pb-3 flex items-center justify-between max-md:flex-wrap max-md:gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-sky-100 rounded-xl text-sky-500">
                   <History className="w-5 h-5" />
@@ -794,21 +844,22 @@ const RewardsView = ({
               <button onClick={() => setEditingHistory({ rarity: 'R', prize: { type: 'text', content: '' }, timestamp: new Date().toISOString(), claimed: true })} className="group relative px-6 py-3 bg-sky-500/5 backdrop-blur-md text-sky-600 text-[11px] font-black rounded-2xl transition-all shadow-sm hover:bg-sky-500/10 hover:!translate-y-[-6px] hover:scale-105 active:scale-95 flex items-center gap-2 border border-sky-500/20 overflow-hidden"><div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent -translate-x-full group-hover:animate-shine pointer-events-none" /><span className="relative flex items-center gap-2"><Plus className="w-4 h-4 group-hover:rotate-90 transition-transform duration-500" /> 補登抽卡紀錄</span></button>
             </div>
             {selectedHistoryIds.length > 0 && (
-              <div className="bg-rose-50/80 p-4 flex justify-between items-center border-b border-rose-100 animate-in slide-down">
-                <span className="text-xs font-black text-rose-600 ml-4">已選取 {selectedHistoryIds.length} 筆紀錄</span>
-                <div className="flex gap-2">
+              <div className="bg-rose-50/80 p-4 flex justify-between items-center border-b border-rose-100 animate-in slide-down max-md:flex-wrap max-md:gap-2">
+                <span className="text-xs font-black text-rose-600 ml-4 max-md:ml-1">已選取 {selectedHistoryIds.length} 筆紀錄</span>
+                <div className="flex gap-2 max-md:ml-auto">
                   <button onClick={() => setSelectedHistoryIds([])} className="px-4 py-2 text-[10px] font-black text-rose-400 hover:bg-rose-100 rounded-xl transition-colors">取消選取</button>
                   <button onClick={() => { if (confirm(deleteRewardRecordsMessage(data.rewardHistory.filter(h => selectedHistoryIds.includes(h.id))))) { updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.filter(h => !selectedHistoryIds.includes(h.id)) })); setSelectedHistoryIds([]); } }} className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-black rounded-xl shadow-sm transition-colors flex items-center gap-2"><Trash2 className="w-3.5 h-3.5" /> 刪除選取的紀錄</button>
                 </div>
               </div>
             )}
-            <div className="overflow-x-auto custom-scrollbar">
+            {/* 電腦版（768px 以上）：表格；手機寬度：下面的卡片列表 */}
+            <div className="hidden md:block overflow-x-auto custom-scrollbar">
               <table className="w-full text-left border-separate border-spacing-y-2 px-8">
                 <thead>
                   <tr className="text-sky-400">
                     <th className="px-4 py-2 w-10">
                       <label className="relative flex items-center justify-center cursor-pointer group">
-                        <input type="checkbox" aria-label="選取這一頁的全部紀錄" className="peer sr-only" checked={selectedHistoryIds.length > 0 && selectedHistoryIds.length === data.rewardHistory.slice((rewardHistoryPage - 1) * ITEMS_PER_PAGE, rewardHistoryPage * ITEMS_PER_PAGE).length} onChange={(e) => { if (e.target.checked) { const currentIds = data.rewardHistory.slice((rewardHistoryPage - 1) * ITEMS_PER_PAGE, rewardHistoryPage * ITEMS_PER_PAGE).map(h => h.id); setSelectedHistoryIds(currentIds); } else { setSelectedHistoryIds([]); } }} />
+                        <input type="checkbox" aria-label="選取這一頁的全部紀錄" className="peer sr-only" checked={selectedHistoryIds.length > 0 && selectedHistoryIds.length === pageHistory.length} onChange={(e) => setPageSelected(e.target.checked)} />
                         <div className="w-5 h-5 rounded-lg border-2 border-sky-100 bg-white peer-checked:bg-sky-500 peer-checked:border-sky-500 transition-all duration-200 flex items-center justify-center shadow-sm group-hover:border-sky-300"><CheckCircle2 className="w-3.5 h-3.5 text-white opacity-0 peer-checked:opacity-100 transition-opacity duration-200" /></div>
                       </label>
                     </th>
@@ -820,11 +871,11 @@ const RewardsView = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.rewardHistory.slice((rewardHistoryPage - 1) * ITEMS_PER_PAGE, rewardHistoryPage * ITEMS_PER_PAGE).map(h => (
+                  {pageHistory.map(h => (
                     <tr key={h.id} className={`group/row transition-all duration-300 ${selectedHistoryIds.includes(h.id) ? 'translate-x-1' : ''}`}>
                       <td className={`px-4 py-4 bg-white/50 backdrop-blur-sm rounded-l-3xl border-y border-l transition-all duration-300 group-hover/row:bg-white group-hover/row:shadow-md ${selectedHistoryIds.includes(h.id) ? 'border-sky-200 bg-sky-50/50' : 'border-white'}`}>
                         <label className="relative flex items-center justify-center cursor-pointer group">
-                          <input type="checkbox" aria-label="選取這筆紀錄" className="peer sr-only" checked={selectedHistoryIds.includes(h.id)} onChange={(e) => { if (e.target.checked) { setSelectedHistoryIds(prev => [...prev, h.id]); } else { setSelectedHistoryIds(prev => prev.filter(id => id !== h.id)); } }} />
+                          <input type="checkbox" aria-label="選取這筆紀錄" className="peer sr-only" checked={selectedHistoryIds.includes(h.id)} onChange={(e) => setHistorySelected(h.id, e.target.checked)} />
                           <div className="w-5 h-5 rounded-lg border-2 border-sky-100 bg-white peer-checked:bg-sky-500 peer-checked:border-sky-500 transition-all duration-200 flex items-center justify-center shadow-sm group-hover:border-sky-300"><CheckCircle2 className="w-3.5 h-3.5 text-white opacity-0 peer-checked:opacity-100 transition-opacity duration-200" /></div>
                         </label>
                       </td>
@@ -866,7 +917,7 @@ const RewardsView = ({
                                 <>
                                   <span className="text-xs font-black text-emerald-600">{formatDisplayDate(h.claimedAt)}</span>
                                   <button
-                                    onClick={() => { if (confirm('要把這個獎勵改回「待領取」嗎？')) updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.map(item => item.id === h.id ? { ...item, claimed: false, claimedAt: null } : item) })); }}
+                                    onClick={() => unclaimHistory(h.id)}
                                     className="p-1 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-lg transition-all"
                                     title="改回待領取"
                                     aria-label="改回待領取"
@@ -878,7 +929,7 @@ const RewardsView = ({
                                 <div className="flex items-center gap-2">
                                   <span className="px-2 py-0.5 bg-emerald-50 text-emerald-500 rounded-full text-[8px] font-black border border-emerald-100/50">已領取</span>
                                   <button
-                                    onClick={() => { if (confirm('要把這個獎勵改回「待領取」嗎？')) updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.map(item => item.id === h.id ? { ...item, claimed: false, claimedAt: null } : item) })); }}
+                                    onClick={() => unclaimHistory(h.id)}
                                     className="p-1 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-lg transition-all"
                                     title="改回待領取"
                                     aria-label="改回待領取"
@@ -897,9 +948,10 @@ const RewardsView = ({
                         )}
                       </td>
                       <td className={`px-4 py-4 bg-white/50 backdrop-blur-sm rounded-r-3xl border-y border-r transition-all duration-300 group-hover/row:bg-white group-hover/row:shadow-md ${selectedHistoryIds.includes(h.id) ? 'border-sky-200 bg-sky-50/50' : 'border-white'}`}>
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover/row:opacity-100 transition-all duration-300 translate-x-2 group-hover/row:translate-x-0">
+                        {/* 觸控的平板（768px 以上、沒有滑鼠）：沒辦法「移上去」，按鈕一直顯示 */}
+                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover/row:opacity-100 no-hover:opacity-100 no-hover:translate-x-0 transition-all duration-300 translate-x-2 group-hover/row:translate-x-0">
                           <button onClick={() => setEditingHistory(h)} title="編輯" aria-label="編輯" className="p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all"><Edit3 className="w-4 h-4" /></button>
-                          <button onClick={() => { if (confirm(deleteRewardRecordsMessage([h]))) updateData(prev => ({ ...prev, rewardHistory: prev.rewardHistory.filter(item => item.id !== h.id) })); }} title="刪除" aria-label="刪除" className="p-2 text-sky-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"><Trash2 className="w-4 h-4" /></button>
+                          <button onClick={() => deleteHistory(h)} title="刪除" aria-label="刪除" className="p-2 text-sky-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"><Trash2 className="w-4 h-4" /></button>
                         </div>
                       </td>
                     </tr>
@@ -907,11 +959,73 @@ const RewardsView = ({
                 </tbody>
               </table>
             </div>
+            {/* 手機寬度：表格太寬（一個字一行），改成一筆一張卡片；按鈕都直接顯示 */}
+            <div className="md:hidden px-4 pb-4 space-y-3">
+              {pageHistory.length > 0 && (
+                <label className="flex items-center gap-3 w-fit px-1 py-1 cursor-pointer">
+                  <input type="checkbox" className="sr-only" checked={selectedHistoryIds.length > 0 && selectedHistoryIds.length === pageHistory.length} onChange={(e) => setPageSelected(e.target.checked)} />
+                  <span className={`w-5 h-5 rounded-lg border-2 flex items-center justify-center shadow-sm transition-colors ${selectedHistoryIds.length > 0 && selectedHistoryIds.length === pageHistory.length ? 'bg-sky-500 border-sky-500' : 'bg-white border-sky-200'}`}>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                  </span>
+                  <span className="text-xs font-black text-sky-500">選取這一頁的全部紀錄</span>
+                </label>
+              )}
+              {pageHistory.map(h => {
+                const selected = selectedHistoryIds.includes(h.id);
+                return (
+                  <div key={h.id} className={`p-3 rounded-3xl border backdrop-blur-sm transition-colors ${selected ? 'bg-sky-50/80 border-sky-200' : 'bg-white/60 border-white'}`}>
+                    <div className="flex items-start gap-3">
+                      <label className="shrink-0 self-center flex items-center justify-center w-8 h-12 -ml-1 cursor-pointer">
+                        <input type="checkbox" aria-label="選取這筆紀錄" className="sr-only" checked={selected} onChange={(e) => setHistorySelected(h.id, e.target.checked)} />
+                        <span className={`w-5 h-5 rounded-lg border-2 flex items-center justify-center shadow-sm transition-colors ${selected ? 'bg-sky-500 border-sky-500' : 'bg-white border-sky-200'}`}>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                        </span>
+                      </label>
+                      {h.prize.type === 'image' ? (
+                        <div className="w-12 h-12 rounded-xl bg-black overflow-hidden border border-sky-100 shrink-0 shadow-sm">
+                          <IpcImage src={h.prize.content} className="w-full h-full object-cover" />
+                        </div>
+                      ) : (
+                        <div className="w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center text-sky-400 shrink-0 border border-sky-100">
+                          <Sparkles className="w-5 h-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        {/* 圖片獎品顯示檔名，和上面表格的寫法一樣 */}
+                        <p className="text-sm font-bold text-sky-900 break-words">{h.prize.type === 'image' ? h.prize.content.split('\\').pop() : h.prize.content}</p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <RarityBadge rarity={h.rarity} size="sm" />
+                          <span className="text-xs font-bold text-sky-500">抽到 {formatDisplayDate(h.timestamp)} {formatDisplayTime(h.timestamp)}</span>
+                        </div>
+                        {h.claimed ? (
+                          <p className="text-xs font-bold text-emerald-600">已領取{h.claimedAt ? ` ${formatDisplayDate(h.claimedAt)} ${formatDisplayTime(h.claimedAt)}` : ''}</p>
+                        ) : (
+                          <p className="text-xs font-bold text-gray-400">待領取</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1 mt-2 pt-2 border-t border-sky-100/80">
+                      {h.claimed && (
+                        <button onClick={() => unclaimHistory(h.id)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-sky-500 active:bg-sky-50 transition-colors">
+                          <RotateCw className="w-3.5 h-3.5" /> 改回待領取
+                        </button>
+                      )}
+                      <button onClick={() => setEditingHistory(h)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-sky-600 active:bg-sky-50 transition-colors">
+                        <Edit3 className="w-3.5 h-3.5" /> 編輯
+                      </button>
+                      <button onClick={() => deleteHistory(h)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-rose-500 active:bg-rose-50 transition-colors">
+                        <Trash2 className="w-3.5 h-3.5" /> 刪除
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
             {data.rewardHistory.length > ITEMS_PER_PAGE && (
-              <div className="px-8 py-6 flex justify-between items-center bg-sky-50/30 backdrop-blur-md border-t border-white/60">
+              <div className="px-8 py-6 max-md:px-4 max-md:py-4 flex justify-between items-center max-md:flex-col max-md:gap-3 bg-sky-50/30 backdrop-blur-md border-t border-white/60">
                 <div className="flex items-center gap-2">
                   <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
-                  <span className="text-[10px] font-black text-sky-400 uppercase tracking-widest">
+                  <span className="text-[10px] font-black text-sky-400 uppercase tracking-widest max-md:tracking-wider">
                     {formatPageRange(rewardHistoryPage, data.rewardHistory.length, ITEMS_PER_PAGE)}
                   </span>
                 </div>

@@ -99,8 +99,9 @@ const MultiRewardReveal = ({ results, onClaimAll, onCancel, setLightboxImage }: 
                       }
                     }}
                   >
-                    <div className="absolute top-2 left-2 md:top-4 md:left-4 z-30 scale-75 md:scale-100 origin-top-left">
-                      <RarityBadge rarity={reward.rarity} size="xs" />
+                    {/* 手機寬度：縮到 75% 時字太小，改成 90%；卡片點了是放大圖片，標籤不另外跳說明 */}
+                    <div className="absolute top-2 left-2 md:top-4 md:left-4 z-30 scale-90 md:scale-100 origin-top-left">
+                      <RarityBadge rarity={reward.rarity} size="xs" hint={false} />
                     </div>
                     
                     {reward.prize.type === 'image' ? (
