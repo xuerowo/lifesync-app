@@ -103,7 +103,7 @@ export const ENABLE_CONFIG_CHANGED_TEXT = '雲端設定改過了，請再按一�
 export const ENABLE_MASTER_RUNNING = '正在下載雲端上的舊備份並檢查……';
 export const ENABLE_MASTER_OK = '主密碼正確，打得開雲端上的舊備份。';
 export const ENABLE_MASTER_NO_BACKUP =
-  '雲端上沒有舊備份（以前沒有按過「上傳到雲端」），這一項不用檢查，可以往下做。之後手機要填和這台一樣的主密碼。';
+  '雲端上沒有舊備份（以前沒有按過「上傳到雲端」，或已經用「清掉舊版雲端檔案」刪掉了），這一項不用檢查，可以往下做。之後手機要填和這台一樣的主密碼。';
 export const ENABLE_MASTER_WRONG =
   '主密碼和雲端上舊備份用的不一樣，所以現在不能啟用（每台裝置要用同一個主密碼）。' +
   '請在下面的「資料加密主密碼」改成以前上傳時用的那一個，再按一次「檢查主密碼」。';

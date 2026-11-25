@@ -23,6 +23,12 @@ export function cleanupSizeText(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
+/** 「共 4.0 MB」「共不到 0.1 MB」 */
+const totalText = (bytes: number): string => {
+  const size = cleanupSizeText(bytes);
+  return /^\d/.test(size) ? `共 ${size}` : `共${size}`;
+};
+
 // ── 卡片 ─────────────────────────────────────────────────────────────────────
 
 export const CLEANUP_TITLE = '清掉舊版雲端檔案';
@@ -74,7 +80,7 @@ export const CLEANUP_BLOCKED_HEADING = '現在還不能清：';
 /** 要刪的檔案的總結（一行） */
 export function cleanupSummaryText(summary: CleanupConfirmSummary, blocked: boolean): string {
   const lead = blocked ? '條件都符合之後，會刪掉' : '會刪掉';
-  return `${lead}雲端上 ${summary.count} 個舊版檔案，共 ${cleanupSizeText(summary.totalBytes)}：`;
+  return `${lead}雲端上 ${summary.count} 個舊版檔案，${totalText(summary.totalBytes)}：`;
 }
 
 /** 每一種各幾個（只列有的） */
@@ -105,7 +111,7 @@ export const cleanupKeptMoreText = (more: number): string => `……還有 ${mor
 /** 畫面上的確認（按「確定」之後主程序會再跳一個最後確認的視窗） */
 export function confirmCleanupMessage(summary: CleanupConfirmSummary): string {
   return (
-    `確定要刪掉雲端上這 ${summary.count} 個舊版檔案（共 ${cleanupSizeText(summary.totalBytes)}）嗎？\n\n` +
+    `確定要刪掉雲端上這 ${summary.count} 個舊版檔案（${totalText(summary.totalBytes)}）嗎？\n\n` +
     '・刪掉之後不能復原，LifeSync 也沒辦法把它們找回來。\n' +
     '・之後如果關閉新同步、回到以前「上傳到雲端」的方式，雲端上就沒有舊的整份備份了，關閉後請先按一次「上傳到雲端」。\n' +
     '・新同步的資料（LifeSync 資料夾）不會動。\n\n' +
@@ -175,7 +181,7 @@ export function cleanupErrorText(code: string, error: string): string {
 export function cleanupDialogText(summary: CleanupConfirmSummary): { title: string; message: string; detail: string; buttons: [string, string] } {
   return {
     title: `LifeSync：${CLEANUP_TITLE}`,
-    message: `要刪掉雲端上 ${summary.count} 個舊版檔案（共 ${cleanupSizeText(summary.totalBytes)}）嗎？`,
+    message: `要刪掉雲端上 ${summary.count} 個舊版檔案（${totalText(summary.totalBytes)}）嗎？`,
     detail:
       `${cleanupKindLines(summary).map((line) => `・${line}`).join('\n')}\n\n` +
       '刪掉之後不能復原，LifeSync 也沒辦法把它們找回來。新同步的資料（LifeSync 資料夾）不會動。',

@@ -16,6 +16,7 @@ import {
   cleanupKindLines,
   cleanupResultHeadline,
   cleanupSizeText,
+  cleanupSummaryText,
   cleanupTimeText,
   confirmCleanupMessage,
 } from '../src/domain/legacyCleanupText.ts';
@@ -252,6 +253,7 @@ describe('legacyCleanupText', () => {
     expect(cleanupSizeText(0)).toBe('0 MB');
     expect(cleanupSizeText(1000)).toBe('不到 0.1 MB');
     expect(cleanupSizeText(1.25 * MB)).toBe('1.3 MB');
+    expect(cleanupSummaryText(summarizeCleanupItems([{ kind: 'gallery', size: 10 }]), false)).toBe('會刪掉雲端上 1 個舊版檔案，共不到 0.1 MB：');
   });
 
   it('tooSoon 沒有啟用時間時不寫日期', () => {
