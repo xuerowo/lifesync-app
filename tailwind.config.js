@@ -34,8 +34,9 @@ export default {
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
-  // 手機觸控的「hover 只在有滑鼠時生效」最後才打開（第 3 階段計畫的 WP10），現在先不開
-  // future: { hoverOnlyWhenSupported: true },
+  // hover:、group-hover: 只在有滑鼠時生效（包進 can-hover 同一個 media query，第 3 階段計畫 D1、WP10）。
+  // 手指點過的按鈕不會一直留著「滑鼠移上去」的樣子；靠滑鼠移上去才出現的按鈕，觸控時一律另外用 no-hover: 顯示。
+  future: { hoverOnlyWhenSupported: true },
   theme: {
     extend: {},
   },
