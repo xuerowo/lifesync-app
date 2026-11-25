@@ -1,6 +1,7 @@
 // 新同步的 WebDAV 動作（electron/syncDavHandlers.ts）和畫面那一側的 SyncTransport（src/platform/electronSyncTransport.ts），
 // 真的連本機測試伺服器（scripts/mock-webdav.ts）。重點：
 // - 路徑不在 /LifeSync/ 底下的一律在送出前擋掉（伺服器一個請求都沒收到）；受保護的資料夾不准刪除、複製、搬移、蓋掉
+// - 圖庫（/LifeSync/gallery/）只准刪、搬走 .tmp 暫存檔，COPY/MOVE 進去不准覆蓋（舊圖庫的動作見 syncDavLegacyGallery.test.ts）
 // - 每個結果都帶伺服器的 Date 標頭
 // - 重新導向到外部主機被擋下
 // - 新同步沒開時什麼都不做
@@ -8,7 +9,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parsePropfind, performSyncDav, setupSyncDavHandlers } from '../electron/syncDavHandlers.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
@@ -16,7 +17,14 @@ import { createElectronSyncTransport } from '../src/platform/electronSyncTranspo
 import { SyncTransportError } from '../src/platform/syncTransport.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import type { WebDavErrorCode } from '../src/platform/webdavPlugin.ts';
-import { codeForStatus, isProtectedSyncDavFolder, normalizeSyncDavPath } from '../src/shared/syncDav.ts';
+import {
+  checkGalleryWrite,
+  codeForStatus,
+  isInsideSyncGallery,
+  isProtectedSyncDavFolder,
+  isSyncGalleryTempPath,
+  normalizeSyncDavPath,
+} from '../src/shared/syncDav.ts';
 import type { SyncDavErrorCode, SyncDavRequest, SyncDavResponse } from '../src/shared/syncDav.ts';
 
 // 型別層面確認：Android 外掛的每個錯誤代號，SyncTransport 都有（多出 PATH_NOT_ALLOWED、NEW_SYNC_DISABLED）
@@ -373,16 +381,130 @@ describe('只准 /LifeSync/ 底下：其他路徑在送出前就擋掉', () => {
     await transport.mkcol('/LifeSync/savepoints/');
     await transport.mkcol('/LifeSync/gallery/');
     await transport.put('/LifeSync/savepoints/20261124-153000Z-0123456789ab.auto.lsync', new Uint8Array([1]));
-    await transport.put('/LifeSync/gallery/cat.jpg', new Uint8Array([2]));
+    // 圖庫裡只有暫存檔可以搬走（見下面「圖庫的寫入規則」）
+    await transport.put('/LifeSync/gallery/cat.jpg.e2ee.0123456789ab.tmp', new Uint8Array([2]));
     await transport.mkcol('/LifeSync/sync/scratch/');
     expect((await transport.delete('/LifeSync/savepoints/20261124-153000Z-0123456789ab.auto.lsync')).status).toBe(204);
-    expect((await transport.move('/LifeSync/gallery/cat.jpg', '/LifeSync/gallery/dog.jpg')).status).toBe(201);
+    expect((await transport.move('/LifeSync/gallery/cat.jpg.e2ee.0123456789ab.tmp', '/LifeSync/gallery/cat.jpg.e2ee')).status).toBe(201);
     expect((await transport.delete('/LifeSync/sync/scratch/')).status).toBe(204);
     expect(fs.readdirSync(davFile('LifeSync', 'savepoints'))).toEqual([]);
-    expect(fs.readdirSync(davFile('LifeSync', 'gallery'))).toEqual(['dog.jpg']);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery'))).toEqual(['cat.jpg.e2ee']);
     expect(fs.readdirSync(davFile('LifeSync', 'sync'))).toEqual([]);
     // 舊的 /gallery/ 沒被動過
     expect(fs.readdirSync(davFile('gallery'))).toEqual(['cat.jpg']);
+  });
+});
+
+describe('圖庫的寫入規則（/LifeSync/gallery/ 的正式檔只新增，不刪除、不覆蓋）', () => {
+  const FINAL = '/LifeSync/gallery/cat.jpg.e2ee';
+  const TEMP = '/LifeSync/gallery/dog.jpg.e2ee.0123456789ab.tmp';
+  const PROBE = '/LifeSync/gallery/0123456789ab.probe.tmp';
+
+  it('checkGalleryWrite、isSyncGalleryTempPath、isInsideSyncGallery 的結果', () => {
+    const n = (p: string) => normalizeSyncDavPath(p)!;
+    for (const p of [TEMP, PROBE, '/LifeSync/gallery/x.tmp', '/LifeSync/Gallery/x.tmp', '/LifeSync/GALLERY/a b.e2ee.0123456789ab.tmp']) {
+      expect([p, isSyncGalleryTempPath(n(p))]).toEqual([p, true]);
+    }
+    for (const p of [FINAL, '/LifeSync/gallery/x.tmp/', '/LifeSync/gallery/sub/x.tmp', '/LifeSync/gallery/x.TMP', '/LifeSync/gallery/x.tmp.e2ee',
+      '/LifeSync/sync/x.tmp', '/LifeSync/gallery/', '/LifeSync/gallery']) {
+      expect([p, isSyncGalleryTempPath(n(p))]).toEqual([p, false]);
+    }
+    for (const p of [FINAL, TEMP, '/LifeSync/Gallery/a', '/LifeSync/gallery/sub/', '/LifeSync/gallery/sub/a']) {
+      expect([p, isInsideSyncGallery(n(p))]).toEqual([p, true]);
+    }
+    for (const p of ['/LifeSync/gallery/', '/LifeSync/gallery', '/LifeSync/sync/a', '/LifeSync/galleryX/a', '/LifeSync/sync/gallery/a', '/LifeSync/']) {
+      expect([p, isInsideSyncGallery(n(p))]).toEqual([p, false]);
+    }
+    // 不准的
+    const refused: [Parameters<typeof checkGalleryWrite>[0], string, string | null, boolean][] = [
+      ['delete', FINAL, null, false],
+      ['delete', '/LifeSync/Gallery/cat.jpg.e2ee', null, false],
+      ['delete', '/LifeSync/gallery/sub/', null, false],
+      ['delete', '/LifeSync/gallery/sub/a.tmp', null, false],
+      ['delete', '/LifeSync/gallery/a.tmp/', null, false],
+      ['move', FINAL, '/LifeSync/gallery/other.e2ee', false],
+      ['move', FINAL, '/LifeSync/sync/x', false],
+      ['move', TEMP, FINAL, true],
+      ['copy', '/LifeSync/sync/a', FINAL, true],
+      ['copy', TEMP, '/LifeSync/GALLERY/x.e2ee', true],
+      ['move', '/LifeSync/sync/a', '/LifeSync/gallery/sub/x', true],
+    ];
+    for (const [op, p, d, o] of refused) expect([op, p, d, o, typeof checkGalleryWrite(op, n(p), d && n(d), o)]).toEqual([op, p, d, o, 'string']);
+    // 可以的
+    const allowed: [Parameters<typeof checkGalleryWrite>[0], string, string | null, boolean][] = [
+      ['delete', TEMP, null, false],
+      ['delete', PROBE, null, false],
+      ['move', TEMP, FINAL, false],
+      ['move', PROBE, '/LifeSync/gallery/1123456789ab.probe.tmp', false],
+      ['copy', FINAL, '/LifeSync/gallery/copy.e2ee', false],
+      ['copy', FINAL, '/LifeSync/sync/x', true],
+      ['put', FINAL, null, false],
+      ['mkcol', '/LifeSync/gallery/sub/', null, false],
+      ['get', FINAL, null, false],
+      ['list', '/LifeSync/gallery/', null, false],
+      ['delete', '/LifeSync/sync/a', null, false],
+      ['move', '/LifeSync/sync/a', '/LifeSync/sync/b', true],
+    ];
+    for (const [op, p, d, o] of allowed) expect([op, p, d, o, checkGalleryWrite(op, n(p), d && n(d), o)]).toEqual([op, p, d, o, null]);
+  });
+
+  async function makeGallery() {
+    await transport.mkcol('/LifeSync/');
+    await transport.mkcol('/LifeSync/sync/');
+    await transport.mkcol('/LifeSync/gallery/');
+    await transport.put(FINAL, new Uint8Array([1]));
+    await transport.put(TEMP, new Uint8Array([2]));
+    await transport.put(PROBE, new Uint8Array([3]));
+    await transport.put('/LifeSync/sync/a', new Uint8Array([4]));
+    // 等這 7 個請求記進紀錄，之後清掉紀錄才不會混進晚到的
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(7));
+    requests.length = 0;
+  }
+
+  it('刪正式檔、搬走正式檔、覆蓋到圖庫裡：PATH_NOT_ALLOWED，伺服器沒收到請求，檔案原封不動', async () => {
+    await makeGallery();
+    const calls = [
+      transport.delete(FINAL),
+      transport.delete('/LifeSync/Gallery/cat.jpg.e2ee'),
+      transport.delete('/LifeSync/GALLERY/cat.jpg.e2ee'),
+      transport.delete('/LifeSync/gallery/sub/'),
+      transport.delete('/LifeSync/gallery/sub/a.tmp'),
+      transport.delete(`${TEMP}/`),
+      transport.delete('/LifeSync/gallery/cat.jpg.e2ee.TMP'),
+      transport.move(FINAL, '/LifeSync/gallery/other.e2ee'),
+      transport.move(FINAL, '/LifeSync/sync/x'),
+      transport.move(TEMP, FINAL, { overwrite: true }),
+      transport.copy('/LifeSync/sync/a', FINAL, { overwrite: true }),
+      transport.copy(TEMP, '/LifeSync/Gallery/x.e2ee', { overwrite: true }),
+      transport.move('/LifeSync/sync/a', '/LifeSync/gallery/sub/x', { overwrite: true }),
+    ];
+    for (const call of calls) expect((await errorOf(call)).code).toBe('PATH_NOT_ALLOWED');
+    // IPC 直接送也一樣（畫面傳來的東西不預設正確）
+    for (const request of [
+      { op: 'delete', path: FINAL, connection },
+      { op: 'copy', path: '/LifeSync/sync/a', destination: FINAL, overwrite: true, connection },
+    ]) {
+      const result = await performSyncDav(request, enabled);
+      expect(result.ok ? null : result.error.code).toBe('PATH_NOT_ALLOWED');
+    }
+    expect(requests).toEqual([]);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery')).sort()).toEqual([
+      '0123456789ab.probe.tmp', 'cat.jpg.e2ee', 'dog.jpg.e2ee.0123456789ab.tmp',
+    ]);
+    expect(fs.readFileSync(davFile('LifeSync', 'gallery', 'cat.jpg.e2ee'))).toEqual(Buffer.from([1]));
+  });
+
+  it('暫存檔可以刪、可以 MOVE 成正式檔（不覆蓋）；正式檔可以當 COPY 的來源；上傳照常', async () => {
+    await makeGallery();
+    // 正式檔已存在：MOVE 不覆蓋 → PRECONDITION_FAILED（伺服器有收到），正式檔不變
+    expect((await errorOf(transport.move(TEMP, FINAL))).code).toBe('PRECONDITION_FAILED');
+    expect(fs.readFileSync(davFile('LifeSync', 'gallery', 'cat.jpg.e2ee'))).toEqual(Buffer.from([1]));
+    expect((await transport.move(TEMP, '/LifeSync/gallery/dog.jpg.e2ee')).status).toBe(201);
+    expect((await transport.delete(PROBE)).status).toBe(204);
+    expect((await transport.copy(FINAL, '/LifeSync/gallery/copy.e2ee')).status).toBe(201);
+    expect((await transport.copy(FINAL, '/LifeSync/sync/a', { overwrite: true })).status).toBe(204);
+    expect((await transport.put('/LifeSync/gallery/new.e2ee', new Uint8Array([5]))).bytes).toBe(1);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery')).sort()).toEqual(['cat.jpg.e2ee', 'copy.e2ee', 'dog.jpg.e2ee', 'new.e2ee']);
   });
 });
 

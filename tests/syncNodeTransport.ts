@@ -6,6 +6,7 @@ import { performSyncDav } from '../electron/syncDavHandlers.ts';
 import { createElectronSyncTransport } from '../src/platform/electronSyncTransport.ts';
 import { SyncTransportError } from '../src/platform/syncTransport.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
+import { isLegacyGalleryOp, LEGACY_GALLERY_DAV_OP, LEGACY_GALLERY_DIR } from '../src/shared/syncDav.ts';
 import type { SyncDavConnection, SyncDavOp, SyncDavRequest, SyncDavResponse } from '../src/shared/syncDav.ts';
 
 export interface NodeSyncTransport extends SyncTransport {
@@ -26,13 +27,16 @@ export function createNodeSyncTransport(connection: SyncDavConnection): NodeSync
   const state = { offline: false };
   const invoker = {
     async syncDav(request: SyncDavRequest): Promise<SyncDavResponse> {
-      counts[request.op] += 1;
+      // 舊圖庫的動作照實際送出的 WebDAV 動作記，路徑記 /gallery/…（「只碰 /LifeSync/」的檢查才抓得到）
+      const op = isLegacyGalleryOp(request.op) ? LEGACY_GALLERY_DAV_OP[request.op] : request.op;
+      const path = 'path' in request ? request.path : request.op === 'legacyGalleryList' ? LEGACY_GALLERY_DIR : LEGACY_GALLERY_DIR + request.name;
+      counts[op] += 1;
       if (state.offline) {
-        log.push({ op: request.op, path: request.path, ok: false, code: 'NETWORK' });
+        log.push({ op, path, ok: false, code: 'NETWORK' });
         return { ok: false, error: { code: 'NETWORK', message: 'offline (test)', status: null, serverDate: null, serverTime: null } };
       }
       const response = await performSyncDav(request, { enabled: true, mode: 'loopback-only', timeoutMs: 20_000 });
-      log.push({ op: request.op, path: request.path, ok: response.ok, ...(response.ok ? {} : { code: response.error.code }) });
+      log.push({ op, path, ok: response.ok, ...(response.ok ? {} : { code: response.error.code }) });
       return response;
     },
   };

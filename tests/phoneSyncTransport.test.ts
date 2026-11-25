@@ -2,6 +2,7 @@
 // 外掛用 tests/fakeWebDavPlugin.ts（在 Node 裡照 Kotlin 外掛的規則，真的連本機假雲端 scripts/mock-webdav.ts，連接埠由系統挑）。
 // 重點：
 // - 路徑不在 /LifeSync/ 底下、或要動受保護的資料夾時，外掛一次都沒被呼叫（伺服器也沒收到請求）
+// - 圖庫（/LifeSync/gallery/）只准刪、搬走 .tmp 暫存檔，COPY/MOVE 進去不准覆蓋（同電腦版）
 // - 外掛只認完整網址：網址本身有路徑（Koofr 的 /dav/Koofr）時，送出的網址和列出來的路徑都對
 // - 下載、上傳經過 base64 位元組不變；下載上限預設 8 MB、最多 32 MB；COPY/MOVE 一律明確送 overwrite
 // - 外掛的錯誤轉成 SyncTransportError（code、status、serverDate、serverTime）
@@ -10,7 +11,7 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeWebDavPlugin } from './fakeWebDavPlugin.ts';
 import type { FakeWebDavPlugin } from './fakeWebDavPlugin.ts';
 import { performSyncDav } from '../electron/syncDavHandlers.ts';
@@ -410,14 +411,77 @@ describe('只准 /LifeSync/ 底下：其他路徑在交給外掛前就擋掉', (
     await transport.mkcol('/LifeSync/savepoints/');
     await transport.mkcol('/LifeSync/gallery/');
     await transport.put('/LifeSync/savepoints/20261124-153000Z-0123456789ab.auto.lsync', new Uint8Array([1]));
-    await transport.put('/LifeSync/gallery/cat.jpg', new Uint8Array([2]));
+    // 圖庫裡只有暫存檔可以搬走（見下面「圖庫的寫入規則」）
+    await transport.put('/LifeSync/gallery/cat.jpg.e2ee.0123456789ab.tmp', new Uint8Array([2]));
     await transport.mkcol('/LifeSync/sync/scratch/');
     expect((await transport.delete('/LifeSync/savepoints/20261124-153000Z-0123456789ab.auto.lsync')).status).toBe(204);
-    expect((await transport.move('/LifeSync/gallery/cat.jpg', '/LifeSync/gallery/dog.jpg')).status).toBe(201);
+    expect((await transport.move('/LifeSync/gallery/cat.jpg.e2ee.0123456789ab.tmp', '/LifeSync/gallery/cat.jpg.e2ee')).status).toBe(201);
     expect((await transport.delete('/LifeSync/sync/scratch/')).status).toBe(204);
     expect(fs.readdirSync(davFile('LifeSync', 'savepoints'))).toEqual([]);
-    expect(fs.readdirSync(davFile('LifeSync', 'gallery'))).toEqual(['dog.jpg']);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery'))).toEqual(['cat.jpg.e2ee']);
     expect(fs.readdirSync(davFile('gallery'))).toEqual(['cat.jpg']);
+  });
+});
+
+describe('圖庫的寫入規則（同電腦版：/LifeSync/gallery/ 的正式檔只新增，不刪除、不覆蓋）', () => {
+  const FINAL = '/LifeSync/gallery/cat.jpg.e2ee';
+  const TEMP = '/LifeSync/gallery/dog.jpg.e2ee.0123456789ab.tmp';
+  const PROBE = '/LifeSync/gallery/0123456789ab.probe.tmp';
+
+  async function makeGallery() {
+    await transport.mkcol('/LifeSync/');
+    await transport.mkcol('/LifeSync/sync/');
+    await transport.mkcol('/LifeSync/gallery/');
+    await transport.put(FINAL, new Uint8Array([1]));
+    await transport.put(TEMP, new Uint8Array([2]));
+    await transport.put(PROBE, new Uint8Array([3]));
+    await transport.put('/LifeSync/sync/a', new Uint8Array([4]));
+    // 等這 7 個請求記進紀錄，之後清掉紀錄才不會混進晚到的
+    await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(7));
+    requests.length = 0;
+    plugin.calls.length = 0;
+  }
+
+  it('刪正式檔、搬走正式檔、覆蓋到圖庫裡：PATH_NOT_ALLOWED，外掛沒被呼叫，檔案原封不動', async () => {
+    await makeGallery();
+    const calls = [
+      transport.delete(FINAL),
+      transport.delete('/LifeSync/Gallery/cat.jpg.e2ee'),
+      transport.delete('/LifeSync/GALLERY/cat.jpg.e2ee'),
+      transport.delete('/LifeSync/gallery/sub/'),
+      transport.delete('/LifeSync/gallery/sub/a.tmp'),
+      transport.delete(`${TEMP}/`),
+      transport.delete('/LifeSync/gallery/cat.jpg.e2ee.TMP'),
+      transport.move(FINAL, '/LifeSync/gallery/other.e2ee'),
+      transport.move(FINAL, '/LifeSync/sync/x'),
+      transport.move(TEMP, FINAL, { overwrite: true }),
+      transport.copy('/LifeSync/sync/a', FINAL, { overwrite: true }),
+      transport.copy(TEMP, '/LifeSync/Gallery/x.e2ee', { overwrite: true }),
+      transport.move('/LifeSync/sync/a', '/LifeSync/gallery/sub/x', { overwrite: true }),
+    ];
+    for (const call of calls) expect((await errorOf(call)).code).toBe('PATH_NOT_ALLOWED');
+    expect(plugin.calls).toEqual([]);
+    expect(requests).toEqual([]);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery')).sort()).toEqual([
+      '0123456789ab.probe.tmp', 'cat.jpg.e2ee', 'dog.jpg.e2ee.0123456789ab.tmp',
+    ]);
+    expect(fs.readFileSync(davFile('LifeSync', 'gallery', 'cat.jpg.e2ee'))).toEqual(Buffer.from([1]));
+  });
+
+  it('暫存檔可以刪、可以 MOVE 成正式檔（不覆蓋）；正式檔可以當 COPY 的來源；上傳照常', async () => {
+    await makeGallery();
+    expect((await errorOf(transport.move(TEMP, FINAL))).code).toBe('PRECONDITION_FAILED');
+    expect(fs.readFileSync(davFile('LifeSync', 'gallery', 'cat.jpg.e2ee'))).toEqual(Buffer.from([1]));
+    expect((await transport.move(TEMP, '/LifeSync/gallery/dog.jpg.e2ee')).status).toBe(201);
+    expect((await transport.delete(PROBE)).status).toBe(204);
+    expect((await transport.copy(FINAL, '/LifeSync/gallery/copy.e2ee')).status).toBe(201);
+    expect((await transport.copy(FINAL, '/LifeSync/sync/a', { overwrite: true })).status).toBe(204);
+    expect((await transport.put('/LifeSync/gallery/new.e2ee', new Uint8Array([5]))).bytes).toBe(1);
+    expect(fs.readdirSync(davFile('LifeSync', 'gallery')).sort()).toEqual(['cat.jpg.e2ee', 'copy.e2ee', 'dog.jpg.e2ee', 'new.e2ee']);
+  });
+
+  it('手機版沒有讀舊圖庫的動作', () => {
+    expect(transport.legacyGallery).toBeUndefined();
   });
 });
 
