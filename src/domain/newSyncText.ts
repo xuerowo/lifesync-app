@@ -187,8 +187,17 @@ export function describeSyncOutcome(
       if (device === 'phoneTest') return { tone: 'warning', text: `${PHONE_OFFLINE_TEXT}${PHONE_TEST_CLOUD_NOTE}` };
       if (device === 'phoneUser') return { tone: 'warning', text: PHONE_OFFLINE_TEXT };
       return { tone: 'warning', text: '連不上雲端，等連得上時會再同步。這台的修改都有存在電腦裡。' };
-    default:
-      return { tone: 'error', text: `同步時發生錯誤，等一下會再試。（技術細節：${outcome.step}／${outcome.code}：${outcome.message}）` };
+    default: {
+      const detail = `（技術細節：${outcome.step}／${outcome.code}：${outcome.message}）`;
+      // 帳號密碼不對：再試幾次也不會好，要用戶自己去改，所以不說「等一下會再試」
+      if (outcome.code === 'AUTH_FAILED') {
+        return {
+          tone: 'error',
+          text: `雲端不讓這個帳號登入：使用者名稱或應用程式密碼不對（應用程式密碼不是你的登入密碼）。請在「雲端設定」重新填一次，修好之前不會同步。${detail}`,
+        };
+      }
+      return { tone: 'error', text: `同步時發生錯誤，等一下會再試。${detail}` };
+    }
   }
 }
 

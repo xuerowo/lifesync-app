@@ -1,9 +1,10 @@
 // Android 的專注計時鬧鐘外掛（android/app/src/main/java/com/lifesync/app/alarm/PomodoroAlarmPlugin.kt）的型別。
 // 做法見手機同步設計第 9 節：
 // - 用系統的準時鬧鐘（AlarmManager.setAlarmClock）排在絕對時間：關螢幕、打瞌睡模式、App 被滑掉或在背景被系統關掉都照響；
-//   不用前景服務（讓 App 常駐的機制）。
-// - 計時中通知列有一則系統自己倒數的通知；時間到發一則鬧鐘通知，鈴聲和震動一直重複，
-//   直到按通知上的「停止鈴聲」、滑掉它、點它打開 App，或呼叫 stopRinging／cancel。
+//   計時中不用前景服務（讓 App 常駐的機制）。
+// - 計時中通知列有一則系統自己倒數的通知。時間到由響鈴服務（短暫的前景服務，RingingService.kt）用鬧鐘音量
+//   一直響、一直震動，螢幕關著時亮起來顯示「停止鈴聲」畫面；直到按通知或那個畫面上的「停止鈴聲」、滑掉通知、
+//   點通知打開 App、呼叫 stopRinging／cancel，或響滿 60 分鐘自動停。服務起不來時改用舊的一直重複的鈴聲通知。
 // - 同一時間只有一個鬧鐘；排新的會取代舊的。
 // - App 每次打開時（和每次 getState），外掛檢查排著的鬧鐘後來怎麼了：重開機、強制停止都會清掉 App 的鬧鐘；
 //   時間過了卻一直沒送到（被手機的背景限制擋下）也算沒響。打開時的結果在 getState() 的 launches[0]，
@@ -68,7 +69,15 @@ export interface ScheduleResult {
 }
 
 /** 怎麼停掉鈴聲的：通知上的按鈕、滑掉通知、點通知打開 App、App 呼叫 stopRinging／cancel／排新的 */
-export type RingStoppedBy = 'notification_button' | 'notification_swipe' | 'notification_tap' | 'app';
+export type RingStoppedBy =
+  | 'notification_button'
+  | 'notification_swipe'
+  | 'notification_tap'
+  | 'app'
+  /** 鎖定畫面上的全螢幕畫面的「停止鈴聲」或「打開 LifeSync」 */
+  | 'fullscreen_button'
+  /** 響滿 60 分鐘自動停 */
+  | 'safety_limit';
 
 /**
  * 打開 App（或 getState）時判斷的鬧鐘狀態。NOT_DELIVERED：時間過了一分鐘以上，鬧鐘也還在，但一直沒收到觸發
@@ -91,7 +100,7 @@ export interface AlarmExitInfo {
   processName?: string;
 }
 
-/** 一次排鬧鐘的紀錄（新的在前，最多 30 筆） */
+/** 一次排鬧鐘的紀錄（新的在前，最多 50 筆） */
 export interface AlarmRun {
   runId: string;
   kind?: string;
@@ -108,8 +117,16 @@ export interface AlarmRun {
   notificationShown?: boolean;
   /** 響的時候整個 App 的通知有沒有開 */
   notificationsEnabled?: boolean;
-  /** 響的時候鈴聲頻道的重要性（3 以上才會出聲） */
+  /** 響的時候備用鈴聲頻道的重要性（3 以上才會出聲）；只有改用備用通知（ringingMode = notification）時才記 */
   alarmChannelImportance?: number;
+  /** 怎麼響的：service = 響鈴服務；notification = 服務起不來，改用備用的一直重複的鈴聲通知 */
+  ringingMode?: 'service' | 'notification';
+  /** 響鈴服務用的前景服務類型 */
+  ringingFgsType?: 'SYSTEM_EXEMPTED' | 'MEDIA_PLAYBACK' | 'NONE';
+  /** 改用備用通知的原因（start_not_allowed = 系統不讓 App 從背景開前景服務） */
+  ringingFallbackReason?: string;
+  /** 響的時候「專注計時時間到」頻道的重要性（4 = 會跳出來） */
+  ringChannelImportance?: number;
   ringStoppedAtMs?: number;
   ringStoppedBy?: RingStoppedBy;
   /** App 取消（cancel）或被新的鬧鐘取代（replaced） */
@@ -126,7 +143,7 @@ export interface AlarmRun {
   lostExit?: AlarmExitInfo;
 }
 
-/** App 打開時的檢查（新的在前，最多 30 筆） */
+/** App 打開時的檢查（新的在前，最多 50 筆） */
 export interface AlarmLaunch {
   atMs: number;
   /** 打開時自己的鬧鐘還在不在 */
@@ -156,7 +173,7 @@ export interface PomodoroAlarmState {
   alarmPending: boolean;
   /** 系統的「下一個鬧鐘」是我們的（別的 App 有更早的鬧鐘時是 false） */
   nextAlarmClockIsOurs: boolean;
-  /** 鈴聲通知還在（還在響） */
+  /** 還在響（響鈴服務在響，或備用的鈴聲通知還在） */
   ringing: boolean;
   countdownShowing: boolean;
   lastSeenMs?: number;

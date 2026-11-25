@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
+  applyAppStopPause,
+  applyLastTickRule,
+  lastTickMsOf,
   insertChronologically,
   isPausedByAppClose,
   lastEventMs,
@@ -13,6 +16,7 @@ import { calculatePomodoroStats, pomodoroWorkSeconds } from '../src/utils/index.
 import { focusTicketsFor, nextBreakInfo, shouldHandleTimeout } from '../src/domain/pomodoro.ts'
 import type { PomodoroStatus } from '../src/domain/pomodoro.ts'
 import type { PomodoroEvent, PomodoroEventType } from '../src/types/data.ts'
+import { pomodoroStorageCases, storageOf } from './pomodoroStorageCases.ts'
 
 const BASE = Date.UTC(2026, 10, 20, 9, 0, 0)
 const MIN = 60 * 1000
@@ -407,5 +411,74 @@ describe('loadPomodoroState：升級前存的這一輪任務換成新的維度�
     const tasks = [{ id: 'a', title: 'A', indicatorId: 'learning' }, { id: 'b', indicatorId: 'health' }]
     const s = loadPomodoroState(fakeStorage({ pomodoroSessionTasks: JSON.stringify(tasks) }), 0)
     expect(s.sessionTasks).toEqual([{ id: 'a', title: 'A', indicatorId: 'growth' }, { id: 'b', indicatorId: 'health' }])
+  })
+})
+
+describe('loadPomodoroState：電腦版的結果和改寫前錄下來的一模一樣', () => {
+  // 改寫 loadPomodoroState（加上 closeRule 選項、把補暫停的程式移到 applyAppStopPause）之前，
+  // 先用這 400 筆亂數產生的存檔錄下結果；之後不管怎麼改，電腦版的結果都要和錄下來的一樣
+  it('400 筆存檔（含壞掉的值、舊版欄位、關閉很久、重新整理）', async () => {
+    const outputs = pomodoroStorageCases(400).map(({ values, nowMs }) => loadPomodoroState(storageOf(values), nowMs))
+    // 一行一筆，改壞時看得出是哪幾筆不一樣
+    await expect(outputs.map(o => JSON.stringify(o)).join('\n') + '\n').toMatchFileSnapshot('./__snapshots__/loadPomodoroState-lastTick.jsonl')
+  })
+})
+
+describe('loadPomodoroState 的 closeRule：手機版先不補暫停', () => {
+  const closedRunning = {
+    pomodoroStatus: 'focus',
+    pomodoroSettings: JSON.stringify(settings),
+    pomodoroIsPaused: 'false',
+    pomodoroTimeline: JSON.stringify(tl(['focus_start', 0])),
+    pomodoroSessionStartTime: at(0),
+    pomodoroPhaseLength: '1500',
+    lastPomodoroTick: String(ms(10)),
+  }
+
+  it('沒給選項和給 lastTick 一樣（電腦版）', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(70))
+    expect(loadPomodoroState(fakeStorage(closedRunning), ms(70), { closeRule: 'lastTick' })).toEqual(s)
+    expect(loadPomodoroState(fakeStorage(closedRunning), ms(70), {})).toEqual(s)
+    expect(s.isPaused).toBe(true)
+  })
+
+  it('native：關了很久也不補暫停，照樣計時（交給 decideStartup 決定）', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(70), { closeRule: 'native' })
+    expect(s.isPaused).toBe(false)
+    expect(s.closedGap).toBeNull()
+    expect(s.timeline).toEqual(tl(['focus_start', 0]))
+    expect(isPausedByAppClose(s.timeline, s.isPaused)).toBe(false)
+  })
+
+  it('native 讀出來的再套上電腦版規則，就和電腦版一模一樣（400 筆存檔）', () => {
+    for (const { values, nowMs } of pomodoroStorageCases(400)) {
+      const native = loadPomodoroState(storageOf(values), nowMs, { closeRule: 'native' })
+      const desktop = loadPomodoroState(storageOf(values), nowMs)
+      expect(applyLastTickRule(native, lastTickMsOf(values.lastPomodoroTick ?? null), nowMs)).toEqual(desktop)
+      // 除了補上的暫停，其他欄位都一樣
+      expect({ ...native, timeline: null, isPaused: null, closedGap: null }).toEqual({ ...desktop, timeline: null, isPaused: null, closedGap: null })
+    }
+  })
+
+  it('applyLastTickRule：不用補時原樣回傳同一個物件', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(10) + 1000, { closeRule: 'native' })
+    expect(applyLastTickRule(s, ms(10), ms(10) + 1000)).toBe(s)
+    expect(applyLastTickRule(s, null, ms(500))).toBe(s)
+  })
+
+  it('applyAppStopPause：停止時間比最後一個事件早時，從最後一個事件開始暫停', () => {
+    const s = loadPomodoroState(fakeStorage({ ...closedRunning, pomodoroTimeline: JSON.stringify(tl(['focus_start', 0], ['task_complete', 8])) }), ms(20), { closeRule: 'native' })
+    const paused = applyAppStopPause(s, ms(5), ms(20))
+    expect(paused.timeline.at(-1)).toEqual({ type: 'pause_start', time: at(8), reason: 'app_closed' })
+    expect(paused.closedGap).toEqual({ fromMs: ms(8), toMs: ms(20) })
+    expect(paused.isPaused).toBe(true)
+    expect(s.timeline).toHaveLength(2)
+  })
+
+  it('lastTickMsOf：看不懂的值是 null', () => {
+    expect(lastTickMsOf(String(ms(3)))).toBe(ms(3))
+    expect(lastTickMsOf(null)).toBeNull()
+    expect(lastTickMsOf('')).toBeNull()
+    expect(lastTickMsOf('xyz')).toBeNull()
   })
 })

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 時間到的全螢幕畫面（alarm/AlarmRingingActivity.kt、layout/activity_alarm_ringing.xml）用的文字、顏色和主題。
+     放在自己的檔案裡，不動 styles.xml（那是 Capacitor 的設定）。 -->
+<resources>
+    <string name="alarm_ringing_default_title">時間到了</string>
+    <string name="alarm_ringing_stop">停止鈴聲</string>
+    <string name="alarm_ringing_open">打開 LifeSync</string>
+
+    <color name="alarm_ringing_background">#FF1E1B2E</color>
+    <color name="alarm_ringing_text">#FFFFFFFF</color>
+    <color name="alarm_ringing_subtext">#FFD6D3E6</color>
+    <color name="alarm_ringing_stop">#FFE5484D</color>
+    <color name="alarm_ringing_open">#FF4A4560</color>
+
+    <!-- 深色、沒有標題列；狀態列和導覽列和背景同色 -->
+    <style name="AlarmRingingTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/alarm_ringing_background</item>
+        <item name="android:statusBarColor">@color/alarm_ringing_background</item>
+        <item name="android:navigationBarColor">@color/alarm_ringing_background</item>
+    </style>
+</resources>

@@ -1,7 +1,8 @@
 // 電腦版的 SyncTransport：每個動作經過 IPC sync-dav 交給主程序（electron/syncDavHandlers.ts），
-// 主程序檢查路徑（只准 /LifeSync/ 底下）和連線對象後才送出。失敗時丟 SyncTransportError。
+// 主程序檢查路徑（只准 /LifeSync/ 底下、圖庫的寫入規則）和連線對象後才送出。失敗時丟 SyncTransportError。
 // 新同步沒開時主程序回 NEW_SYNC_DISABLED，什麼都不做。
-import type { SyncDavConnection, SyncDavOp, SyncDavRequest, SyncDavResponse, SyncDavResults } from '../shared/syncDav.ts';
+// legacyGallery：讀舊圖庫（/gallery/）的三個只讀動作，也經過同一個 IPC，規則一樣由主程序檢查。
+import type { SyncDavConnection, SyncDavRequest, SyncDavRequestOp, SyncDavResponse, SyncDavResults } from '../shared/syncDav.ts';
 import { SyncTransportError } from './syncTransport.ts';
 import type { SyncTransport } from './syncTransport.ts';
 
@@ -16,7 +17,7 @@ const badResponse = () =>
 
 export function createElectronSyncTransport(connection: SyncDavConnection, api: SyncDavInvoker | undefined = window.electronAPI): SyncTransport {
   if (!api) throw new Error('electronAPI is not available (not running in Electron)');
-  const call = async <Op extends SyncDavOp>(request: SyncDavRequest & { op: Op }): Promise<SyncDavResults[Op]> => {
+  const call = async <Op extends SyncDavRequestOp>(request: SyncDavRequest & { op: Op }): Promise<SyncDavResults[Op]> => {
     const response = (await api.syncDav(request)) as SyncDavResponse<Op> | null | undefined;
     if (!response || typeof response !== 'object') throw badResponse();
     if (response.ok === false) throw new SyncTransportError(response.error);
@@ -33,5 +34,11 @@ export function createElectronSyncTransport(connection: SyncDavConnection, api: 
     copy: (path, destination, options) => call({ connection, op: 'copy', path, destination, overwrite: options?.overwrite === true }),
     move: (path, destination, options) => call({ connection, op: 'move', path, destination, overwrite: options?.overwrite === true }),
     delete: (path) => call({ connection, op: 'delete', path }),
+    legacyGallery: {
+      list: () => call({ connection, op: 'legacyGalleryList' }),
+      get: (name, options) =>
+        call({ connection, op: 'legacyGalleryGet', name, ...(options?.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}) }),
+      copyTo: (name, destCloudName) => call({ connection, op: 'legacyGalleryCopyTo', name, destCloudName }),
+    },
   };
 }

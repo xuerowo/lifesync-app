@@ -164,6 +164,20 @@ describe('白話文字', () => {
     expect(describeSyncOutcome({ status: 'blocked', reason: 'wrongPassword', ...base } as unknown as SyncOutcome).tone).toBe('warning');
   });
 
+  it('帳號密碼不對（AUTH_FAILED）時說要去雲端設定改，不說「等一下會再試」', () => {
+    const outcome = { status: 'error', step: 'list', code: 'AUTH_FAILED', message: '401', notices: [], stats: {} } as unknown as SyncOutcome;
+    for (const device of ['sandbox', 'phoneTest', 'phoneUser'] as const) {
+      const result = describeSyncOutcome(outcome, { device });
+      expect(result.tone).toBe('error');
+      expect(result.text).toContain('使用者名稱或應用程式密碼不對');
+      expect(result.text).toContain('「雲端設定」');
+      expect(result.text).not.toContain('等一下會再試');
+      expect(result.text).toContain('技術細節：list／AUTH_FAILED：401');
+    }
+    const other = { ...outcome, code: 'SERVER_ERROR' } as unknown as SyncOutcome;
+    expect(describeSyncOutcome(other).text).toContain('同步時發生錯誤，等一下會再試。');
+  });
+
   it('一般同步成功時說這次實際做了什麼（看 changed 和 stats.uploaded）', () => {
     const synced = (changed: boolean, stats: Partial<SyncStats>) =>
       describeSyncOutcome({ status: 'synced', changed, notices: [], stats: { uploaded: false, savepointsUploaded: 0, ...stats } } as unknown as SyncOutcome).text;

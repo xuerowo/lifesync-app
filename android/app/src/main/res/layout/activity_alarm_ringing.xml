@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 時間到時在鎖定畫面上顯示的全螢幕畫面（alarm/AlarmRingingActivity.kt）。
+     字和按鈕都做得很大，剛醒來、沒戴眼鏡也按得到。
+     外層讓出狀態列、導覽列的位置（fitsSystemWindows 會蓋掉自己的 padding，所以留白放在裡面那層）。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp">
+
+        <TextView
+            android:id="@+id/alarm_ringing_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="@string/alarm_ringing_default_title"
+            android:textColor="@color/alarm_ringing_text"
+            android:textSize="34sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/alarm_ringing_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:textColor="@color/alarm_ringing_subtext"
+            android:textSize="20sp" />
+
+        <Button
+            android:id="@+id/alarm_ringing_stop"
+            android:layout_width="match_parent"
+            android:layout_height="96dp"
+            android:layout_marginTop="64dp"
+            android:backgroundTint="@color/alarm_ringing_stop"
+            android:text="@string/alarm_ringing_stop"
+            android:textAllCaps="false"
+            android:textColor="@color/alarm_ringing_text"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/alarm_ringing_open"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="@color/alarm_ringing_open"
+            android:text="@string/alarm_ringing_open"
+            android:textAllCaps="false"
+            android:textColor="@color/alarm_ringing_text"
+            android:textSize="20sp" />
+
+    </LinearLayout>
+
+</FrameLayout>

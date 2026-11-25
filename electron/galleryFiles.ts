@@ -5,6 +5,7 @@ import type { Stats } from 'fs';
 import crypto from 'crypto';
 import type { GalleryError } from '../src/types/electronApi.ts';
 import { nodeError } from './nodeError.ts';
+import { contentHashName, isSafeGalleryName, normalizeImageExtension } from '../src/shared/galleryNames.ts';
 
 /** 雲端加密檔的副檔名 */
 export const ENCRYPTED_EXT = '.e2ee';
@@ -245,6 +246,113 @@ export async function copyImageIntoGallery(
     }
   }
   throw new Error(`圖庫裡同名的檔案太多，無法加入 ${baseName}`);
+}
+
+// ── 新同步用：不覆蓋地放進圖庫（第 5 階段計畫 D3、D4、D11、D14）─────────────
+
+/**
+ * 圖庫裡的暫存檔名：'.<用途>-<16 碼亂數>.download.tmp'。
+ * 一律以 DOWNLOAD_TMP_EXT 結尾，所以舊的上傳圖庫（cloudManager.ts）、isSafeGalleryName、新同步的清單都會略過它；
+ * 名字很短，和原檔名無關，不會因為原檔名太長而超過路徑長度。
+ */
+export function galleryTempName(purpose: 'import' | 'download'): string {
+  return `.${purpose}-${crypto.randomBytes(8).toString('hex')}${DOWNLOAD_TMP_EXT}`;
+}
+
+// 不支援硬連結的磁碟（FAT、部分網路磁碟）會回這些；這時改用「已存在就失敗」的複製
+const NO_HARD_LINK_CODES = new Set(['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV', 'EINVAL', 'EISDIR', 'EMLINK']);
+
+/**
+ * 把寫好的暫存檔放到正式檔名，正式檔已經存在就不放（絕不覆蓋），回傳 false。
+ * 先試硬連結（一步到位，當機也不會留下寫一半的正式檔）；磁碟不支援時改用 copyFile(..., COPYFILE_EXCL)。
+ * 不管成功與否都不刪暫存檔，由呼叫端在 finally 刪。
+ */
+export async function placeFileExclusive(tempPath: string, finalPath: string): Promise<boolean> {
+  try {
+    await fs.link(tempPath, finalPath);
+    return true;
+  } catch (error) {
+    const code = nodeError(error).code ?? '';
+    if (code === 'EEXIST') return false;
+    if (!NO_HARD_LINK_CODES.has(code)) throw error;
+  }
+  try {
+    await fs.copyFile(tempPath, finalPath, fsConstants.COPYFILE_EXCL);
+    return true;
+  } catch (error) {
+    if (nodeError(error).code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+/** 把檔案內容確實寫到磁碟上（放到正式檔名之前做，斷電也不會留下空的正式檔） */
+async function fsyncFile(filePath: string): Promise<void> {
+  const handle = await fs.open(filePath, 'r+');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * 新同步打開時把一張圖片放進圖庫（D4、D14）：檔名用內容雜湊 '<整理過的原檔名>-<SHA-256 前 16 碼><小寫副檔名>'
+ * （src/shared/galleryNames.ts 的 contentHashName），所以同一張圖不管從哪台加，名字都一樣。
+ *
+ * 1. 先把原圖複製成圖庫裡的暫存檔，雜湊算的是暫存檔（真的會放進圖庫的內容；複製途中原圖被改也不會對不上）
+ * 2. 圖庫裡已經有同名檔案而且大小一樣：沿用（reused: true），暫存檔刪掉
+ * 3. 同名但大小不一樣（幾乎不可能，除非那個檔壞了）：不覆蓋，丟出 code 為 NAME_CONFLICT 的錯誤
+ * 4. 沒有：放到正式檔名（placeFileExclusive，絕不覆蓋）
+ *
+ * 新同步沒打開時照舊用 copyImageIntoGallery（保留原檔名），這個函式不改它。
+ * 副檔名不是圖片的一律拒絕，丟出 code 為 NOT_IMAGE 的錯誤（同 copyImageIntoGallery）。
+ *
+ * @param sourcePath 原始圖片的路徑
+ * @param galleryDir 圖庫資料夾（需已存在）
+ * @returns 回傳格式和 copyImageIntoGallery 相同，sync-images 可以直接換用
+ */
+export async function copyImageIntoGalleryByContent(
+  sourcePath: string,
+  galleryDir: string,
+): Promise<{ name: string; targetPath: string; reused: boolean }> {
+  if (!hasImageExtension(sourcePath) || sourcePath.includes('\0')) {
+    throw Object.assign(new Error(`不是允許的圖片格式，不加入圖庫：${sourcePath}`), { code: 'NOT_IMAGE' });
+  }
+  const baseName = path.basename(sourcePath);
+  const rawExt = path.extname(baseName);
+  const ext = normalizeImageExtension(rawExt);
+  if (!ext) throw Object.assign(new Error(`不是允許的圖片格式，不加入圖庫：${sourcePath}`), { code: 'NOT_IMAGE' });
+  const stem = baseName.slice(0, baseName.length - rawExt.length);
+
+  const tempPath = resolveInsideDir(galleryDir, galleryTempName('import'));
+  if (!tempPath) throw new Error(`圖庫資料夾不正確：${galleryDir}`);
+  try {
+    await fs.copyFile(sourcePath, tempPath, fsConstants.COPYFILE_EXCL);
+    await fsyncFile(tempPath);
+    const size = (await fs.stat(tempPath)).size;
+    const name = contentHashName(stem, await sha256File(tempPath), ext);
+    const targetPath = resolveInsideDir(galleryDir, name);
+    // contentHashName 產生的名字一定安全；這裡再擋一次，萬一規則改了也不會寫到圖庫以外
+    if (!targetPath || !isSafeGalleryName(name)) throw new Error(`產生的圖庫檔名不安全：${name}`);
+
+    const sameSizeExisting = async (): Promise<boolean> => {
+      const existing = await fs.lstat(targetPath);
+      if (existing.isFile() && existing.size === size) return true;
+      throw Object.assign(new Error(`圖庫裡已經有同名但內容不同的檔案，不覆蓋：${name}`), { code: 'NAME_CONFLICT' });
+    };
+
+    try {
+      if (await sameSizeExisting()) return { name, targetPath, reused: true };
+    } catch (error) {
+      if (nodeError(error).code !== 'ENOENT') throw error;
+    }
+    if (await placeFileExclusive(tempPath, targetPath)) return { name, targetPath, reused: false };
+    // 剛好有別的動作同時放了同名檔：照第 2、3 步判斷
+    await sameSizeExisting();
+    return { name, targetPath, reused: true };
+  } finally {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+  }
 }
 
 /**
