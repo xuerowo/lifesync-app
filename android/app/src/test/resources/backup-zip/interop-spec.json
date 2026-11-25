@@ -1,0 +1,82 @@
+{
+  "createdAt": "2026-11-25T01:30:00.000Z",
+  "createdAtMs": 1795570200000,
+  "data": {
+    "version": 1,
+    "lotteryTickets": 3,
+    "notes": [
+      {
+        "id": "n1",
+        "title": "互通測試 ✍️",
+        "content": "「引號」\n換行\t和 \\ 反斜線 #%~",
+        "createdAt": "2026-11-25T01:30:00.000Z",
+        "updatedAt": "2026-11-25T01:30:00.000Z"
+      }
+    ],
+    "lotteryPrizes": {
+      "N": [
+        {
+          "id": "p1",
+          "type": "image-pool",
+          "folderPath": "相簿 2026-11-25",
+          "content": [
+            "gallery\\貓咪 照片-0123456789abcdef.png",
+            "gallery\\#1 第一張.jpg",
+            "gallery\\100%.gif",
+            "gallery\\~tilde~.webp",
+            "gallery\\a%23b ~7E.png",
+            "gallery\\空的.png"
+          ]
+        }
+      ],
+      "R": [
+        {
+          "id": "p2",
+          "type": "image",
+          "content": "gallery\\只在資料裡.png"
+        }
+      ]
+    },
+    "cloudConfig": {
+      "url": "https://dav.example.test/",
+      "username": "me",
+      "password": "secret-pass",
+      "masterPassword": "secret-master",
+      "enabled": true
+    }
+  },
+  "dataJson": "{\n  \"version\": 1,\n  \"lotteryTickets\": 3,\n  \"notes\": [\n    {\n      \"id\": \"n1\",\n      \"title\": \"互通測試 ✍️\",\n      \"content\": \"「引號」\\n換行\\t和 \\\\ 反斜線 #%~\",\n      \"createdAt\": \"2026-11-25T01:30:00.000Z\",\n      \"updatedAt\": \"2026-11-25T01:30:00.000Z\"\n    }\n  ],\n  \"lotteryPrizes\": {\n    \"N\": [\n      {\n        \"id\": \"p1\",\n        \"type\": \"image-pool\",\n        \"folderPath\": \"相簿 2026-11-25\",\n        \"content\": [\n          \"gallery\\\\貓咪 照片-0123456789abcdef.png\",\n          \"gallery\\\\#1 第一張.jpg\",\n          \"gallery\\\\100%.gif\",\n          \"gallery\\\\~tilde~.webp\",\n          \"gallery\\\\a%23b ~7E.png\",\n          \"gallery\\\\空的.png\"\n        ]\n      }\n    ],\n    \"R\": [\n      {\n        \"id\": \"p2\",\n        \"type\": \"image\",\n        \"content\": \"gallery\\\\只在資料裡.png\"\n      }\n    ]\n  },\n  \"cloudConfig\": {\n    \"url\": \"https://dav.example.test/\",\n    \"username\": \"me\",\n    \"password\": \"\",\n    \"masterPassword\": \"\",\n    \"enabled\": true\n  }\n}",
+  "images": [
+    {
+      "name": "貓咪 照片-0123456789abcdef.png",
+      "bytes": 70001,
+      "seed": 1
+    },
+    {
+      "name": "#1 第一張.jpg",
+      "bytes": 2048,
+      "seed": 2
+    },
+    {
+      "name": "100%.gif",
+      "bytes": 333,
+      "seed": 3
+    },
+    {
+      "name": "~tilde~.webp",
+      "bytes": 1000,
+      "seed": 4
+    },
+    {
+      "name": "a%23b ~7E.png",
+      "bytes": 17,
+      "seed": 5
+    },
+    {
+      "name": "空的.png",
+      "bytes": 0,
+      "seed": 6
+    }
+  ],
+  "missingReferencedImages": 1
+}
