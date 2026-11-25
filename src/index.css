@@ -11,15 +11,20 @@
     overflow: hidden;
   }
 
-  /* 手機（Android）全螢幕時，上方狀態列、下方手勢列會蓋在畫面上，最外層要讓開這些位置。
-     Capacitor 8 會注入 --safe-area-inset-*（舊版 Android WebView 的 env() 數值不可靠），沒有時改用 env()；
+  /* 手機（Android）的畫面一律畫到上方狀態列、下方手勢列底下，這些位置要讓開。
+     App 自己注入 --safe-area-inset-*（android/.../ui/EdgeInsets.kt；舊版 Android WebView 的 env() 數值不可靠），沒有時改用 env()；
      電腦版、一般瀏覽器兩者都是 0，畫面不變。
-     固定在畫面頂端的元素（番茄鐘小膠囊、存檔失敗提示）不受這裡的留白影響，另外用 --app-safe-top 往下移。 */
-  #root {
+     定義在 :root，用 createPortal 掛到 body 底下的彈窗也讀得到。 */
+  :root {
     --app-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
     --app-safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
     --app-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
     --app-safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  }
+
+  /* 最外層讓開系統列。固定位置（fixed）的東西不受這裡影響：
+     全螢幕彈窗用 safe-p-*（tailwind.config.js），頂端、底部的小提示另外加 --app-safe-top／--app-safe-bottom。 */
+  #root {
     padding: var(--app-safe-top) var(--app-safe-right) var(--app-safe-bottom) var(--app-safe-left);
   }
 
