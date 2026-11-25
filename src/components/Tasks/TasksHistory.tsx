@@ -8,12 +8,23 @@ import { deleteHistoryRecords } from '../../domain/taskHistory.ts';
 import { deleteHistoryRecordsMessage } from '../../domain/confirmations.ts';
 import { formatDisplayDate, formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { Dispatch, SetStateAction } from 'react';
-import type { TaskHistoryRecord } from '../../types/data.ts';
+import type { TaskHistoryRecord, TaskType } from '../../types/data.ts';
 import type { EditingTaskHistory } from '../../types/ui.ts';
 
 interface TasksHistoryProps {
   setEditingTaskHistory: Dispatch<SetStateAction<EditingTaskHistory | null>>;
 }
+
+/** 紀錄的任務類型（電腦版表格和手機卡片共用；沒有類型的舊紀錄當作一次性任務） */
+const taskTypeLabel = (type: TaskType | undefined) =>
+  type === 'daily' ? '每日任務' : type === 'weekly' ? '每週任務' : type === 'infinite' ? '隨時挑戰' : '一次性任務';
+
+/** 手機卡片用的勾選框外觀（真正的勾選框是旁邊看不到的 input） */
+const CardCheckbox = ({ checked }: { checked: boolean }) => (
+  <div className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center shadow-sm transition-colors ${checked ? 'bg-sky-500 border-sky-500' : 'bg-white border-sky-100'}`}>
+    <CheckCircle2 className={`w-4 h-4 text-white transition-opacity ${checked ? 'opacity-100' : 'opacity-0'}`} />
+  </div>
+);
 
 const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
   // syncClampOptions：新同步啟用時完成次數照實減（可以變成負數，畫面上顯示 0）；平常是 undefined
@@ -49,6 +60,8 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
       setSelectedIds([]);
     }
   };
+
+  const allPageSelected = selectedIds.length > 0 && selectedIds.length === paginatedTasks.length;
 
   const toggleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
@@ -87,16 +100,17 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
 
       <div className="bg-white/40 backdrop-blur-md rounded-[40px] border border-white shadow-xl overflow-hidden flex flex-col">
         {selectedIds.length > 0 && (
-          <div className="bg-rose-50/80 p-4 flex justify-between items-center border-b border-rose-100 animate-in slide-down">
-            <span className="text-xs font-black text-rose-600 ml-8">已選取 {selectedIds.length} 筆紀錄</span>
-            <div className="flex gap-2 mr-4">
+          <div className="bg-rose-50/80 p-4 flex justify-between items-center border-b border-rose-100 animate-in slide-down max-md:flex-wrap max-md:gap-2 max-md:px-3">
+            <span className="text-xs font-black text-rose-600 ml-8 max-md:ml-2">已選取 {selectedIds.length} 筆紀錄</span>
+            <div className="flex gap-2 mr-4 max-md:mr-0 max-md:ml-auto">
               <button onClick={() => setSelectedIds([])} className="px-4 py-2 text-[10px] font-black text-rose-400 hover:bg-rose-100 rounded-xl transition-colors">取消選取</button>
               <button onClick={handleBulkDelete} className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white text-[10px] font-black rounded-xl shadow-sm transition-colors flex items-center gap-2"><Trash2 className="w-3.5 h-3.5" /> 刪除選取的紀錄</button>
             </div>
           </div>
         )}
 
-        <div className="overflow-x-auto custom-scrollbar">
+        {/* 電腦版（寬度 768px 以上）：表格 */}
+        <div className="overflow-x-auto custom-scrollbar hidden md:block">
           <table className="w-full text-left border-separate border-spacing-y-2 px-8">
             <thead>
               <tr className="text-sky-400">
@@ -105,7 +119,7 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
                     <input 
                       type="checkbox" 
                       className="peer sr-only" 
-                      checked={selectedIds.length > 0 && selectedIds.length === paginatedTasks.length} 
+                      checked={allPageSelected} 
                       onChange={toggleSelectAll} 
                       aria-label="選取這一頁的全部紀錄"
                     />
@@ -164,7 +178,7 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
                               <div className="flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-sky-400" />
                                 <span className="text-[9px] font-black text-sky-600 uppercase tracking-tighter">
-                                  {task.type === 'daily' ? '每日任務' : task.type === 'weekly' ? '每週任務' : task.type === 'infinite' ? '隨時挑戰' : '一次性任務'}
+                                  {taskTypeLabel(task.type)}
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5 px-2 py-0.5 bg-sky-500/5 rounded-md border border-sky-500/10">
@@ -184,7 +198,8 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
                         </div>
                       </td>
                       <td className={`px-4 py-4 bg-white/50 backdrop-blur-sm rounded-r-3xl border-y border-r transition-all duration-300 group-hover/row:bg-white group-hover/row:shadow-md ${isSelected ? 'border-sky-200 bg-sky-50/50' : 'border-white'}`}>
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover/row:opacity-100 transition-all duration-300 translate-x-2 group-hover/row:translate-x-0">
+                        {/* 沒有滑鼠（觸控平板）時一直顯示 */}
+                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover/row:opacity-100 transition-all duration-300 translate-x-2 group-hover/row:translate-x-0 no-hover:opacity-100 no-hover:translate-x-0">
                           <button
                             onClick={() => setEditingTaskHistory(task)}
                             className="p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all"
@@ -211,8 +226,78 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
           </table>
         </div>
 
+        {/* 手機（寬度小於 768px）：表格放不下，改成一筆一張卡片，編輯、刪除按鈕一直看得到 */}
+        {paginatedTasks.length > 0 && (
+          <div className="md:hidden p-3 space-y-2">
+            <label className="flex items-center gap-3 w-fit px-3 py-1 cursor-pointer">
+              <input type="checkbox" className="sr-only" checked={allPageSelected} onChange={toggleSelectAll} />
+              <CardCheckbox checked={allPageSelected} />
+              <span className="text-xs font-black text-sky-500">選取這一頁全部</span>
+            </label>
+            {paginatedTasks.map((task) => {
+              const ind = INDICATORS.find(i => i.id === task.indicatorId);
+              const isSelected = selectedIds.includes(task.id);
+              const when = task.completedAt || task.createdAt;
+              return (
+                <div
+                  key={task.id}
+                  className={`flex items-start gap-3 p-3 rounded-3xl border transition-colors ${isSelected ? 'bg-sky-50/80 border-sky-200' : 'bg-white/50 border-white'}`}
+                >
+                  <label className="relative shrink-0 mt-0.5 cursor-pointer touch-target">
+                    <input type="checkbox" className="sr-only" checked={isSelected} onChange={() => toggleSelect(task.id)} aria-label="選取這筆紀錄" />
+                    <CardCheckbox checked={isSelected} />
+                  </label>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-black text-sky-900 break-words line-clamp-2">{task.title}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="text-xs font-black text-sky-800 whitespace-nowrap">
+                        {formatDisplayDate(when)} <span className="font-bold text-sky-500">{formatDisplayTime(when)}</span>
+                      </span>
+                      <span className="flex items-center gap-1 text-xs font-black text-sky-600 whitespace-nowrap">
+                        <Clock className="w-3 h-3 text-sky-400" />
+                        {taskTypeLabel(task.type)}
+                      </span>
+                      {ind && (
+                        <span className="flex items-center gap-1 text-xs font-black text-sky-600 whitespace-nowrap">
+                          <span className={`w-5 h-5 rounded-md bg-gradient-to-br ${ind.color} flex items-center justify-center text-white [&>svg]:w-3 [&>svg]:h-3`}>
+                            {ind.icon}
+                          </span>
+                          {ind.name}
+                        </span>
+                      )}
+                    </div>
+                    {task.majorTaskTitle && (
+                      <p className="mt-1 text-xs font-bold text-sky-700 truncate">
+                        <span className="font-black text-sky-400">計畫：</span>{task.majorTaskTitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 -mr-1 -mt-1">
+                    <button
+                      onClick={() => setEditingTaskHistory(task)}
+                      className="p-2 text-sky-400 active:text-sky-600 active:bg-sky-50 rounded-xl transition-colors touch-target"
+                      title="編輯紀錄"
+                      aria-label="編輯紀錄"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(task.id)}
+                      className="p-2 text-sky-400 active:text-red-500 active:bg-red-50 rounded-xl transition-colors touch-target"
+                      title="刪除紀錄"
+                      aria-label="刪除紀錄"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {historyTasks.length > ITEMS_PER_PAGE && (
-          <div className="px-8 py-6 flex justify-between items-center bg-sky-50/30 backdrop-blur-md border-t border-white/60">
+          <div className="px-8 py-6 flex justify-between items-center bg-sky-50/30 backdrop-blur-md border-t border-white/60 max-md:flex-col max-md:gap-3 max-md:px-4 max-md:py-4">
             <div className="flex items-center gap-2">
               <div className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse" />
               <span className="text-[10px] font-black text-sky-600 uppercase tracking-widest">

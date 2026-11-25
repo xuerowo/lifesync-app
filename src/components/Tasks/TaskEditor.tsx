@@ -4,6 +4,8 @@ import { motion } from 'framer-motion';
 import { Settings2, X, Zap, CheckCircle2, TrendingUp, Tag } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { useIsPhoneLayout } from '../../hooks/useMediaQuery.ts';
+import { SHEET_BACKDROP, SHEET_BODY, SHEET_HEADER, SHEET_PANEL } from '../Shared/phoneSheet.ts';
 import { INDICATORS, WEEK_DAYS } from '../../constants/index.tsx';
 import { firstGoalId, toggleWeekDay, toNonNegativeInt, validateSubTaskTimes } from '../../domain/inputs.ts';
 import { topSortOrder } from '../../shared/taskOrder.ts';
@@ -33,6 +35,8 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
   // 原本就是優先任務才有順位；剛勾選的會排在最後（存檔時才編號）
   const existingPriorityOrder = editingTask.type === 'sub' && editingTask.item.isPriority ? editingTask.item.priorityOrder : 0;
   useBackHandler(true, () => setEditingTask(null)); // Android 返回鍵＝按 X
+  // 手機上是從下面滑上來的面板，出現時只往上滑、不縮放（電腦版的動畫不變）
+  const isPhone = useIsPhoneLayout();
 
   const handleSave = () => {
     if (!localItem.title?.trim()) {
@@ -91,15 +95,15 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
+    <div className={`fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in ${SHEET_BACKDROP}`}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.9, y: 20 }}
+        initial={isPhone ? { opacity: 0, y: 40 } : { opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white/30 backdrop-blur-[40px] w-full max-w-xl rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
+        className={`bg-white/30 backdrop-blur-[40px] w-full max-w-xl rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative ${SHEET_PANEL}`}
       >
         <div className="absolute inset-0 bg-gradient-to-br from-white/20 to-transparent pointer-events-none" />
         
-        <div className="p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10">
+        <div className={`p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10 max-md:shrink-0 ${SHEET_HEADER}`}>
           <h3 className="font-black text-2xl flex items-center gap-3 text-sky-900 drop-shadow-sm">
             <Settings2 className="w-7 h-7 text-sky-500" /> {isMajor ? '計畫設定' : '任務設定'}
           </h3>
@@ -107,7 +111,8 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
             <X className="w-6 h-6 text-sky-600" />
           </button>
         </div>
-        <div className="p-10 max-h-[75vh] overflow-y-auto space-y-10 relative z-10">
+        {/* 手機上高度交給面板（鍵盤跳出時面板跟著變矮，內容在這裡捲動） */}
+        <div className={`p-10 max-h-[75vh] overflow-y-auto space-y-10 relative z-10 max-md:max-h-none max-md:space-y-6 ${SHEET_BODY}`}>
           <div className="group">
             <label className="block text-[10px] font-black text-sky-600 mb-3 uppercase tracking-[0.2em] ml-1">{isMajor ? '計畫名稱' : '任務名稱'}</label>
             <input
@@ -119,11 +124,11 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
           </div>
           {isMajor ? (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">
                 <div><label className="block text-[10px] font-black text-sky-600 mb-2 tracking-widest uppercase">維度</label><select className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none appearance-none cursor-pointer" value={majorItem.indicatorId} onChange={e => { const indicatorId = e.target.value as IndicatorId; /* 選項只有 INDICATORS 的 id */ setLocalItem({ ...majorItem, indicatorId, goalId: firstGoalId(data.goals, indicatorId) }); }}>{INDICATORS.map(ind => <option key={ind.id} value={ind.id}>{ind.name}</option>)}</select></div>
                 <div><label className="block text-[10px] font-black text-sky-600 mb-2 tracking-widest uppercase">目標</label><select className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none appearance-none cursor-pointer" value={majorItem.goalId} onChange={e => setLocalItem({ ...majorItem, goalId: e.target.value })}>{data.goals[majorItem.indicatorId]?.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}</select></div>
               </div>
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">
                 <div><label className="block text-[10px] font-black text-sky-600 mb-2 tracking-widest uppercase">開始日期</label><input type="date" className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none" value={majorItem.startDate} onChange={e => setLocalItem({ ...majorItem, startDate: e.target.value })} /></div>
                 <div><label className="block text-[10px] font-black text-sky-600 mb-2 tracking-widest uppercase">結束日期</label><input type="date" className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none" value={majorItem.endDate} onChange={e => setLocalItem({ ...majorItem, endDate: e.target.value })} /></div>
               </div>
@@ -131,7 +136,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
           ) : (
             <div className="space-y-6">
               {subItem.type !== 'infinite' && !isArchivedTask && (
-                <div className="flex items-center gap-4 p-5 bg-white/30 backdrop-blur-md rounded-[28px] border border-white/60 shadow-sm">
+                <div className="flex items-center gap-4 p-5 bg-white/30 backdrop-blur-md rounded-[28px] border border-white/60 shadow-sm max-md:flex-wrap max-md:gap-y-3 max-md:p-4">
                   <div className="relative flex items-center justify-center">
                     <input
                       type="checkbox"
@@ -142,12 +147,13 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
                     />
                     <Zap className="absolute w-4 h-4 text-white opacity-0 peer-checked:opacity-100 pointer-events-none transition-opacity" />
                   </div>
-                  <div className="flex flex-col">
+                  <div className="flex flex-col max-md:flex-1 max-md:basis-0 max-md:min-w-0">
                     <label htmlFor="isPriority" className="text-sm font-black text-sky-700 cursor-pointer select-none">設為優先任務</label>
                     <p className="text-[10px] text-sky-400 font-bold">勾選後要先照順序做完優先任務，其他任務（隨時挑戰除外）會暫時鎖住。</p>
                   </div>
                   {subItem.isPriority && (
-                    <div className="ml-auto shrink-0 flex items-center gap-2 bg-amber-50/50 px-3 py-1.5 rounded-xl border border-amber-100">
+                    // 手機上換到說明文字下面一行（寬度扣掉勾選框和間距，和說明文字左邊對齊）
+                    <div className="ml-auto shrink-0 flex items-center gap-2 bg-amber-50/50 px-3 py-1.5 rounded-xl border border-amber-100 max-md:basis-[calc(100%-2.5rem)]">
                       <span className="text-[10px] font-black text-amber-600 whitespace-nowrap">
                         {existingPriorityOrder ? `優先順序第 ${existingPriorityOrder} 名` : '會排在優先順序的最後'}
                       </span>
@@ -168,7 +174,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
                         setLocalItem({ ...subItem, type: m });
                       }
                     }}
-                    className={`relative flex-1 py-4 rounded-2xl text-[10px] font-black z-10 transition-colors disabled:cursor-not-allowed ${subItem.type === m ? 'text-sky-800' : isArchivedTask ? 'text-sky-300' : 'text-sky-500 hover:text-sky-700'}`}
+                    className={`relative flex-1 py-4 max-md:py-3 max-md:px-1 rounded-2xl text-[10px] font-black z-10 transition-colors disabled:cursor-not-allowed ${subItem.type === m ? 'text-sky-800' : isArchivedTask ? 'text-sky-300' : 'text-sky-500 hover:text-sky-700'}`}
                   >
                     {m === 'precise' ? '一次性任務' : m === 'daily' ? '每日任務' : m === 'weekly' ? '每週任務' : '隨時挑戰'}
                     {subItem.type === m && (
@@ -187,7 +193,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
               {subItem.type === 'infinite' && (
                 <p className="-mt-4 ml-2 text-[10px] font-bold text-sky-500">不限時間、可以重複完成無限次，不受優先任務限制。</p>
               )}
-              {subItem.type === 'weekly' && (<div className="flex justify-between bg-white/30 p-2 rounded-[24px] border border-white/40">{[0, 1, 2, 3, 4, 5, 6].map(d => <button key={d} onClick={() => setLocalItem({ ...subItem, days: toggleWeekDay(subItem.days, d) })} className={`w-11 h-11 rounded-full text-[10px] font-black transition-all border-2 ${isScheduledWeekday(subItem, d) /* 沒有 days 時一天都不亮；點下去由 toggleWeekDay 從空的開始加 */ ? 'bg-sky-500 text-white border-sky-400 shadow-md scale-110' : 'text-sky-300 border-transparent hover:bg-white/40'}`}>{WEEK_DAYS[d]}</button>)}</div>)}
+              {subItem.type === 'weekly' && (<div className="flex justify-between bg-white/30 p-2 rounded-[24px] border border-white/40">{[0, 1, 2, 3, 4, 5, 6].map(d => <button key={d} onClick={() => setLocalItem({ ...subItem, days: toggleWeekDay(subItem.days, d) })} className={`w-11 h-11 max-md:w-9 max-md:h-9 rounded-full text-[10px] font-black transition-all border-2 ${isScheduledWeekday(subItem, d) /* 沒有 days 時一天都不亮；點下去由 toggleWeekDay 從空的開始加 */ ? 'bg-sky-500 text-white border-sky-400 shadow-md scale-110 max-md:scale-100' : 'text-sky-300 border-transparent hover:bg-white/40'}`}>{WEEK_DAYS[d]}</button>)}</div>)}
               
               {subItem.type !== 'infinite' && (
                 <div className="flex items-center gap-4 p-5 bg-white/30 backdrop-blur-md rounded-[28px] border border-white/60 shadow-sm">
@@ -207,7 +213,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
 
               {subItem.type !== 'infinite' && !subItem.noTime && (
                 subItem.type === 'precise' ? (
-                  <div className="grid grid-cols-2 gap-6">
+                  <div className="grid grid-cols-2 gap-6 max-md:grid-cols-1 max-md:gap-4">
                     <div className="space-y-2">
                       <label className="block text-[10px] font-black text-sky-600 uppercase tracking-widest ml-1">開始時間</label>
                       <input
@@ -228,7 +234,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-6">
+                  <div className="grid grid-cols-2 gap-6 max-md:gap-3">
                     <div className="space-y-2"><label className="block text-[10px] font-black text-sky-600 uppercase tracking-widest ml-1">開始時間</label><input type="time" className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none" value={subItem.startTime} onChange={e => setLocalItem({ ...subItem, startTime: e.target.value })} /></div>
                     <div className="space-y-2"><label className="block text-[10px] font-black text-sky-600 uppercase tracking-widest ml-1">結束時間</label><input type="time" className="w-full bg-white/40 p-4 rounded-2xl font-black text-sky-800 border border-white/60 focus:bg-white/60 outline-none" value={subItem.endTime} onChange={e => setLocalItem({ ...subItem, endTime: e.target.value })} /></div>
                   </div>
