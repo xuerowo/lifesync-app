@@ -15,7 +15,7 @@
 // 讓自動測試不必依賴設定頁的文字（第 2 階段計畫修訂 B16）。
 // 第 5 階段（第 5 階段計畫 WP12）再加圖庫和完整備份的入口：copyLegacyGallery（舊圖庫複製到新的，只有電腦版）、
 // exportZipTo（照指定的檔名匯出完整備份 zip，選位置的對話框照常出現）、restoreZip／restoreFolderBackup（和設定頁同一套
-// 還原流程，確認一律回答「要」）、importFromCache（手機測試版把 cacheDir 裡的圖片加進圖庫並建一個卡池，和「從相簿加入圖片」
+// 還原流程，確認一律回答「要」）、cancelFullBackup（取消正在做的匯出或還原）、importFromCache（手機測試版把 cacheDir 裡的圖片加進圖庫並建一個卡池，和「從相簿加入圖片」
 // 同一套規則），以及圖庫同步的狀態、跑一輪、要一張、下載全部。這些入口只在掛鉤本身能掛的時候才有（同上面的條件），
 // 用到時才載入對應的檔案；正式版、安裝版的電腦永遠碰不到。
 
@@ -71,6 +71,8 @@ export interface SyncDebugHook {
   restoreZip(): Promise<string | null>;
   /** 電腦版新同步打開時「還原以前的資料夾備份」（不跳選資料夾的視窗，直接用 dir）；手機回 null */
   restoreFolderBackup(dir: string): Promise<string | null>;
+  /** 取消正在做的完整備份匯出、讀取或解圖庫（和進度視窗的「取消」一樣；測「取消匯出會刪掉寫到一半的檔」用） */
+  cancelFullBackup(): Promise<void>;
   /**
    * 手機測試版：把 App cacheDir 裡的圖片（相對路徑）加進圖庫，建一個圖庫卡池（和「從相簿加入圖片」同一套規則）。
    * 電腦回 { ok: false, code: 'NOT_AVAILABLE' }
@@ -109,6 +111,7 @@ export interface SyncDebugExtras {
   exportZipTo: SyncDebugHook['exportZipTo'];
   restoreZip: SyncDebugHook['restoreZip'];
   restoreFolderBackup: SyncDebugHook['restoreFolderBackup'];
+  cancelFullBackup: SyncDebugHook['cancelFullBackup'];
   importFromCache: SyncDebugHook['importFromCache'];
   galleryStatus: SyncDebugHook['galleryStatus'];
   galleryPass: SyncDebugHook['galleryPass'];
@@ -192,6 +195,10 @@ export function defaultSyncDebugExtras(controller: SyncController, platform: Pla
         confirm: () => true,
         markGalleryChanged,
       });
+    },
+    async cancelFullBackup() {
+      const { loadFullBackupPort } = await import('./fullBackupInstance.ts');
+      await (await loadFullBackupPort())?.cancel();
     },
     async importFromCache(paths, options = {}) {
       if (platform !== 'capacitor') return { ok: false, code: 'NOT_AVAILABLE', message: 'importFromCache is only on the phone test build' };

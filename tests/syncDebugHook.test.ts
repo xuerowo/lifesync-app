@@ -219,6 +219,7 @@ describe('圖庫、完整備份的入口', () => {
       exportZipTo: vi.fn(async () => ({ ok: false as const, code: 'CANCELLED' as const, message: 'x' })),
       restoreZip: vi.fn(async () => 'restored'),
       restoreFolderBackup: vi.fn(async () => 'folder'),
+      cancelFullBackup: vi.fn(async () => {}),
       importFromCache: vi.fn(async () => ({ ok: false as const, code: 'NOT_AVAILABLE', message: 'x' })),
       galleryStatus: vi.fn(async () => null),
       galleryPass: vi.fn(async () => null),
@@ -233,6 +234,8 @@ describe('圖庫、完整備份的入口', () => {
     expect(extras.exportZipTo).toHaveBeenCalledWith('LifeSync_Backup_20261125_093000.zip')
     expect(await hook.restoreZip()).toBe('restored')
     expect(await hook.restoreFolderBackup('C:\\x')).toBe('folder')
+    await hook.cancelFullBackup()
+    expect(extras.cancelFullBackup).toHaveBeenCalledTimes(1)
     await hook.importFromCache(['a.png'], { rarity: 'R' })
     expect(extras.importFromCache).toHaveBeenCalledWith(['a.png'], { rarity: 'R' })
     await hook.galleryEnsure('a.png', 'unmetered')
