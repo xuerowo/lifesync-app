@@ -630,6 +630,10 @@ describe('「關閉新同步…」', () => {
     expect(m.html()).toContain('雲端同步');
     expect(m.html()).not.toContain('新同步（測試中）');
     expect(m.html()).not.toContain('只在測試用的沙盒裡出現');
+    // 外觀和設定頁其他卡片一樣（F10 ③）：沒有「測試中」的紫色虛線框、圖示不是紫色
+    expect(m.html()).toContain('border border-white/60 shadow-xl');
+    expect(m.html()).not.toContain('border-dashed');
+    expect(m.html()).not.toContain('violet');
     await press(button(m.container, '關閉新同步…'));
     expect(asked).toEqual([CONFIRM_CLOSE_NEW_SYNC]);
     expect(calls).toEqual([]);
