@@ -334,6 +334,8 @@ setupNewSyncSettingHandlers(ipcMain, {
   env: process.env,
   preflight: (config) => performNewSyncPreflight(config, { localHasSync: () => dataFileHasSyncMeta(storage.dataFile) }),
   syncBeforeDisable: () => closeSync?.syncBeforeQuit() ?? Promise.resolve(),
+  // 開關檔寫不進去、新同步沒關成：之後關窗照常先同步再關
+  cancelSyncBeforeDisable: () => closeSync?.cancelPresync(),
   relaunch: () => {
     app.relaunch();
     app.quit();

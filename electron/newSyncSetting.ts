@@ -327,6 +327,11 @@ export interface NewSyncSettingHandlerOptions {
    * 沒有視窗時不給
    */
   syncBeforeDisable?: () => Promise<void>;
+  /**
+   * 做了 syncBeforeDisable、開關檔卻寫不進去（App 不會重新啟動，新同步還開著）：把關窗前同步改回平常的樣子
+   * （newSyncMain.ts 的 CloseSyncHandle.cancelPresync），之後用戶關窗時照常先同步再關
+   */
+  cancelSyncBeforeDisable?: () => void;
   /** 重新啟動 App（main.ts：app.relaunch(); app.quit()） */
   relaunch: () => void;
   /** 回覆畫面之後才重新啟動（預設下一輪事件迴圈；測試可以換掉） */
@@ -346,7 +351,7 @@ export interface NewSyncSettingHandlerOptions {
  */
 export function setupNewSyncSettingHandlers(
   ipcMain: Pick<IpcMain, 'handle'>,
-  { store, active, configSource, env, preflight, syncBeforeDisable, relaunch, schedule = (fn) => void setTimeout(fn, 0) }: NewSyncSettingHandlerOptions,
+  { store, active, configSource, env, preflight, syncBeforeDisable, cancelSyncBeforeDisable, relaunch, schedule = (fn) => void setTimeout(fn, 0) }: NewSyncSettingHandlerOptions,
 ): void {
   ipcMain.handle(NEW_SYNC_IPC.settingGet, (): NewSyncSettingResult => {
     const { setting, corrupt } = store.read();
@@ -365,7 +370,8 @@ export function setupNewSyncSettingHandlers(
     if (!unchanged) {
       const willBeActive = isNewSyncEnabled(env, { enabled });
       // 開著要關：先存好、同步一次（關窗前同步），再寫開關檔
-      if (active && !willBeActive && syncBeforeDisable) {
+      const presynced = active && !willBeActive && syncBeforeDisable !== undefined;
+      if (presynced) {
         try {
           await syncBeforeDisable();
         } catch (e) {
@@ -376,6 +382,8 @@ export function setupNewSyncSettingHandlers(
       try {
         after = store.setEnabled(enabled);
       } catch (e) {
+        // 沒關成、也不會重新啟動：關窗前同步回到平常的樣子，不然之後關窗會不同步就關（新同步還開著）
+        if (presynced) cancelSyncBeforeDisable?.();
         return { ok: false, code: 'WRITE_FAILED', error: nodeError(e).message ?? String(e) };
       }
     }

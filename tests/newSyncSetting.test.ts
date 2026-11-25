@@ -321,6 +321,38 @@ describe('開關的 IPC', () => {
     expect(order).toEqual(['write:false', 'relaunch']);
   });
 
+  it('set 開→關：同步完了開關檔卻寫不進去：回 WRITE_FAILED、不重新啟動，關窗前同步改回平常的樣子（cancelSyncBeforeDisable）', async () => {
+    fs.writeFileSync(fileIn(dir), JSON.stringify(good));
+    const { call, order, options } = setup({
+      active: true,
+      configSource: 'user',
+      syncBeforeDisable: async () => {
+        order.push('sync');
+      },
+      cancelSyncBeforeDisable: () => {
+        order.push('cancelPresync');
+      },
+    });
+    vi.spyOn(fs, 'openSync').mockImplementation(() => {
+      throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    });
+    expect(await call(NEW_SYNC_IPC.settingSet, { enabled: false })).toMatchObject({ ok: false, code: 'WRITE_FAILED' });
+    expect(order).toEqual(['sync', 'write:false', 'cancelPresync']);
+    expect(options.relaunch).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(readFile()).toEqual(good);
+  });
+
+  it('set 關→開寫不進去：沒做關窗前同步，也不用改回去', async () => {
+    const cancelSyncBeforeDisable = vi.fn();
+    const { call } = setup({ active: false, syncBeforeDisable: vi.fn(async () => {}), cancelSyncBeforeDisable });
+    vi.spyOn(fs, 'openSync').mockImplementation(() => {
+      throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    });
+    expect(await call(NEW_SYNC_IPC.settingSet, { enabled: true })).toMatchObject({ ok: false, code: 'WRITE_FAILED' });
+    expect(cancelSyncBeforeDisable).not.toHaveBeenCalled();
+  });
+
   it('set 寫不進去：回 WRITE_FAILED，不重新啟動', async () => {
     const { call, options } = setup({ active: false });
     vi.spyOn(fs, 'openSync').mockImplementation(() => {
