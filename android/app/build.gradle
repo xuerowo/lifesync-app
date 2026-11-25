@@ -1,6 +1,70 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+// 版本號跟著專案根目錄的 package.json（第 6 階段計畫 S10），電腦版和手機版同一個版本。
+// versionCode = 主版號×10000 ＋ 次版號×100 ＋ 修訂號（1.0.0 → 10000，2.0.0 → 20000）；
+// 和 scripts/android-signing.ts 的 versionCodeFor 同一個算法（tests/androidSigning.test.ts 檢查）。
+def appVersion = { ->
+    def text = rootProject.file('../package.json').getText('UTF-8')
+    if (text && text.charAt(0) == (char) 0xFEFF) text = text.substring(1)
+    def version = new groovy.json.JsonSlurper().parseText(text).version
+    def match = (version instanceof String) ? (version =~ /^(\d+)\.(\d+)\.(\d+)$/) : null
+    if (match == null || !match.matches()) {
+        throw new GradleException("package.json 的 version 必須是「數字.數字.數字」（例如 2.0.0），現在是：${version}")
+    }
+    def major = match.group(1) as int
+    def minor = match.group(2) as int
+    def patch = match.group(3) as int
+    if (minor > 99 || patch > 99) {
+        throw new GradleException("版本號的第二、三個數字最多 99（現在是 ${version}），不然手機版的版本代碼會和別的版本撞號。")
+    }
+    return [name: version, code: major * 10000 + minor * 100 + patch]
+}()
+
+// 正式版的簽名（第 6 階段計畫 S9）。金鑰檔和密碼不在專案裡：
+// 環境變數 LIFESYNC_SIGNING_PROPERTIES 指到專案以外的 keystore.properties（storeFile、storePassword、keyAlias、keyPassword；
+// storeFile 是相對路徑時，以 keystore.properties 所在的資料夾為準）。平常由 scripts/android-gradle.ts 在打包正式版時設定，
+// 其他建置（測試版、跑測試）不會有這個變數，這裡也就不建立簽名設定、什麼都不讀。
+// 設定有問題時先記下原因，只有真的要打包正式版 release 時才讓建置失敗（見檔案最後的 taskGraph.whenReady）。
+def SIGNING_PROPERTIES_ENV = 'LIFESYNC_SIGNING_PROPERTIES'
+def releaseSigning = null
+def releaseSigningProblem = null
+def signingPropertiesPath = System.getenv(SIGNING_PROPERTIES_ENV)
+if (!signingPropertiesPath) {
+    releaseSigningProblem = "沒有正式版的簽名設定（環境變數 ${SIGNING_PROPERTIES_ENV}）。"
+} else {
+    def propertiesFile = new File(signingPropertiesPath).absoluteFile
+    def projectRoot = rootProject.file('..').canonicalFile
+    def insideProject = { File f -> def p = f.canonicalPath; p == projectRoot.path || p.startsWith(projectRoot.path + File.separator) }
+    if (!propertiesFile.isFile()) {
+        releaseSigningProblem = "找不到簽名設定檔：${propertiesFile}"
+    } else if (insideProject(propertiesFile)) {
+        releaseSigningProblem = "簽名設定檔 ${propertiesFile} 在專案資料夾裡，不可以放這裡（容易被一起提交到 GitHub）。"
+    } else {
+        def props = new Properties()
+        propertiesFile.withReader('UTF-8') { props.load(it) }
+        def missing = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].findAll { !props.getProperty(it) }
+        if (missing) {
+            releaseSigningProblem = "簽名設定檔 ${propertiesFile} 少了這些欄位：${missing.join('、')}"
+        } else {
+            def store = new File(props.getProperty('storeFile'))
+            if (!store.absolute) store = new File(propertiesFile.parentFile, props.getProperty('storeFile'))
+            if (!store.isFile()) {
+                releaseSigningProblem = "找不到簽名金鑰檔：${store}"
+            } else if (insideProject(store)) {
+                releaseSigningProblem = "簽名金鑰檔 ${store} 在專案資料夾裡，不可以放這裡（容易被一起提交到 GitHub）。"
+            } else {
+                releaseSigning = [
+                    storeFile    : store.canonicalFile,
+                    storePassword: props.getProperty('storePassword'),
+                    keyAlias     : props.getProperty('keyAlias'),
+                    keyPassword  : props.getProperty('keyPassword'),
+                ]
+            }
+        }
+    }
+}
+
 android {
     namespace = "com.lifesync.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -8,8 +72,8 @@ android {
         applicationId "com.lifesync.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode appVersion.code
+        versionName appVersion.name
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -23,6 +87,18 @@ android {
 
     // 測試版和正式版是兩個不同的 App（手機同步設計第 8 節）：
     // 可以同時裝在手機上、資料互不相干。App 名稱：src/main/res（正式版）、src/dev/res（測試版）。
+    // 只有拿到簽名設定時才建立 release 這組簽名設定（沒有時整個 signingConfigs 裡只有 Android 內建的 debug）
+    signingConfigs {
+        if (releaseSigning) {
+            release {
+                storeFile releaseSigning.storeFile
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
+
     flavorDimensions = ["channel"]
     productFlavors {
         dev {
@@ -30,14 +106,19 @@ android {
             // com.lifesync.app.test
             applicationIdSuffix ".test"
             versionNameSuffix "-test"
+            // 測試版不用正式版的簽名：debug 一律用 Android 內建的 debug 金鑰
         }
         prod {
             dimension "channel"
+            // 正式版的 release 用正式的簽名。debug 版本身就指定了 debug 金鑰，而版本類型（buildType）的設定優先於這裡，
+            // 所以正式版的 debug 仍是 debug 簽名
+            if (releaseSigning) signingConfig signingConfigs.release
         }
     }
 
     buildTypes {
         release {
+            // 不壓縮、不混淆程式（S14：Capacitor 的外掛靠名稱找程式，混淆後會找不到）
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -149,6 +230,18 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// 要打包正式版 release（APK 或 AAB）卻沒有可用的簽名設定時，在開始建置前就失敗，
+// 不默默做出沒簽名、手機裝不上去的 APK。只看真正打包 APK／AAB 的工作（packageProdReleaseResources 這種整理資源的不算），
+// 其他工作（測試版、跑測試）不受影響。
+gradle.taskGraph.whenReady { graph ->
+    def packagesProdRelease = graph.allTasks.any { it.project == project && it.name ==~ /(package|sign)ProdRelease(Bundle|UniversalApk)?/ }
+    if (packagesProdRelease && releaseSigning == null) {
+        throw new GradleException(
+            "無法打包手機正式版：${releaseSigningProblem}\n" +
+            "請用 npm run android:release 打包正式版（第一次要先用 npm run android:keystore 建立簽名金鑰）。")
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

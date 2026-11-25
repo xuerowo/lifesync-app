@@ -4,12 +4,14 @@
 // - ANDROID_HOME／ANDROID_SDK_ROOT 的值前後多了引號（"C:\...\Sdk"）時去掉；
 //   android/local.properties（不進版控）還沒有時，用找到的 SDK 位置建立。
 // - 沒有設 JAVA_HOME 時，改用 Android Studio 內附的 Java（JBR）；PATH 上的新版 Java 不一定被 Gradle 支援。
-// 另外，建置測試版時把測試用雲端設定的位置交給 Gradle（見 withTestCloudConfig）。
+// 另外，建置測試版時把測試用雲端設定的位置交給 Gradle（見 withTestCloudConfig）；
+// 打包正式版 release 時，檢查並交出專案以外的簽名設定（見 android-signing.ts 的 withReleaseSigning）。
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { SYNC_TEST_CONFIG_ENV } from '../electron/newSyncMain.ts';
+import { SIGNING_PROPERTIES_ENV, SigningError, withReleaseSigning } from './android-signing.ts';
 import { ensureSyncTestConfig } from './dev-sandbox.ts';
 
 /** 環境變數裡的路徑：去掉前後空白與成對的引號；空的回傳 undefined */
@@ -100,8 +102,16 @@ const main = () => {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const androidDir = path.join(projectRoot, 'android');
   const args = process.argv.slice(2);
-  const env: NodeJS.ProcessEnv = withTestCloudConfig(process.env, args);
+  let env: NodeJS.ProcessEnv = withTestCloudConfig(process.env, args);
   if (env[SYNC_TEST_CONFIG_ENV]) console.log(`測試版的測試用雲端設定：${env[SYNC_TEST_CONFIG_ENV]}`);
+  try {
+    env = withReleaseSigning(env, args, projectRoot);
+  } catch (e) {
+    if (!(e instanceof SigningError)) throw e;
+    console.error(e.message);
+    process.exit(1);
+  }
+  if (env[SIGNING_PROPERTIES_ENV]) console.log(`正式版的簽名設定：${env[SIGNING_PROPERTIES_ENV]}`);
 
   const sdkDir = findSdkDir(env);
   if (sdkDir) {
