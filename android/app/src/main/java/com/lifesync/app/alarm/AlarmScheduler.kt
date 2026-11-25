@@ -10,41 +10,112 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.lifesync.app.BuildConfig
 import com.lifesync.app.MainActivity
 import com.lifesync.app.R
 import org.json.JSONObject
 
 /**
- * 專注計時鬧鐘的原生部分（外掛 [PomodoroAlarmPlugin] 和廣播接收器 [AlarmReceiver] 共用）。
- * 做法見手機同步設計第 9 節：
- * - 用 `AlarmManager.setAlarmClock` 排在絕對時間（打瞌睡模式也準時，狀態列有鬧鐘圖示），不用前景服務；
- * - 計時中：低重要性的常駐通知，系統自己倒數（不必每秒更新）；
- * - 時間到：鬧鐘頻道的高重要性通知 + FLAG_INSISTENT（鈴聲一直重複到通知被取消）+ 震動。
+ * 計時中常駐通知的內容（[AlarmScheduler.showOngoing]）。
+ * chronometer：DOWN = 系統自己倒數到 baseMs；UP = 從 baseMs 往上數；null = 不顯示時間（例如「已暫停・剩 12:34」）。
+ */
+data class OngoingSpec(
+    val title: String,
+    val text: String,
+    val chronometer: Chronometer? = null,
+    val baseMs: Long? = null,
+) {
+    enum class Chronometer { DOWN, UP }
+
+    fun toJson(): JSONObject {
+        val json = JSONObject().put("title", title).put("text", text)
+        if (chronometer != null && baseMs != null) json.put("chronometer", chronometer.name.lowercase()).put("baseMs", baseMs)
+        return json
+    }
+
+    companion object {
+        /** 讀回 [toJson] 存的內容；title、text 不是字串時回傳 null。只有 chronometer 沒有 baseMs 時當成不顯示時間 */
+        fun fromJson(json: JSONObject?): OngoingSpec? {
+            if (json == null) return null
+            val title = json.opt("title") as? String ?: return null
+            val text = json.opt("text") as? String ?: return null
+            val baseMs = (json.opt("baseMs") as? Number)?.toLong()
+            val chronometer = when (json.opt("chronometer")) {
+                "down" -> Chronometer.DOWN
+                "up" -> Chronometer.UP
+                else -> null
+            }
+            return if (chronometer == null || baseMs == null) OngoingSpec(title, text) else OngoingSpec(title, text, chronometer, baseMs)
+        }
+    }
+}
+
+/**
+ * 專注計時鬧鐘的原生部分（外掛 [PomodoroAlarmPlugin]、廣播接收器 [AlarmReceiver]、響鈴服務 [RingingService] 共用）。
+ * 做法見第 4 階段計畫（P1～P4、P8、P13、P14）：
+ * - 響鈴的鬧鐘用 `AlarmManager.setAlarmClock` 排在絕對時間（打瞌睡模式也準時，狀態列有鬧鐘圖示）；
+ *   沒有準時鬧鐘權限時改用 `setAndAllowWhileIdle`（可能晚幾分鐘）。
+ * - 心流模式的保護鬧鐘（guard）一律用 `setAndAllowWhileIdle`：不響、狀態列沒有鬧鐘圖示，觸發後自己再排下一次。
+ * - 計時中：低重要性的常駐通知，系統自己倒數或往上數（不必每秒更新）。
+ * - 時間到：由響鈴服務 [RingingService] 播鬧鐘鈴聲、震動，直到按停止；它的通知在「專注計時時間到」頻道（v2，
+ *   頻道本身不出聲，聲音由服務放）。服務起不來時才改用舊的「專注計時鈴聲（備用）」頻道（v1）的一直重複的鈴聲通知。
  */
 object AlarmScheduler {
+    /** 舊的鈴聲頻道：只在響鈴服務起不來時用（鈴聲、震動寫在頻道上，通知加 FLAG_INSISTENT 一直重複） */
     const val ALARM_CHANNEL_ID = "pomodoro_alarm_v1"
+
+    /** 時間到的頻道：響鈴服務的通知（頻道不出聲、不震動，服務自己放） */
+    const val RING_CHANNEL_ID = "pomodoro_ring_v2"
     const val COUNTDOWN_CHANNEL_ID = "pomodoro_countdown_v1"
     const val COUNTDOWN_NOTIFICATION_ID = 7100
+
+    /** 備用的鈴聲通知（響鈴服務起不來時） */
     const val RINGING_NOTIFICATION_ID = 7101
+
+    /** 響鈴服務的通知 */
+    const val RING_SERVICE_NOTIFICATION_ID = 7102
+
+    /** 鈴聲自動停了之後留下的說明 */
+    const val RING_NOTICE_NOTIFICATION_ID = 7103
 
     const val ACTION_FIRE = "com.lifesync.app.alarm.FIRE"
     const val ACTION_STOP_RINGING = "com.lifesync.app.alarm.STOP_RINGING"
     const val ACTION_RINGING_DISMISSED = "com.lifesync.app.alarm.RINGING_DISMISSED"
     const val EXTRA_RUN_ID = "runId"
+    const val EXTRA_MODE = "mode"
+    const val EXTRA_TITLE = "title"
+    const val EXTRA_TEXT = "text"
 
     /** 從鈴聲通知點進 App 時帶的 extra（外掛用它記下「點通知停掉」） */
     const val EXTRA_OPENED_FROM_RINGING = "com.lifesync.app.alarm.OPENED_FROM_RINGING"
+
+    /** 排鬧鐘的方式 */
+    enum class Mode(val id: String) {
+        /** 時間到要響 */
+        RING("ring"),
+
+        /** 心流模式的保護鬧鐘：不響，只記下來、再排下一次 */
+        GUARD("guard");
+
+        companion object {
+            /** 沒寫或看不懂時當成要響（階段 0 排的鬧鐘沒有這個欄位） */
+            fun fromId(id: String?): Mode = entries.firstOrNull { it.id == id } ?: RING
+        }
+    }
 
     private const val REQUEST_FIRE = 7200
     private const val REQUEST_SHOW = 7201
     private const val REQUEST_STOP = 7202
     private const val REQUEST_DISMISSED = 7203
     private const val REQUEST_OPEN_FROM_RINGING = 7204
+    private const val REQUEST_FULL_SCREEN = 7205
+    private const val REQUEST_NOTICE = 7206
 
     private val VIBRATION = longArrayOf(0, 800, 500, 800, 500, 800)
 
@@ -54,21 +125,46 @@ object AlarmScheduler {
     fun canScheduleExactAlarms(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager(context).canScheduleExactAlarms()
 
+    /** 測試版打開「假裝沒有準時鬧鐘權限」時是 true（正式版一律 false） */
+    fun debugForceInexact(context: Context): Boolean =
+        BuildConfig.FLAVOR == "dev" && AlarmStore.get(context).debugForceInexact
+
+    /** 這次排響鈴的鬧鐘能不能用準時鬧鐘（真的有權限，而且測試版沒有假裝沒有） */
+    fun exactAlarmsAllowed(context: Context): Boolean = canScheduleExactAlarms(context) && !debugForceInexact(context)
+
     /**
-     * 排在 [triggerAtMs]（牆上時間）。同一時間只有一個鬧鐘：再排一次會取代前一個（同一個 PendingIntent）。
-     * @throws SecurityException 沒有準時鬧鐘權限
+     * 排在 [triggerAtMs]（牆上時間）。同一時間只有一個鬧鐘：再排一次會取代前一個（同一個 PendingIntent，
+     * 響鈴和保護鬧鐘也共用這一個）。
+     * - [Mode.RING]：能用準時鬧鐘就用 setAlarmClock；不能時 [allowInexact] 才改用 setAndAllowWhileIdle，否則丟 SecurityException。
+     * - [Mode.GUARD]：一律 setAndAllowWhileIdle。
+     * @return 是不是準時鬧鐘
+     * @throws SecurityException 沒有準時鬧鐘權限、又不准改用不準時的
      */
-    fun scheduleAlarm(context: Context, runId: String, triggerAtMs: Long) {
-        val show = PendingIntent.getActivity(
-            context, REQUEST_SHOW, openAppIntent(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val info = AlarmManager.AlarmClockInfo(triggerAtMs, show)
-        alarmManager(context).setAlarmClock(info, firePendingIntent(context, runId, PendingIntent.FLAG_UPDATE_CURRENT)!!)
+    fun scheduleAlarm(
+        context: Context,
+        runId: String,
+        triggerAtMs: Long,
+        mode: Mode = Mode.RING,
+        allowInexact: Boolean = false,
+    ): Boolean {
+        if (mode == Mode.RING && !allowInexact && !exactAlarmsAllowed(context)) {
+            throw SecurityException("Exact alarms are not allowed for this app")
+        }
+        val fire = firePendingIntent(context, runId, mode, PendingIntent.FLAG_UPDATE_CURRENT)!!
+        if (mode == Mode.RING && exactAlarmsAllowed(context)) {
+            val show = PendingIntent.getActivity(
+                context, REQUEST_SHOW, openAppIntent(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarmManager(context).setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, show), fire)
+            return true
+        }
+        alarmManager(context).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, fire)
+        return false
     }
 
     /** 取消排著的鬧鐘，並讓 PendingIntent 失效（之後 [isAlarmPending] 回傳 false） */
     fun cancelAlarm(context: Context) {
-        val pending = firePendingIntent(context, null, PendingIntent.FLAG_NO_CREATE) ?: return
+        val pending = firePendingIntent(context, null, null, PendingIntent.FLAG_NO_CREATE) ?: return
         alarmManager(context).cancel(pending)
         pending.cancel()
     }
@@ -77,15 +173,17 @@ object AlarmScheduler {
      * 自己的鬧鐘還在不在：用 FLAG_NO_CREATE 查 PendingIntent。
      * 響過、App 取消時都會讓它失效；重開機、強制停止（Android 15 起）系統會清掉。
      */
-    fun isAlarmPending(context: Context): Boolean = firePendingIntent(context, null, PendingIntent.FLAG_NO_CREATE) != null
+    fun isAlarmPending(context: Context): Boolean = firePendingIntent(context, null, null, PendingIntent.FLAG_NO_CREATE) != null
 
     /** 系統的「下一個鬧鐘」是不是我們的（所有 App 的鬧鐘裡最早的那個；別的 App 的鬧鐘比較早時是 false） */
     fun nextAlarmClockIsOurs(context: Context): Boolean =
         alarmManager(context).nextAlarmClock?.showIntent?.creatorPackage == context.packageName
 
-    private fun firePendingIntent(context: Context, runId: String?, flags: Int): PendingIntent? {
+    /** extra 不影響是不是同一個 PendingIntent（系統只比 action 和接收器），所以響鈴、保護鬧鐘共用同一個 */
+    private fun firePendingIntent(context: Context, runId: String?, mode: Mode?, flags: Int): PendingIntent? {
         val intent = Intent(context, AlarmReceiver::class.java).setAction(ACTION_FIRE)
         if (runId != null) intent.putExtra(EXTRA_RUN_ID, runId)
+        if (mode != null) intent.putExtra(EXTRA_MODE, mode.id)
         return PendingIntent.getBroadcast(context, REQUEST_FIRE, intent, flags or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -94,8 +192,9 @@ object AlarmScheduler {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
-        val alarm = NotificationChannel(ALARM_CHANNEL_ID, "專注計時鈴聲", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "時間到時響鈴、震動，直到你按停止"
+        // 已經建立的頻道再建一次只會更新名稱和說明（用戶調過的重要性、聲音不會被改回來）
+        val alarm = NotificationChannel(ALARM_CHANNEL_ID, "專注計時鈴聲（備用）", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "平常用不到：手機不讓 LifeSync 用響鈴服務時，改用這個響鈴、震動，直到你按停止"
             setSound(
                 alarmSoundUri(),
                 AudioAttributes.Builder()
@@ -108,6 +207,13 @@ object AlarmScheduler {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setBypassDnd(true)
         }
+        val ring = NotificationChannel(RING_CHANNEL_ID, "專注計時時間到", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "時間到時跳出來、在鎖定畫面顯示；鈴聲和震動由 LifeSync 自己放，一直響到你按停止"
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
+        }
         val countdown = NotificationChannel(COUNTDOWN_CHANNEL_ID, "專注計時倒數", NotificationManager.IMPORTANCE_LOW).apply {
             description = "計時中在通知列顯示剩下的時間（不響、不震動）"
             setSound(null, null)
@@ -115,20 +221,16 @@ object AlarmScheduler {
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
-        manager.createNotificationChannels(listOf(alarm, countdown))
+        manager.createNotificationChannels(listOf(alarm, ring, countdown))
     }
 
-    /** 計時中的常駐通知：系統自己倒數到 [triggerAtMs] */
-    fun showCountdown(context: Context, triggerAtMs: Long, title: String, text: String) {
+    /** 計時中的常駐通知（倒數、往上數，或只有文字）。再呼叫一次會換掉內容 */
+    fun showOngoing(context: Context, spec: OngoingSpec) {
         ensureChannels(context)
-        val notification = NotificationCompat.Builder(context, COUNTDOWN_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, COUNTDOWN_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_alarm)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setWhen(triggerAtMs)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(true)
+            .setContentTitle(spec.title)
+            .setContentText(spec.text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -136,25 +238,56 @@ object AlarmScheduler {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent(context, REQUEST_SHOW, false))
-            .build()
-        notify(context, COUNTDOWN_NOTIFICATION_ID, notification)
+        if (spec.chronometer != null && spec.baseMs != null) {
+            builder.setWhen(spec.baseMs)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(spec.chronometer == OngoingSpec.Chronometer.DOWN)
+        } else {
+            builder.setShowWhen(false)
+        }
+        notify(context, COUNTDOWN_NOTIFICATION_ID, builder.build())
     }
 
-    fun cancelCountdown(context: Context) = NotificationManagerCompat.from(context).cancel(COUNTDOWN_NOTIFICATION_ID)
+    /** 舊的寫法：系統自己倒數到 [triggerAtMs] 的常駐通知 */
+    fun showCountdown(context: Context, triggerAtMs: Long, title: String, text: String) =
+        showOngoing(context, OngoingSpec(title, text, OngoingSpec.Chronometer.DOWN, triggerAtMs))
 
-    /** 時間到的鈴聲通知：一直響、一直震動，直到按「停止鈴聲」、滑掉、點進 App 或從 JS 取消 */
+    fun cancelOngoing(context: Context) = NotificationManagerCompat.from(context).cancel(COUNTDOWN_NOTIFICATION_ID)
+
+    fun isOngoingShowing(context: Context): Boolean = isShowing(context, COUNTDOWN_NOTIFICATION_ID)
+
+    /**
+     * 響鈴服務的通知：時間到頻道（v2）、鎖定畫面看得到、螢幕關著時打開全螢幕的「停止鈴聲」畫面（[AlarmRingingActivity]）。
+     * 按「停止鈴聲」、滑掉、點進 App 都會停。
+     */
+    fun buildServiceRingingNotification(context: Context, runId: String, title: String, text: String): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, RING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // 不用 setSilent：它把通知放進「不提醒」的群組，系統會連跳出來、全螢幕畫面一起擋掉。
+            // 頻道本身沒有聲音和震動（鈴聲由服務放），Android 8 以前也不寫聲音，所以不會多響一次。
+            .setOnlyAlertOnce(true)
+            // Android 12 起前景服務的通知可能晚 10 秒才出現；鬧鐘要馬上出現
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setFullScreenIntent(fullScreenPendingIntent(context, runId, title, text), true)
+            .setContentIntent(openAppPendingIntent(context, REQUEST_OPEN_FROM_RINGING, true, runId))
+            .setDeleteIntent(receiverPendingIntent(context, REQUEST_DISMISSED, ACTION_RINGING_DISMISSED, runId))
+            .addAction(0, "停止鈴聲", receiverPendingIntent(context, REQUEST_STOP, ACTION_STOP_RINGING, runId))
+            .build()
+    }
+
+    /**
+     * 備用的鈴聲通知（響鈴服務起不來時）：舊頻道（v1）的鈴聲一直重複、一直震動，
+     * 直到按「停止鈴聲」、滑掉、點進 App 或從 JS 取消。
+     */
     fun showRinging(context: Context, runId: String, title: String, text: String) {
         ensureChannels(context)
-        val stop = PendingIntent.getBroadcast(
-            context, REQUEST_STOP,
-            Intent(context, AlarmReceiver::class.java).setAction(ACTION_STOP_RINGING).putExtra(EXTRA_RUN_ID, runId),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val dismissed = PendingIntent.getBroadcast(
-            context, REQUEST_DISMISSED,
-            Intent(context, AlarmReceiver::class.java).setAction(ACTION_RINGING_DISMISSED).putExtra(EXTRA_RUN_ID, runId),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         val notification = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(title)
@@ -166,9 +299,10 @@ object AlarmScheduler {
             .setSound(alarmSoundUri(), android.media.AudioManager.STREAM_ALARM)
             .setVibrate(VIBRATION)
             .setAutoCancel(true)
+            .setFullScreenIntent(fullScreenPendingIntent(context, runId, title, text), true)
             .setContentIntent(openAppPendingIntent(context, REQUEST_OPEN_FROM_RINGING, true, runId))
-            .setDeleteIntent(dismissed)
-            .addAction(0, "停止鈴聲", stop)
+            .setDeleteIntent(receiverPendingIntent(context, REQUEST_DISMISSED, ACTION_RINGING_DISMISSED, runId))
+            .addAction(0, "停止鈴聲", receiverPendingIntent(context, REQUEST_STOP, ACTION_STOP_RINGING, runId))
             .build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
         notify(context, RINGING_NOTIFICATION_ID, notification)
@@ -176,9 +310,31 @@ object AlarmScheduler {
 
     fun cancelRinging(context: Context) = NotificationManagerCompat.from(context).cancel(RINGING_NOTIFICATION_ID)
 
-    fun isRinging(context: Context): Boolean = isShowing(context, RINGING_NOTIFICATION_ID)
+    /** 備用的鈴聲通知還在不在 */
+    fun isFallbackRingingShowing(context: Context): Boolean = isShowing(context, RINGING_NOTIFICATION_ID)
 
-    fun isCountdownShowing(context: Context): Boolean = isShowing(context, COUNTDOWN_NOTIFICATION_ID)
+    /** 響鈴服務的通知還在不在 */
+    fun isServiceRingingShowing(context: Context): Boolean = isShowing(context, RING_SERVICE_NOTIFICATION_ID)
+
+    /** 還在響：響鈴服務在響（這個程序裡），或備用的鈴聲通知還在 */
+    fun isRinging(context: Context): Boolean = RingingService.isRingingInProcess || isFallbackRingingShowing(context)
+
+    /** 鈴聲自動停了之後，留一則不出聲的說明（點了打開 App） */
+    fun showRingNotice(context: Context, title: String, text: String) {
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, RING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPendingIntent(context, REQUEST_NOTICE, false))
+            .build()
+        notify(context, RING_NOTICE_NOTIFICATION_ID, notification)
+    }
 
     private fun isShowing(context: Context, id: Int): Boolean =
         context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == id }
@@ -193,13 +349,17 @@ object AlarmScheduler {
         return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    /** 鬧鐘頻道目前的重要性（用戶可能在設定裡把它調低，例如不跳出來、不響） */
+    /** 頻道目前的重要性（用戶可能在設定裡把它調低，例如不跳出來、不響） */
     fun channelImportance(context: Context, channelId: String): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         return context.getSystemService(NotificationManager::class.java).getNotificationChannel(channelId)?.importance
     }
 
-    private fun notify(context: Context, id: Int, notification: Notification) {
+    /** 能不能用全螢幕通知（螢幕關著時亮起來顯示「停止鈴聲」畫面）；Android 14 起用戶可以在設定裡關掉 */
+    fun canUseFullScreenIntent(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    fun notify(context: Context, id: Int, notification: Notification) {
         // 沒有通知權限時系統直接丟掉（不會丟例外以外的錯）；鬧鐘本身照樣觸發、照樣有紀錄
         try {
             NotificationManagerCompat.from(context).notify(id, notification)
@@ -208,17 +368,35 @@ object AlarmScheduler {
         }
     }
 
-    private fun alarmSoundUri() =
+    private fun alarmSoundUri(): Uri? =
         RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-    private fun openAppIntent(context: Context) =
+    fun openAppIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     private fun openAppPendingIntent(context: Context, requestCode: Int, fromRinging: Boolean, runId: String? = null): PendingIntent {
         val intent = openAppIntent(context)
         if (fromRinging) intent.putExtra(EXTRA_OPENED_FROM_RINGING, true).putExtra(EXTRA_RUN_ID, runId)
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun receiverPendingIntent(context: Context, requestCode: Int, action: String, runId: String): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, requestCode,
+            Intent(context, AlarmReceiver::class.java).setAction(action).putExtra(EXTRA_RUN_ID, runId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun fullScreenPendingIntent(context: Context, runId: String, title: String, text: String): PendingIntent {
+        val intent = Intent(context, AlarmRingingActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+            .putExtra(EXTRA_RUN_ID, runId)
+            .putExtra(EXTRA_TITLE, title)
+            .putExtra(EXTRA_TEXT, text)
+        return PendingIntent.getActivity(
+            context, REQUEST_FULL_SCREEN, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun alarmManager(context: Context) = context.getSystemService(AlarmManager::class.java)
