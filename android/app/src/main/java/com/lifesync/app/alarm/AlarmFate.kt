@@ -24,12 +24,30 @@ object AlarmFate {
     /** ApplicationExitInfo.REASON_USER_STOPPED（Android 14 起）：從系統的「執行中的 App」停止 */
     const val EXIT_REASON_USER_STOPPED = 11
 
+    /** ApplicationExitInfo.REASON_PACKAGE_UPDATED（Android 14 起）：App 更新（重新安裝）時被關掉 */
+    const val EXIT_REASON_PACKAGE_UPDATED = 16
+
     /**
      * 時間過了這麼久還沒收到觸發，就當成「系統沒有把鬧鐘送到 App」。
      * 系統的準時鬧鐘通常幾毫秒內就送到（模擬器上 10 ms 左右，App 沒在跑時約 0.3～0.5 秒）；
      * 留一分鐘，避免剛好在響的那一刻打開 App 時誤判。
      */
     const val DELIVERY_GRACE_MS = 60 * 1000L
+
+    /**
+     * 不準時的鬧鐘（沒有準時鬧鐘權限時的響鈴鬧鐘、心流的保護鬧鐘，都是 setAndAllowWhileIdle）：
+     * 系統給的時間範圍是「排定到該響」的 3/4，最多 1 小時（模擬器 dumpsys alarm 看到 300 分鐘後的保護鬧鐘 window=+1h），
+     * 打瞌睡模式下同一個 App 大約 9 分鐘才放行一次；範圍過了再多等 [INEXACT_EXTRA_GRACE_MS] 才當成沒送到。
+     */
+    const val INEXACT_MAX_WINDOW_MS = 60 * 60 * 1000L
+    const val INEXACT_EXTRA_GRACE_MS = 15 * 60 * 1000L
+
+    /** 這個鬧鐘時間過了多久還沒收到，才算沒送到 */
+    fun deliveryGraceMs(exact: Boolean, scheduledAtMs: Long, triggerAtMs: Long): Long {
+        if (exact) return DELIVERY_GRACE_MS
+        val window = ((triggerAtMs - scheduledAtMs).coerceAtLeast(0) * 3 / 4).coerceAtMost(INEXACT_MAX_WINDOW_MS)
+        return window + INEXACT_EXTRA_GRACE_MS
+    }
 
     /** 估算的開機時間（現在時間 − 開機後經過的時間）差超過這麼多，才當成重開機（調整系統時間也會讓它變） */
     const val BOOT_TIME_TOLERANCE_MS = 5 * 60 * 1000L
@@ -52,6 +70,24 @@ object AlarmFate {
 
         /** 同一次開機裡鬧鐘不見了：App 被強制停止 */
         LOST_FORCE_STOP,
+    }
+
+    /**
+     * 同一次開機裡鬧鐘不見了（[Fate.LOST_FORCE_STOP]）的原因，給畫面選要說哪一句（JS 的 run.lostCause）：
+     * - FORCE_STOP：強制停止（結束紀錄是強制停止，或沒有可用的結束紀錄：鬧鐘不見了通常就是被強制停止）
+     * - PACKAGE_UPDATED：App 更新時被關掉
+     * - UNKNOWN：結束紀錄是別的原因（例如廠商的清理功能記成「其他」）
+     */
+    enum class Cause { FORCE_STOP, PACKAGE_UPDATED, UNKNOWN }
+
+    /**
+     * 從這次用到的結束紀錄判斷原因（[Result.usedExit] 是 false 時傳 null）。
+     * 只看原因代號：小米等廠商的說明文字常常和原生 Android 不同，看不懂的說明不影響判斷。
+     */
+    fun causeOf(exit: Exit?): Cause = when (exit?.reason) {
+        null, EXIT_REASON_USER_REQUESTED, EXIT_REASON_USER_STOPPED -> Cause.FORCE_STOP
+        EXIT_REASON_PACKAGE_UPDATED -> Cause.PACKAGE_UPDATED
+        else -> Cause.UNKNOWN
     }
 
     /** 停止時間是從哪裡來的 */
@@ -89,6 +125,8 @@ object AlarmFate {
         val shutdown: Shutdown?,
         /** 系統記下的、最近一次 App 結束的原因和時間 */
         val lastExit: Exit?,
+        /** 時間過了多久還沒收到才算沒送到（[deliveryGraceMs]；準時鬧鐘是 [DELIVERY_GRACE_MS]） */
+        val deliveryGraceMs: Long = DELIVERY_GRACE_MS,
     )
 
     data class Result(
@@ -100,6 +138,8 @@ object AlarmFate {
         val confirmedByExitReason: Boolean = false,
         /** 停止時間和原因用的是 [Input.lastExit]（是 false 時，那筆結束紀錄和這次無關，不要拿來說明原因） */
         val usedExit: Boolean = false,
+        /** 只有 LOST_FORCE_STOP 有：[causeOf] 的結果 */
+        val cause: Cause? = null,
     )
 
     fun rebooted(input: Input): Boolean {
@@ -114,7 +154,7 @@ object AlarmFate {
         if (input.fired) return Result(Fate.FIRED)
         // 鬧鐘還在：時間沒到是還排著；時間過了還沒收到，是系統沒送到（鬧鐘不見了的情況在下面，原因比較明確）
         if (input.pendingAlive) {
-            return if (input.nowMs > input.triggerAtMs + DELIVERY_GRACE_MS) Result(Fate.NOT_DELIVERED) else Result(Fate.STILL_SCHEDULED)
+            return if (input.nowMs > input.triggerAtMs + input.deliveryGraceMs) Result(Fate.NOT_DELIVERED) else Result(Fate.STILL_SCHEDULED)
         }
 
         val lastSeen = input.lastSeenMs?.takeIf { it >= input.scheduledAtMs }
@@ -136,9 +176,9 @@ object AlarmFate {
         }
         val confirmed = exit != null && (exit.reason == EXIT_REASON_USER_REQUESTED || exit.reason == EXIT_REASON_USER_STOPPED)
         return when {
-            exit != null -> Result(Fate.LOST_FORCE_STOP, exit.timestampMs, StopTimeSource.EXIT_INFO, confirmed, usedExit = true)
-            lastSeen != null -> Result(Fate.LOST_FORCE_STOP, lastSeen, StopTimeSource.LAST_SEEN)
-            else -> Result(Fate.LOST_FORCE_STOP, input.scheduledAtMs, StopTimeSource.SCHEDULED_AT)
+            exit != null -> Result(Fate.LOST_FORCE_STOP, exit.timestampMs, StopTimeSource.EXIT_INFO, confirmed, usedExit = true, cause = causeOf(exit))
+            lastSeen != null -> Result(Fate.LOST_FORCE_STOP, lastSeen, StopTimeSource.LAST_SEEN, cause = causeOf(null))
+            else -> Result(Fate.LOST_FORCE_STOP, input.scheduledAtMs, StopTimeSource.SCHEDULED_AT, cause = causeOf(null))
         }
     }
 }

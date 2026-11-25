@@ -105,6 +105,7 @@ const STOPPED_BY_TEXT: Record<RingStoppedBy, string> = {
   app: '在 App 裡按停止',
   fullscreen_button: '按了鎖定畫面上的按鈕',
   safety_limit: '響了 60 分鐘，自動停了',
+  process_died: '響到一半 App 被手機關掉，鈴聲跟著停了',
 };
 
 /**

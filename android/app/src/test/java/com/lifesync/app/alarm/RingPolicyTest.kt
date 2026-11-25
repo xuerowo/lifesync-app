@@ -2,7 +2,9 @@ package com.lifesync.app.alarm
 
 import com.lifesync.app.alarm.RingPolicy.FgsType
 import com.lifesync.app.alarm.RingPolicy.SoundSource
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,5 +76,50 @@ class RingPolicyTest {
         assertTrue(RingPolicy.VIBRATION_TIMINGS.all { it >= 0 })
         // 重複的那一段要有震動（奇數格是震動）
         assertEquals(1, RingPolicy.VIBRATION_REPEAT_INDEX % 2)
+    }
+
+    @Test
+    fun `記著響鈴服務在響、程序裡卻沒在響，才是響到一半程序被關掉`() {
+        assertTrue(RingPolicy.diedWhileRinging("service", false))
+        assertFalse(RingPolicy.diedWhileRinging("service", true))
+        // 備用的鈴聲通知是系統的通知，程序死了也照響
+        assertFalse(RingPolicy.diedWhileRinging("notification", false))
+        assertFalse(RingPolicy.diedWhileRinging(null, false))
+    }
+
+    @Test
+    fun `process_died 只記一次，之後的停止方式不會蓋掉`() {
+        val run = JSONObject().put("runId", "pomodoro-1").put("firedAtMs", 1_000L)
+        assertTrue(RingPolicy.recordRingStopped(run, 5_000L, AlarmEvents.BY_PROCESS_DIED))
+        assertFalse(RingPolicy.recordRingStopped(run, 6_000L, AlarmEvents.BY_PROCESS_DIED))
+        assertFalse(RingPolicy.recordRingStopped(run, 7_000L, AlarmEvents.BY_APP))
+        assertEquals(5_000L, run.getLong("ringStoppedAtMs"))
+        assertEquals("process_died", run.getString("ringStoppedBy"))
+    }
+
+    @Test
+    fun `沒響過的不記鈴聲停了`() {
+        val run = JSONObject().put("runId", "pomodoro-1")
+        assertFalse(RingPolicy.recordRingStopped(run, 5_000L, AlarmEvents.BY_APP))
+        assertFalse(run.has("ringStoppedAtMs"))
+    }
+
+    @Test
+    fun `補響之後停的時候照樣記得下來，之前的紀錄留著`() {
+        val run = JSONObject().put("runId", "pomodoro-1").put("firedAtMs", 1_000L)
+        RingPolicy.recordRingStopped(run, 5_000L, AlarmEvents.BY_PROCESS_DIED)
+        RingPolicy.markRingNow(run, 9_000L)
+        assertEquals(9_000L, run.getLong("ringNowAtMs"))
+        assertFalse(run.has("ringStoppedAtMs"))
+        assertEquals(5_000L, run.getLong("earlierRingStoppedAtMs"))
+        assertEquals("process_died", run.getString("earlierRingStoppedBy"))
+        assertTrue(RingPolicy.recordRingStopped(run, 12_000L, AlarmEvents.BY_NOTIFICATION_BUTTON))
+        assertEquals("notification_button", run.getString("ringStoppedBy"))
+
+        // 鬧鐘還沒響、App 就叫它補響（例如時間到之前 App 被停掉）：停的時候也記
+        val notFired = JSONObject().put("runId", "pomodoro-2")
+        RingPolicy.markRingNow(notFired, 9_000L)
+        assertFalse(notFired.has("earlierRingStoppedAtMs"))
+        assertTrue(RingPolicy.recordRingStopped(notFired, 10_000L, AlarmEvents.BY_APP))
     }
 }

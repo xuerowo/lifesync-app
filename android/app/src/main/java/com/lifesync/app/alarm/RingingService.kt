@@ -52,6 +52,9 @@ class RingingService : Service() {
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
+        /** start、stop、recordIfDied 互相排隊（外掛的執行緒、廣播接收器、主執行緒都會呼叫），不會看到對方改到一半的狀態 */
+        private val lock = Any()
+
         /** 響鈴服務在這個程序裡響著（還沒真的開始放聲音、正在啟動時也算） */
         val isRingingInProcess: Boolean get() = ringingToken != null
 
@@ -62,10 +65,12 @@ class RingingService : Service() {
          * 開始響。先試響鈴服務；系統不讓 App 從背景開前景服務時，改用備用的鈴聲通知。
          * @return 實際用的方式：service 或 notification（也記在 [AlarmStore.ringing]）
          */
-        fun start(context: Context, runId: String?, title: String, text: String): String {
+        fun start(context: Context, runId: String?, title: String, text: String): String = synchronized(lock) {
             val app = context.applicationContext
             val token = runId ?: ""
             val store = AlarmStore.get(app)
+            // 上一個程序響到一半被關掉留下的狀態：先記成 process_died，不要被這次蓋掉
+            recordIfDied(app)
             val previous = ringingToken
             // 換成另一次的鈴聲（例如還在響時又要求響一次）：前一次記成被 App 停掉
             if (previous != null && previous != token) AlarmEvents.ringingStopped(app, previous, AlarmEvents.BY_APP)
@@ -78,15 +83,16 @@ class RingingService : Service() {
                 .putExtra(AlarmScheduler.EXTRA_RUN_ID, token)
                 .putExtra(AlarmScheduler.EXTRA_TITLE, title)
                 .putExtra(AlarmScheduler.EXTRA_TEXT, text)
-            return try {
+            try {
                 ContextCompat.startForegroundService(app, intent)
                 "service"
             } catch (e: Exception) {
                 // Android 12 起從背景開前景服務被擋是 ForegroundServiceStartNotAllowedException（IllegalStateException 的一種）
                 val blocked = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException
                 Log.w(TAG, "ringing service could not start (${if (blocked) "not allowed" else e.javaClass.simpleName}); using the backup notification")
-                ringingToken = null
+                // 先把狀態改成備用通知、再清掉程序裡的旗標（中間不會出現「記著響鈴服務、程序裡卻沒在響」）
                 startFallback(app, token, title, text, sinceMs, if (blocked) "start_not_allowed" else e.javaClass.simpleName)
+                ringingToken = null
                 "notification"
             }
         }
@@ -103,9 +109,11 @@ class RingingService : Service() {
          * 哪個執行緒都可以呼叫：服務的收尾交給主執行緒。
          * @param runId 通知、全螢幕畫面帶來的那一次；沒給就用正在響的那一次
          */
-        fun stop(context: Context, by: String, runId: String? = null): Boolean {
+        fun stop(context: Context, by: String, runId: String? = null): Boolean = synchronized(lock) {
             val app = context.applicationContext
             val store = AlarmStore.get(app)
+            // 上一個程序響到一半被關掉：記成 process_died（不是這次的停止方式）
+            recordIfDied(app)
             val state = store.ringing
             val token = ringingToken
             ringingToken = null
@@ -123,7 +131,27 @@ class RingingService : Service() {
             val id = runId?.takeIf { it.isNotEmpty() } ?: token?.takeIf { it.isNotEmpty() } ?: state?.optString("runId")
             if (was && !id.isNullOrEmpty()) AlarmEvents.ringingStopped(app, id, by)
             if (was) app.sendBroadcast(Intent(ACTION_RINGING_ENDED).setPackage(app.packageName))
-            return was
+            was
+        }
+
+        /**
+         * 記著響鈴服務在響、這個程序裡卻沒在響（[RingPolicy.diedWhileRinging]）：上一個程序在響的途中被系統關掉了。
+         * 在那一筆記 ringStoppedBy = process_died（時間用系統記的結束時間，沒有就用現在），清掉狀態。
+         * 外掛打開時（launchCheck）最先呼叫；start、stop 也會先呼叫，不讓它們悄悄蓋掉。
+         * @return 有沒有發現（發現的是哪一筆 runId；沒有是 null）
+         */
+        fun recordIfDied(context: Context, exitTimestampMs: Long? = null): String? = synchronized(lock) {
+            val app = context.applicationContext
+            val store = AlarmStore.get(app)
+            val state = store.ringing ?: return@synchronized null
+            if (!RingPolicy.diedWhileRinging(state.optString("mode"), isRingingInProcess)) return@synchronized null
+            store.ringing = null
+            val runId = state.optString("runId")
+            val since = state.optLong("sinceMs")
+            val at = exitTimestampMs?.takeIf { it >= since && it <= System.currentTimeMillis() } ?: System.currentTimeMillis()
+            Log.i(TAG, "the app was closed while ringing; recording process_died")
+            if (runId.isNotEmpty()) AlarmEvents.ringingStopped(app, runId, AlarmEvents.BY_PROCESS_DIED, at)
+            runId
         }
 
         private fun runOnMain(block: () -> Unit) {
@@ -181,10 +209,12 @@ class RingingService : Service() {
         val type = goForeground(notification)
         if (type == null) {
             // 每種類型都被拒絕：改用備用的鈴聲通知
-            if (ringingToken == token) {
-                ringingToken = null
-                val since = AlarmStore.get(this).ringing?.optLong("sinceMs") ?: System.currentTimeMillis()
-                startFallback(this, token, title, text, since, "start_foreground_failed")
+            synchronized(lock) {
+                if (ringingToken == token) {
+                    val since = AlarmStore.get(this).ringing?.optLong("sinceMs") ?: System.currentTimeMillis()
+                    startFallback(this, token, title, text, since, "start_foreground_failed")
+                    ringingToken = null
+                }
             }
             stopIfIdle()
             return START_NOT_STICKY

@@ -127,7 +127,7 @@ object AlarmScheduler {
 
     /** 測試版打開「假裝沒有準時鬧鐘權限」時是 true（正式版一律 false） */
     fun debugForceInexact(context: Context): Boolean =
-        BuildConfig.FLAVOR == "dev" && AlarmStore.get(context).debugForceInexact
+        AlarmRequest.debugAllowed(BuildConfig.FLAVOR) && AlarmStore.get(context).debugForceInexact
 
     /** 這次排響鈴的鬧鐘能不能用準時鬧鐘（真的有權限，而且測試版沒有假裝沒有） */
     fun exactAlarmsAllowed(context: Context): Boolean = canScheduleExactAlarms(context) && !debugForceInexact(context)
@@ -353,6 +353,22 @@ object AlarmScheduler {
     fun channelImportance(context: Context, channelId: String): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         return context.getSystemService(NotificationManager::class.java).getNotificationChannel(channelId)?.importance
+    }
+
+    /**
+     * 頻道在鎖定畫面的顯示方式（Notification.VISIBILITY_*：1 = 全部顯示、0 = 隱藏內容、-1 = 不顯示；
+     * -1000 = 頻道沒有特別設定，跟著系統）；Android 8 以前、頻道還沒建立是 null
+     */
+    fun channelLockscreenVisibility(context: Context, channelId: String): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return context.getSystemService(NotificationManager::class.java).getNotificationChannel(channelId)?.lockscreenVisibility
+    }
+
+    /** 鬧鐘音量和最大值（響鈴服務用鬧鐘音量放鈴聲；0 就聽不到） */
+    fun alarmVolume(context: Context): Pair<Int, Int>? {
+        val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return null
+        return audio.getStreamVolume(android.media.AudioManager.STREAM_ALARM) to
+            audio.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM)
     }
 
     /** 能不能用全螢幕通知（螢幕關著時亮起來顯示「停止鈴聲」畫面）；Android 14 起用戶可以在設定裡關掉 */

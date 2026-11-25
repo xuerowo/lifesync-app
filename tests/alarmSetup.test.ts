@@ -63,7 +63,8 @@ describe('issuesFromStatus', () => {
     const plugin: PomodoroAlarmStatus = {
       sdkInt: 34, manufacturer: 'Xiaomi', model: '23127PN0CC', appId: 'com.lifesync.app', notificationPermission: 'granted',
       notificationsEnabled: true, alarmChannelEnabled: true, countdownChannelEnabled: true, canScheduleExactAlarms: true,
-      ignoringBatteryOptimizations: false,
+      ignoringBatteryOptimizations: false, canUseFullScreenIntent: true, ringChannelEnabled: true, ringChannelImportance: 4,
+      ringChannelLockscreenVisibility: 1, alarmVolume: 5, alarmVolumeMax: 7, debugForceInexact: false,
     };
     expect(issuesFromStatus(plugin)).toEqual([]);
   });
