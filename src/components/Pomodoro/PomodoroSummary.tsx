@@ -7,6 +7,7 @@ import { formatDisplayTime } from '../../utils/displayFormat.ts';
 import { segmentWidthPercent, taskMarkerPercent, timelinePercent } from '../../domain/pomodoroChart.ts';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { useSystemBarStyle } from '../../platform/systemBars.ts';
+import { SHEET_BACKDROP, SHEET_PANEL, SHEET_HEADER, SHEET_BODY } from '../Shared/phoneSheet.ts';
 import type { PomodoroEvent, PomodoroEventType, PomodoroRecord } from '../../types/data.ts';
 
 interface PomodoroSummaryProps {
@@ -71,7 +72,7 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
   // 以下（畫面）一定有 stats，直接讀 stats 的欄位（和上面的 startTime、timeline 等是同一個值）
 
   return createPortal(
-    <div style={{ zIndex: 9999 }} className="fixed inset-0 flex items-center justify-center safe-p-4">
+    <div style={{ zIndex: 9999 }} className={`fixed inset-0 flex items-center justify-center safe-p-4 ${SHEET_BACKDROP}`}>
       {/* 全域遮罩層 */}
       <motion.div
         initial={{ opacity: 0 }}
@@ -84,51 +85,54 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white/90 backdrop-blur-2xl w-full max-w-2xl rounded-[48px] shadow-2xl border border-white/40 overflow-hidden flex flex-col max-h-[90vh]"
+        // 手機上是從下面滑上來的面板（SHEET_PANEL）：高度用 dvh 算、扣掉狀態列，不會跑到系統列底下
+        className={`bg-white/90 backdrop-blur-2xl w-full max-w-2xl rounded-[48px] shadow-2xl border border-white/40 overflow-hidden flex flex-col max-h-[90vh] ${SHEET_PANEL}`}
       >
         {/* Header */}
-        <div className="p-8 border-b border-sky-100 flex justify-between items-center bg-gradient-to-r from-sky-500/5 to-indigo-500/5">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-sky-500 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-sky-200">
+        <div className={`p-8 border-b border-sky-100 flex justify-between items-center bg-gradient-to-r from-sky-500/5 to-indigo-500/5 ${SHEET_HEADER}`}>
+          <div className="flex items-center gap-4 max-md:gap-3 max-md:min-w-0">
+            <div className="w-12 h-12 max-md:w-10 max-md:h-10 max-md:shrink-0 bg-sky-500 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-sky-200">
               <Trophy className="w-6 h-6" />
             </div>
-            <h2 className="text-2xl font-black text-sky-900">這次專注的紀錄</h2>
+            <h2 className="text-2xl max-md:text-xl font-black text-sky-900">這次專注的紀錄</h2>
           </div>
           {onClose && (
-            <button onClick={onClose} title="關閉" aria-label="關閉" className="p-2 hover:bg-sky-50 rounded-full text-sky-400 hover:text-sky-600 transition-colors">
+            <button onClick={onClose} title="關閉" aria-label="關閉" className="p-2 max-md:shrink-0 hover:bg-sky-50 rounded-full text-sky-400 hover:text-sky-600 transition-colors">
               <X className="w-6 h-6" />
             </button>
           )}
         </div>
 
-        <div className="p-8 overflow-y-auto custom-scrollbar space-y-8">
+        {/* 手機上：沒有「下一步」時內容就是最下面一塊，要讓開手勢列（SHEET_BODY）；有的話由下面的按鈕列讓開 */}
+        <div className={`p-8 overflow-y-auto custom-scrollbar space-y-8 max-md:space-y-6 ${onConfirm ? 'max-md:p-5' : SHEET_BODY}`}>
           {/* Stats Grid */}
-          <div className="grid grid-cols-3 gap-4">
-            <div className="bg-sky-50/50 p-6 rounded-[32px] border border-sky-100 text-center">
-              <span className="text-[10px] font-black text-sky-600 uppercase tracking-widest block mb-2">全程時間</span>
+          {/* 手機上三格擠不下（「00:30」會超出框外），改成一列一個 */}
+          <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1 max-md:gap-2">
+            <div className="bg-sky-50/50 p-6 rounded-[32px] border border-sky-100 text-center max-md:flex max-md:items-center max-md:justify-between max-md:gap-3 max-md:px-5 max-md:py-3 max-md:rounded-2xl max-md:text-left">
+              <span className="text-[10px] font-black text-sky-600 uppercase tracking-widest block mb-2 max-md:mb-0">全程時間</span>
               {/* 和旁邊的專注時間用同一種寫法（分:秒），方便比較 */}
-              <p className="text-3xl font-black text-sky-800 font-mono">{formatFlowTime(Math.round(stats.totalDuration || 0))}</p>
+              <p className="text-3xl max-md:text-2xl max-md:shrink-0 font-black text-sky-800 font-mono">{formatFlowTime(Math.round(stats.totalDuration || 0))}</p>
             </div>
-            <div className="bg-indigo-50/50 p-6 rounded-[32px] border border-indigo-100 text-center">
-              <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-2">專注時間（含心流）</span>
-              <p className="text-3xl font-black text-indigo-800 font-mono">
+            <div className="bg-indigo-50/50 p-6 rounded-[32px] border border-indigo-100 text-center max-md:flex max-md:items-center max-md:justify-between max-md:gap-3 max-md:px-5 max-md:py-3 max-md:rounded-2xl max-md:text-left">
+              <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-2 max-md:mb-0">專注時間（含心流）</span>
+              <p className="text-3xl max-md:text-2xl max-md:shrink-0 font-black text-indigo-800 font-mono">
                 {/* 和結算畫面、抽卡券用同一個數字 */}
                 {formatFlowTime(pomodoroWorkSeconds(stats.timeline))}
               </p>
             </div>
-            <div className="bg-emerald-50/50 p-6 rounded-[32px] border border-emerald-100 text-center">
-              <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest block mb-2">完成任務</span>
-              <p className="text-3xl font-black text-sky-800 font-mono">{stats.tasks.filter(t => t.isCompleted).length}</p>
+            <div className="bg-emerald-50/50 p-6 rounded-[32px] border border-emerald-100 text-center max-md:flex max-md:items-center max-md:justify-between max-md:gap-3 max-md:px-5 max-md:py-3 max-md:rounded-2xl max-md:text-left">
+              <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest block mb-2 max-md:mb-0">完成任務</span>
+              <p className="text-3xl max-md:text-2xl max-md:shrink-0 font-black text-sky-800 font-mono">{stats.tasks.filter(t => t.isCompleted).length}</p>
             </div>
           </div>
 
           {/* Timeline Chart */}
           <div className="space-y-4">
-            <div className="flex justify-between items-end px-1">
+            <div className="flex justify-between items-end px-1 max-md:flex-col max-md:items-start max-md:gap-2">
               <h3 className="font-black text-sky-900 flex items-center gap-2">
                 <Timer className="w-5 h-5 text-sky-500" /> 時間分配
               </h3>
-              <div className="flex gap-4">
+              <div className="flex gap-4 max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-1">
                 <div className="flex items-center gap-1.5">
                   <div className="w-2 h-2 rounded-full bg-sky-400" />
                   <span className="text-[10px] font-bold text-slate-500">專注</span>
@@ -190,7 +194,8 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
                   return (
                     <div
                       key={`time-${i}`}
-                      className="absolute top-12 flex flex-col items-center -translate-x-1/2 transition-all duration-300 hover:z-[100] group/time pointer-events-auto"
+                      // 手機上寬度不夠，中間的時間標籤會疊在一起，只留開始和結束
+                      className={`absolute top-12 flex flex-col items-center -translate-x-1/2 transition-all duration-300 hover:z-[100] group/time pointer-events-auto ${isEdge ? '' : 'max-md:hidden'}`}
                       style={{ left: `${left}%` }}
                     >
                       <div className={`w-px h-10 transition-colors ${
@@ -239,9 +244,11 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
                   >
                     {/* 1. Info Box Above Bar */}
                     <div className="absolute top-[44px] flex flex-col items-center -translate-x-1/2 -translate-y-full pointer-events-auto">
-                      <div className="bg-emerald-500/20 backdrop-blur-xl px-2 py-1 rounded-xl shadow-xl border border-white/40 flex flex-col items-center min-w-[70px] transition-all group-hover/task:scale-110 group-hover/task:bg-emerald-500/40 group-hover/task:border-emerald-300">
-                        <p className="text-[9px] font-black text-emerald-900 whitespace-nowrap mb-0.5 group-hover/task:text-emerald-950">{m.taskTitle}</p>
-                        <p className="text-[8px] font-black text-emerald-800 whitespace-nowrap opacity-70 group-hover/task:opacity-100">{formatDisplayTime(m.time)}</p>
+                      {/* 手機上放不下任務名稱和時間（下面的任務清單有），只畫一個勾 */}
+                      <div className="bg-emerald-500/20 backdrop-blur-xl px-2 py-1 rounded-xl shadow-xl border border-white/40 flex flex-col items-center min-w-[70px] max-md:min-w-0 max-md:p-1 max-md:rounded-full transition-all group-hover/task:scale-110 group-hover/task:bg-emerald-500/40 group-hover/task:border-emerald-300">
+                        <p className="text-[9px] font-black text-emerald-900 whitespace-nowrap mb-0.5 group-hover/task:text-emerald-950 max-md:hidden">{m.taskTitle}</p>
+                        <p className="text-[8px] font-black text-emerald-800 whitespace-nowrap opacity-70 group-hover/task:opacity-100 max-md:hidden">{formatDisplayTime(m.time)}</p>
+                        <CheckCircle2 className="hidden max-md:block w-3.5 h-3.5 text-emerald-700" />
                         <div className="absolute top-full left-1/2 -translate-x-1/2 w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[5px] border-t-emerald-500/20 group-hover/task:border-t-emerald-500/40" />
                       </div>
                     </div>
@@ -249,8 +256,8 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
                     {/* 2. Connection Line (Through the bar) - Dashed */}
                     <div className="absolute top-[44px] h-10 w-px -translate-x-1/2 border-l border-dashed border-emerald-400/40 group-hover/task:border-emerald-500/80 transition-colors z-0" />
 
-                    {/* 3. Check Icon Below Bar (Aligned with time labels) */}
-                    <div className="absolute top-12 flex flex-col items-center -translate-x-1/2 pointer-events-auto">
+                    {/* 3. Check Icon Below Bar (Aligned with time labels)；手機上改成畫在上面那個勾，免得蓋住開始、結束時間 */}
+                    <div className="absolute top-12 flex flex-col items-center -translate-x-1/2 pointer-events-auto max-md:hidden">
                       <div className="w-px h-10 border-l border-dashed border-emerald-400/40 group-hover/task:border-emerald-500 transition-colors" />
                       <div className="mt-0.5 bg-emerald-500 text-white p-1 rounded-full shadow-lg z-20 border-2 border-white transition-all group-hover/task:scale-125 group-hover/task:shadow-emerald-200">
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -290,10 +297,10 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
 
         {/* Footer */}
         {onConfirm && (
-          <div className="p-8 bg-white border-t border-sky-50 flex gap-4 relative z-10">
+          <div className="p-8 bg-white border-t border-sky-50 flex gap-4 relative z-10 max-md:p-5 max-md:pb-[max(1.25rem,var(--app-safe-bottom))]">
             <button
               onClick={onConfirm}
-              className="flex-grow py-5 bg-sky-500 hover:bg-sky-600 text-white rounded-[24px] font-black text-lg shadow-xl shadow-sky-200 transition-all hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-3"
+              className="flex-grow py-5 max-md:py-4 bg-sky-500 hover:bg-sky-600 text-white rounded-[24px] font-black text-lg shadow-xl shadow-sky-200 transition-all hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-3"
             >
               下一步 <ArrowRight className="w-6 h-6" />
             </button>

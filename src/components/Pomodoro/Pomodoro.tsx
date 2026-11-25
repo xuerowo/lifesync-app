@@ -71,6 +71,17 @@ interface PomodoroProps {
   setAlarmMuted?: Dispatch<SetStateAction<boolean>>;
 }
 
+/**
+ * 只有圖示的控制鈕（結束、暫停、提早休息、心流…）：手指點按時看不到滑鼠停留的提示，
+ * 所以在按鈕下方多一行字說明（第 3 階段計畫 D6）。有滑鼠時那行字不顯示，畫面和原本一樣。
+ */
+const CaptionedControl = ({ caption, className = '', children }: { caption: string; className?: string; children: React.ReactNode }) => (
+  <div className={`flex flex-col items-center gap-1.5 ${className}`}>
+    {children}
+    <span className="hidden no-hover:block text-[11px] font-bold leading-none text-slate-500 whitespace-nowrap">{caption}</span>
+  </div>
+);
+
 const Pomodoro = ({
   subTasks,
   onTaskComplete,
@@ -526,9 +537,9 @@ const Pomodoro = ({
                                 disabled={selectedIndex === 0}
                                 title="上移"
                                 aria-label="上移"
-                                className="p-0.5 text-sky-500 hover:text-sky-700 disabled:opacity-30 hover:bg-sky-50 rounded"
+                                className="p-1 md:p-0.5 text-sky-500 hover:text-sky-700 disabled:opacity-30 hover:bg-sky-50 rounded"
                               >
-                                <ChevronUp className="w-3 h-3" />
+                                <ChevronUp className="w-4 h-4 md:w-3 md:h-3" />
                               </button>
                               <button
                                 onClick={() => {
@@ -541,9 +552,9 @@ const Pomodoro = ({
                                 disabled={selectedIndex === selectedTaskIds.length - 1}
                                 title="下移"
                                 aria-label="下移"
-                                className="p-0.5 text-sky-500 hover:text-sky-700 disabled:opacity-30 hover:bg-sky-50 rounded"
+                                className="p-1 md:p-0.5 text-sky-500 hover:text-sky-700 disabled:opacity-30 hover:bg-sky-50 rounded"
                               >
-                                <ChevronDown className="w-3 h-3" />
+                                <ChevronDown className="w-4 h-4 md:w-3 md:h-3" />
                               </button>
                             </div>
                           )}
@@ -590,7 +601,8 @@ const Pomodoro = ({
         'bg-sky-300/20'
       }`} />
 
-      <div className="absolute top-6 md:top-8 left-0 right-0 px-6 md:px-8 flex justify-between items-start z-10">
+      {/* 手機上排在大數字上方（不疊在上面），否則數字會蓋住「專注中」；電腦版照舊固定在卡片頂端 */}
+      <div className="relative w-full mb-2 gap-3 md:absolute md:top-8 md:left-0 md:right-0 md:w-auto md:mb-0 md:gap-0 md:px-8 flex justify-between items-start z-10">
         <div className="flex flex-col">
           <span className={`text-[8px] md:text-[10px] font-black uppercase tracking-[0.2em] ${
             status === 'break' ? 'text-emerald-400' :
@@ -611,8 +623,8 @@ const Pomodoro = ({
         </div>
       </div>
 
-      <div className="relative z-10 flex flex-col items-center mb-8 md:mb-12 mt-4 md:mt-8">
-        <div className={`text-[80px] md:text-[120px] leading-none font-black font-mono tracking-tighter drop-shadow-lg tabular-nums ${
+      <div className="relative z-10 flex flex-col items-center mb-8 md:mb-12 mt-2 md:mt-8">
+        <div className={`text-[64px] min-[400px]:text-[72px] md:text-[120px] leading-none font-black font-mono tracking-tighter drop-shadow-lg tabular-nums ${
             status === 'break' ? 'text-emerald-500' :
             status === 'flow' ? 'text-indigo-500' :
             'text-sky-500'
@@ -644,7 +656,7 @@ const Pomodoro = ({
               onClick={() => setIsAddingTask(true)}
               title="加入任務"
               aria-label="加入任務"
-              className="p-1 md:p-1.5 bg-sky-500/10 text-sky-600 rounded-lg hover:bg-sky-500/20 transition-all"
+              className="p-1 md:p-1.5 bg-sky-500/10 text-sky-600 rounded-lg hover:bg-sky-500/20 transition-all touch-target"
             >
               <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" />
             </button>
@@ -694,7 +706,7 @@ const Pomodoro = ({
                               onClick={(e) => { e.stopPropagation(); handleSessionTaskRevert(task.id); }}
                               title="撤銷最近一次完成"
                               aria-label="撤銷最近一次完成"
-                              className="p-0.5 text-rose-300 hover:text-rose-500 transition-colors"
+                              className="p-0.5 text-rose-300 hover:text-rose-500 transition-colors touch-target"
                             >
                               <RotateCcw className="w-2.5 h-2.5 md:w-3 md:h-3" />
                             </button>
@@ -708,12 +720,13 @@ const Pomodoro = ({
                     
                     {/* 這次已經完成過的任務不能移出清單（要先撤銷），否則畫面上的完成數會和結算的券數對不上 */}
                     {((!isInfinite && !isCompleted) || (isInfinite && sessionCount === 0)) && (
-                      <div className="flex items-center gap-0.5 md:gap-1 opacity-0 md:group-hover:opacity-100 transition-opacity shrink-0">
+                      // 滑鼠移到這一列才出現；手指點按（沒有滑鼠）時一直顯示，否則手機上永遠按不到
+                      <div className="flex items-center gap-0.5 md:gap-1 opacity-0 group-hover:opacity-100 no-hover:opacity-100 transition-opacity shrink-0">
                         <button
                           onClick={() => removeSessionTask(task.id)}
                           title="從這次的清單移除（任務本身不會刪掉）"
                           aria-label="從這次的清單移除（任務本身不會刪掉）"
-                          className="p-1 text-slate-400 hover:text-rose-500"
+                          className="p-1 text-slate-400 hover:text-rose-500 touch-target"
                         >
                           <X className="w-3 md:w-3.5 h-3 md:h-3.5" />
                         </button>
@@ -731,14 +744,16 @@ const Pomodoro = ({
         // 時間到：停在 00:00 等你按。等待的時間不算專注也不算休息，按下去才開始下一段
         <div className="relative z-10 flex flex-col items-center gap-3 md:gap-4 w-full max-w-sm md:max-w-md">
           <div className="flex items-center gap-3 md:gap-4 w-full">
-            <button
-              onClick={stopTimer}
-              title="結束並結算"
-              aria-label="結束並結算"
-              className="p-3.5 md:p-4 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95 shrink-0"
-            >
-              <Square className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-            </button>
+            <CaptionedControl caption="結束" className="shrink-0">
+              <button
+                onClick={stopTimer}
+                title="結束並結算"
+                aria-label="結束並結算"
+                className="p-3.5 md:p-4 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95 shrink-0"
+              >
+                <Square className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+              </button>
+            </CaptionedControl>
             {awaiting.next === 'break' ? (() => {
               const info = nextBreakInfo(cycles, settings);
               return (
@@ -799,58 +814,68 @@ const Pomodoro = ({
         </div>
       ) : (
       <div className="relative z-10 flex items-center gap-4 md:gap-6">
-        <button
-          onClick={stopTimer}
-          title="結束並結算"
-          aria-label="結束並結算"
-          className="p-3.5 md:p-4 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
-        >
-          <Square className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-        </button>
+        <CaptionedControl caption="結束">
+          <button
+            onClick={stopTimer}
+            title="結束並結算"
+            aria-label="結束並結算"
+            className="p-3.5 md:p-4 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
+          >
+            <Square className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+          </button>
+        </CaptionedControl>
 
-        <button
-          onClick={togglePause}
-          title={isPaused ? '繼續' : '暫停'}
-          aria-label={isPaused ? '繼續' : '暫停'}
-          className={`p-5 md:p-6 rounded-[24px] md:rounded-[32px] shadow-xl text-white transition-all hover:scale-105 active:scale-95 ${
-            status === 'break' ? 'bg-emerald-400 hover:bg-emerald-500' :
-            status === 'flow' ? 'bg-indigo-400 hover:bg-indigo-500' :
-            'bg-sky-400 hover:bg-sky-500'
-          }`}
-        >
-          {isPaused ? <Play className="w-8 h-8 md:w-10 md:h-10 fill-current" /> : <Pause className="w-8 h-8 md:w-10 md:h-10 fill-current" />}
-        </button>
+        <CaptionedControl caption={isPaused ? '繼續' : '暫停'}>
+          <button
+            onClick={togglePause}
+            title={isPaused ? '繼續' : '暫停'}
+            aria-label={isPaused ? '繼續' : '暫停'}
+            className={`p-5 md:p-6 rounded-[24px] md:rounded-[32px] shadow-xl text-white transition-all hover:scale-105 active:scale-95 ${
+              status === 'break' ? 'bg-emerald-400 hover:bg-emerald-500' :
+              status === 'flow' ? 'bg-indigo-400 hover:bg-indigo-500' :
+              'bg-sky-400 hover:bg-sky-500'
+            }`}
+          >
+            {isPaused ? <Play className="w-8 h-8 md:w-10 md:h-10 fill-current" /> : <Pause className="w-8 h-8 md:w-10 md:h-10 fill-current" />}
+          </button>
+        </CaptionedControl>
 
         {status === 'focus' && (
           <React.Fragment>
+            <CaptionedControl caption="提早休息">
+              <button
+                onClick={skipToBreak}
+                title="提早休息（專注時間照算，但這一輪不算完成）"
+                aria-label="提早休息（專注時間照算，但這一輪不算完成）"
+                className="p-3.5 md:p-4 bg-white hover:bg-emerald-50 text-slate-400 hover:text-emerald-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
+              >
+                <FastForward className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+              </button>
+            </CaptionedControl>
+            <CaptionedControl caption="進入心流">
+              <button
+                onClick={enterFlow}
+                title="進入心流：時間到也不停，繼續計時"
+                aria-label="進入心流：時間到也不停，繼續計時"
+                className="p-3.5 md:p-4 bg-white hover:bg-indigo-50 text-slate-400 hover:text-indigo-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
+              >
+                <InfinityIcon className="w-5 h-5 md:w-6 md:h-6" />
+              </button>
+            </CaptionedControl>
+          </React.Fragment>
+        )}
+
+        {(status === 'flow' || status === 'break') && (
+          <CaptionedControl caption={status === 'flow' ? '結束心流' : '跳過休息'}>
             <button
-              onClick={skipToBreak}
-              title="提早休息（專注時間照算，但這一輪不算完成）"
-              aria-label="提早休息（專注時間照算，但這一輪不算完成）"
+              onClick={status === 'flow' ? endFlow : skipToFocus}
+              title={status === 'flow' ? '結束心流，開始休息' : '跳過休息，開始專注'}
+              aria-label={status === 'flow' ? '結束心流，開始休息' : '跳過休息，開始專注'}
               className="p-3.5 md:p-4 bg-white hover:bg-emerald-50 text-slate-400 hover:text-emerald-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
             >
               <FastForward className="w-5 h-5 md:w-6 md:h-6 fill-current" />
             </button>
-            <button
-              onClick={enterFlow}
-              title="進入心流：時間到也不停，繼續計時"
-              aria-label="進入心流：時間到也不停，繼續計時"
-              className="p-3.5 md:p-4 bg-white hover:bg-indigo-50 text-slate-400 hover:text-indigo-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
-            >
-              <InfinityIcon className="w-5 h-5 md:w-6 md:h-6" />
-            </button>
-          </React.Fragment>
-        )}
-        
-        {(status === 'flow' || status === 'break') && (
-          <button
-            onClick={status === 'flow' ? endFlow : skipToFocus}
-            title={status === 'flow' ? '結束心流，開始休息' : '跳過休息，開始專注'}
-            aria-label={status === 'flow' ? '結束心流，開始休息' : '跳過休息，開始專注'}
-            className="p-3.5 md:p-4 bg-white hover:bg-emerald-50 text-slate-400 hover:text-emerald-500 rounded-2xl md:rounded-[24px] shadow-lg border border-transparent transition-all hover:scale-110 active:scale-95"
-          >
-            <FastForward className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-          </button>
+          </CaptionedControl>
         )}
       </div>
       )}
@@ -886,13 +911,13 @@ const Pomodoro = ({
             <p className="text-xs md:text-sm text-sky-600 font-bold tracking-widest uppercase">本次成果結算</p>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 md:gap-8 mb-8 md:mb-12 w-full max-w-lg">
-            <div className="bg-sky-50 rounded-2xl md:rounded-[32px] p-4 md:p-6 text-center border border-sky-100">
-              <span className="text-[8px] md:text-[10px] font-black text-sky-600 uppercase tracking-widest block mb-1 md:mb-2">專注時間（含心流）</span>
+          <div className="grid grid-cols-2 gap-3 md:gap-8 mb-8 md:mb-12 w-full max-w-lg">
+            <div className="bg-sky-50 rounded-2xl md:rounded-[32px] p-3 md:p-6 text-center border border-sky-100">
+              <span className="text-[8px] md:text-[10px] font-black text-sky-600 uppercase tracking-normal md:tracking-widest block mb-1 md:mb-2">專注時間（含心流）</span>
               <p className="text-xl md:text-3xl font-black text-sky-800">{formatFlowTime(settledWorkSeconds)}</p>
             </div>
-            <div className="bg-emerald-50 rounded-2xl md:rounded-[32px] p-4 md:p-6 text-center border border-emerald-100">
-              <span className="text-[8px] md:text-[10px] font-black text-emerald-400 uppercase tracking-widest block mb-1 md:mb-2">完成任務</span>
+            <div className="bg-emerald-50 rounded-2xl md:rounded-[32px] p-3 md:p-6 text-center border border-emerald-100">
+              <span className="text-[8px] md:text-[10px] font-black text-emerald-400 uppercase tracking-normal md:tracking-widest block mb-1 md:mb-2">完成任務</span>
               <p className="text-xl md:text-3xl font-black text-sky-800">{completedSessionTaskIds.length}</p>
             </div>
           </div>
