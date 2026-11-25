@@ -43,7 +43,7 @@ const COMPUTER_GALLERY_NOTE =
 const PHONE_GALLERY_NOTE =
   '上傳只補傳雲端還沒有的圖片，下載只補這支手機還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
 
-// 鬧鐘小測試只有 Android 測試版用得到，要打開時才載入
+// 「鬧鐘紀錄與小測試」只有 Android 測試版用得到，要打開時才載入
 const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
 
 const SettingsView = () => {
@@ -819,12 +819,12 @@ const SettingsView = () => {
       {/* 雲端圖庫備份（手機：階段 5 才做，按鈕停用） */}
       {onPhone && renderGalleryBlock('phone')}
 
-      {/* 鬧鐘小測試（只有 Android 測試版有） */}
+      {/* 鬧鐘紀錄與小測試（只有 Android 測試版有，正式版永遠不顯示） */}
       {testBuild && (
         <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-              <AlarmClock className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 鬧鐘小測試
+              <AlarmClock className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 鬧鐘紀錄與小測試
             </h2>
             <button
               onClick={() => setShowAlarmTest(v => !v)}
