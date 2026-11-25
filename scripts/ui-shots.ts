@@ -5,7 +5,7 @@
 //
 // 用法（在專案資料夾執行）：
 //   node scripts/ui-shots.ts --port 9301 --desktop --widths 768,1024,1280 --out <資料夾>
-//       電腦版：每個畫面、每個寬度各一張「整頁」截圖（高度＝主畫面捲動區的內容高度），給 ui-diff.cjs 比對
+//       電腦版：每個畫面、每個寬度各一張「整頁」截圖（高度＝主畫面捲動區的內容高度），給 ui-diff.cjs 比對（用 --tolerance 2，原因見 stableShot）
 //   node scripts/ui-shots.ts --port 9301 --phone --checks --out <資料夾>
 //       手機版：每個畫面照「一個螢幕高」分段截圖（往下捲一段截一張），--checks 另外檢查版面、寫出 checks.json
 //       連到電腦版沙盒時自動開啟觸控模擬（沒有滑鼠、手指點按），連到 Android WebView 時用真的畫面
@@ -508,6 +508,8 @@ const MAX_SHOTS = 15;
  *   （對話框自動放進輸入框的焦點框因此不會出現在截圖裡）。
  * - fromSurface: false 每張都一樣，但只畫得出實際視窗大小的範圍（整頁截圖下半截是空白），不能用。
  * - 保險起見仍然連截好幾張取多數，萬一還有沒停下來的東西也看得出來。
+ * - 同一次載入裡每張都一樣，但「重新載入／重跑一次」後，有大片陰影或毛玻璃的畫面（對話框、設定頁等）
+ *   顏色會差 1～2（滿分 255），是 GPU 畫圖本身的誤差，這裡消不掉；所以比對時用 ui-diff.cjs --tolerance 2。
  * 先截 FIRST_SHOTS 張，最多的那張超過一半就用它；不然繼續截到 MAX_SHOTS 張，最多的那張還是不到一半就標記成不穩定。
  */
 async function stableShot(cdp: Cdp): Promise<{ png: Buffer; stable: boolean }> {
