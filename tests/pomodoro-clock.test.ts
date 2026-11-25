@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
+  applyAppStopPause,
+  applyLastTickRule,
+  lastTickMsOf,
   insertChronologically,
   isPausedByAppClose,
   lastEventMs,
@@ -418,5 +421,64 @@ describe('loadPomodoroState：電腦版的結果和改寫前錄下來的一模�
     const outputs = pomodoroStorageCases(400).map(({ values, nowMs }) => loadPomodoroState(storageOf(values), nowMs))
     // 一行一筆，改壞時看得出是哪幾筆不一樣
     await expect(outputs.map(o => JSON.stringify(o)).join('\n') + '\n').toMatchFileSnapshot('./__snapshots__/loadPomodoroState-lastTick.jsonl')
+  })
+})
+
+describe('loadPomodoroState 的 closeRule：手機版先不補暫停', () => {
+  const closedRunning = {
+    pomodoroStatus: 'focus',
+    pomodoroSettings: JSON.stringify(settings),
+    pomodoroIsPaused: 'false',
+    pomodoroTimeline: JSON.stringify(tl(['focus_start', 0])),
+    pomodoroSessionStartTime: at(0),
+    pomodoroPhaseLength: '1500',
+    lastPomodoroTick: String(ms(10)),
+  }
+
+  it('沒給選項和給 lastTick 一樣（電腦版）', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(70))
+    expect(loadPomodoroState(fakeStorage(closedRunning), ms(70), { closeRule: 'lastTick' })).toEqual(s)
+    expect(loadPomodoroState(fakeStorage(closedRunning), ms(70), {})).toEqual(s)
+    expect(s.isPaused).toBe(true)
+  })
+
+  it('native：關了很久也不補暫停，照樣計時（交給 decideStartup 決定）', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(70), { closeRule: 'native' })
+    expect(s.isPaused).toBe(false)
+    expect(s.closedGap).toBeNull()
+    expect(s.timeline).toEqual(tl(['focus_start', 0]))
+    expect(isPausedByAppClose(s.timeline, s.isPaused)).toBe(false)
+  })
+
+  it('native 讀出來的再套上電腦版規則，就和電腦版一模一樣（400 筆存檔）', () => {
+    for (const { values, nowMs } of pomodoroStorageCases(400)) {
+      const native = loadPomodoroState(storageOf(values), nowMs, { closeRule: 'native' })
+      const desktop = loadPomodoroState(storageOf(values), nowMs)
+      expect(applyLastTickRule(native, lastTickMsOf(values.lastPomodoroTick ?? null), nowMs)).toEqual(desktop)
+      // 除了補上的暫停，其他欄位都一樣
+      expect({ ...native, timeline: null, isPaused: null, closedGap: null }).toEqual({ ...desktop, timeline: null, isPaused: null, closedGap: null })
+    }
+  })
+
+  it('applyLastTickRule：不用補時原樣回傳同一個物件', () => {
+    const s = loadPomodoroState(fakeStorage(closedRunning), ms(10) + 1000, { closeRule: 'native' })
+    expect(applyLastTickRule(s, ms(10), ms(10) + 1000)).toBe(s)
+    expect(applyLastTickRule(s, null, ms(500))).toBe(s)
+  })
+
+  it('applyAppStopPause：停止時間比最後一個事件早時，從最後一個事件開始暫停', () => {
+    const s = loadPomodoroState(fakeStorage({ ...closedRunning, pomodoroTimeline: JSON.stringify(tl(['focus_start', 0], ['task_complete', 8])) }), ms(20), { closeRule: 'native' })
+    const paused = applyAppStopPause(s, ms(5), ms(20))
+    expect(paused.timeline.at(-1)).toEqual({ type: 'pause_start', time: at(8), reason: 'app_closed' })
+    expect(paused.closedGap).toEqual({ fromMs: ms(8), toMs: ms(20) })
+    expect(paused.isPaused).toBe(true)
+    expect(s.timeline).toHaveLength(2)
+  })
+
+  it('lastTickMsOf：看不懂的值是 null', () => {
+    expect(lastTickMsOf(String(ms(3)))).toBe(ms(3))
+    expect(lastTickMsOf(null)).toBeNull()
+    expect(lastTickMsOf('')).toBeNull()
+    expect(lastTickMsOf('xyz')).toBeNull()
   })
 })
