@@ -11,7 +11,7 @@ import type {
   FullBackupFailure,
   GalleryRestoreResult,
 } from '../platform/fullBackupTypes.ts';
-import { sizeText } from './galleryText.ts';
+import { approxSizeText } from './galleryText.ts';
 
 /** 最多列出幾張失敗的圖片（和雲端圖庫的結果一樣） */
 const MAX_LISTED_FAILURES = 3;
@@ -169,7 +169,7 @@ export function zipExportSuccessMessage(result: Extract<FullBackupExportResult, 
   const lines = [
     '完整備份匯出成功！',
     `檔名：${result.fileName}`,
-    `裡面有 ${result.imageCount} 張圖片，整個檔案約 ${sizeText(result.totalBytes)}。`,
+    `裡面有 ${result.imageCount} 張圖片，整個檔案${approxSizeText(result.totalBytes)}。`,
   ];
   if (result.missingReferencedImages > 0) {
     lines.push(`資料用到的圖片裡有 ${result.missingReferencedImages} 張${device === 'phone' ? '這支手機' : '這台電腦'}沒有，備份裡少了這幾張。`);
