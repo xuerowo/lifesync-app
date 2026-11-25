@@ -23,9 +23,9 @@ import { runFolderRestore, runZipExport, runZipRestore } from './fullBackupFlow.
 import type { FlowDevice, MissingImagesChoice, MissingImagesInfo } from './fullBackupFlow.ts';
 
 /** 正在做的事（畫面上的說明） */
-type Step = 'export' | 'download' | 'open' | 'sync' | 'gallery' | 'data' | 'read';
+type BackupStep = 'export' | 'download' | 'open' | 'sync' | 'gallery' | 'data' | 'read';
 
-const STEP_TEXT: Record<Step, string> = {
+const STEP_TEXT: Record<BackupStep, string> = {
   export: '正在匯出完整備份……',
   download: '正在下載缺的圖片……（進度在下面的「雲端圖庫」）',
   open: '正在讀備份檔、檢查內容……（還沒改任何東西）',
@@ -36,7 +36,7 @@ const STEP_TEXT: Record<Step, string> = {
 };
 
 /** 這幾步可以按「取消」（同步和換資料的那一下不行） */
-const CANCELLABLE: ReadonlySet<Step> = new Set<Step>(['export', 'download', 'open', 'gallery']);
+const CANCELLABLE: ReadonlySet<BackupStep> = new Set<BackupStep>(['export', 'download', 'open', 'gallery']);
 // （以前的資料夾讀資料很快，不給取消；放圖片時和原本一樣也可以按進度面板的「中斷」）
 
 function progressText(p: FullBackupProgress | null): string | null {
@@ -68,8 +68,60 @@ const cardButton =
 const promptButton =
   'px-4 py-2.5 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 text-[13px] md:text-sm font-black hover:bg-sky-50 transition-colors text-left';
 
+export interface MissingImagesPromptProps {
+  /** 資料用到、這支手機沒有的圖片張數 */
+  missing: number;
+  /** 其中雲端有、可以先下載的張數 */
+  downloadable: number;
+  downloadableBytes: number;
+  /** 已經下載過一次，還是有缺 */
+  afterDownload: boolean;
+  onChoose: (choice: MissingImagesChoice) => void;
+}
+
+/** 手機匯出前缺圖片時的詢問（D18）：先下載缺的、照樣匯出，或取消 */
+export const MissingImagesPrompt = ({ missing, downloadable, downloadableBytes, afterDownload, onChoose }: MissingImagesPromptProps) => (
+  <div role="dialog" aria-label="有圖片這支手機還沒有" className="p-4 md:p-5 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-3 text-left">
+    <p className="text-[13px] md:text-sm font-bold text-amber-800 whitespace-pre-line break-words">
+      {afterDownload ? STILL_MISSING_AFTER_DOWNLOAD_TEXT : missingImagesPromptText(missing, downloadable)}
+    </p>
+    <div className="flex flex-col gap-2">
+      {downloadable > 0 && (
+        <button type="button" onClick={() => onChoose('download')} className={promptButton}>
+          {downloadMissingFirstLabel(downloadable, downloadableBytes)}
+        </button>
+      )}
+      <button type="button" onClick={() => onChoose('export')} className={promptButton}>
+        {exportAnywayLabel(missing)}
+      </button>
+      <button type="button" onClick={() => onChoose('cancel')} className="text-[13px] md:text-sm font-black text-amber-700 underline self-start">
+        取消，不匯出
+      </button>
+    </div>
+  </div>
+);
+
+/** 正在做哪一步和進度；可以取消的步驟有「取消」鈕 */
+export const BackupStepStatus = ({ step, detail, onCancel }: { step: BackupStep; detail: string | null; onCancel: () => void }) => (
+  <div role="status" className="p-4 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center gap-3 text-left max-md:flex-col max-md:items-stretch">
+    <div className="flex-1 min-w-0 space-y-1">
+      <p className="text-[13px] md:text-sm font-black text-sky-900 break-words">{STEP_TEXT[step]}</p>
+      {detail && <p className="text-[12px] md:text-xs font-bold text-sky-600">{detail}</p>}
+    </div>
+    {CANCELLABLE.has(step) && (
+      <button
+        type="button"
+        onClick={onCancel}
+        className="px-4 py-2 rounded-2xl bg-white border-2 border-rose-200 text-rose-600 text-[13px] md:text-sm font-black inline-flex items-center justify-center gap-1"
+      >
+        <X className="w-4 h-4" /> 取消
+      </button>
+    )}
+  </div>
+);
+
 const BackupZipActions = ({ device, syncDevice, sync, syncActive, data, busy, setBusy, clearProgress }: BackupZipActionsProps) => {
-  const [step, setStep] = useState<Step | null>(null);
+  const [step, setStep] = useState<BackupStep | null>(null);
   const [progress, setProgress] = useState<FullBackupProgress | null>(null);
   const [prompt, setPrompt] = useState<{ info: MissingImagesInfo; afterDownload: boolean } | null>(null);
   const answer = useRef<((choice: MissingImagesChoice) => void) | null>(null);
@@ -110,7 +162,7 @@ const BackupZipActions = ({ device, syncDevice, sync, syncActive, data, busy, se
     if (message) alert(message);
   };
 
-  const onStep = (s: Step) => {
+  const onStep = (s: BackupStep) => {
     setStep(s);
     setProgress(null);
   };
@@ -217,43 +269,16 @@ const BackupZipActions = ({ device, syncDevice, sync, syncActive, data, busy, se
       </div>
 
       {prompt && (
-        <div role="dialog" aria-label="有圖片這支手機還沒有" className="p-4 md:p-5 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-3 text-left">
-          <p className="text-[13px] md:text-sm font-bold text-amber-800 whitespace-pre-line break-words">
-            {prompt.afterDownload ? STILL_MISSING_AFTER_DOWNLOAD_TEXT : missingImagesPromptText(prompt.info.missing, prompt.info.downloadable)}
-          </p>
-          <div className="flex flex-col gap-2">
-            {prompt.info.downloadable > 0 && (
-              <button type="button" onClick={() => choose('download')} className={promptButton}>
-                {downloadMissingFirstLabel(prompt.info.downloadable, prompt.info.downloadableBytes)}
-              </button>
-            )}
-            <button type="button" onClick={() => choose('export')} className={promptButton}>
-              {exportAnywayLabel(prompt.info.missing)}
-            </button>
-            <button type="button" onClick={() => choose('cancel')} className="text-[13px] md:text-sm font-black text-amber-700 underline self-start">
-              取消，不匯出
-            </button>
-          </div>
-        </div>
+        <MissingImagesPrompt
+          missing={prompt.info.missing}
+          downloadable={prompt.info.downloadable}
+          downloadableBytes={prompt.info.downloadableBytes}
+          afterDownload={prompt.afterDownload}
+          onChoose={choose}
+        />
       )}
 
-      {step && (
-        <div role="status" className="p-4 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center gap-3 text-left max-md:flex-col max-md:items-stretch">
-          <div className="flex-1 min-w-0 space-y-1">
-            <p className="text-[13px] md:text-sm font-black text-sky-900 break-words">{STEP_TEXT[step]}</p>
-            {detail && <p className="text-[12px] md:text-xs font-bold text-sky-600">{detail}</p>}
-          </div>
-          {CANCELLABLE.has(step) && (
-            <button
-              type="button"
-              onClick={() => void handleCancel()}
-              className="px-4 py-2 rounded-2xl bg-white border-2 border-rose-200 text-rose-600 text-[13px] md:text-sm font-black inline-flex items-center justify-center gap-1"
-            >
-              <X className="w-4 h-4" /> 取消
-            </button>
-          )}
-        </div>
-      )}
+      {step && <BackupStepStatus step={step} detail={detail} onCancel={() => void handleCancel()} />}
 
       {device === 'computer' && (
         <button

@@ -131,7 +131,7 @@ describe('還原完整備份 zip（D17）', () => {
     expect(message).toContain('原本的資料已經在手機上另外備份了一份。');
     // 確認文字：不蓋掉、這份備份是什麼、兩台一起回到這份資料
     expect(confirms[0]).toContain('已經有同名的圖片一律保留原本的，不會被蓋掉');
-    expect(confirms[0]).toContain('在電腦上匯出，有 3 張圖片（約 3 MB）');
+    expect(confirms[0]).toContain('在電腦上匯出，有 3 張圖片（約 3\u00a0MB）');
     expect(confirms[0]).toContain('另一台裝置同步時也會跟著回到這份資料');
     expect(confirms[0]).not.toContain('新同步已經打開');
   });
@@ -342,7 +342,7 @@ describe('匯出完整備份 zip', () => {
   });
 
   it('D18 的兩個按鈕和說明', () => {
-    expect(downloadMissingFirstLabel(2, 3.4 * 1024 * 1024)).toBe('先下載缺的 2 張（約 3.4 MB，只在 Wi-Fi）');
+    expect(downloadMissingFirstLabel(2, 3.4 * 1024 * 1024)).toBe('先下載缺的 2 張（約 3.4\u00a0MB，只在 Wi-Fi）');
     expect(exportAnywayLabel(3)).toBe('照樣匯出（備份裡少 3 張）');
     expect(missingImagesPromptText(3, 2)).toContain('其中 2 張可以先從雲端下載');
     expect(missingImagesPromptText(3, 0)).toContain('現在沒辦法先下載');

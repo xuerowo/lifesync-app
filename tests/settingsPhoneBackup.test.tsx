@@ -84,8 +84,8 @@ describe('手機的設定頁：完整備份 zip 和雲端圖庫', () => {
   it('雲端圖庫卡片顯示圖庫同步的狀態和「下載全部圖片」', () => {
     expect(html).toContain('雲端圖庫');
     expect(html).toContain('還有 2 張等著上傳');
-    expect(html).toContain('這台少了 7 張（約 21.3 MB），要看的時候會自動下載');
-    expect(html).toContain('還有 7 張、約 21.3 MB');
+    expect(html).toContain('這台少了 7 張（約 21.3\u00a0MB），要看的時候會自動下載');
+    expect(html).toContain('還有 7 張、約 21.3\u00a0MB');
     expect(html).toContain('連上 Wi-Fi 時自動下載全部圖片');
   });
 

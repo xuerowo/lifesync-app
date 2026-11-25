@@ -56,7 +56,7 @@ describe('圖庫狀態的白話說法', () => {
   it('還有幾張等著上傳、這台少了幾張（手機附大約大小）', () => {
     const s = status({ pendingUploads: 3, missingLocal: 12, downloadAll: dl({ remaining: 12, remainingBytes: 34.5 * MB }) });
     expect(texts(s)).toContain('還有 3 張等著上傳');
-    expect(texts(s)).toContain('這台少了 12 張（約 34.5 MB），要看的時候會自動下載');
+    expect(texts(s)).toContain('這台少了 12 張（約 34.5\u00a0MB），要看的時候會自動下載');
     // 電腦不知道大小，背景會自動下載
     expect(texts({ ...s, downloadAll: null }, 'desktop')).toContain('這台少了 12 張，會在背景自動下載');
   });
@@ -82,11 +82,11 @@ describe('圖庫狀態的白話說法', () => {
   });
 
   it('大小的說法', () => {
-    expect(sizeText(0)).toBe('0 MB');
-    expect(sizeText(1000)).toBe('不到 0.1 MB');
-    expect(sizeText(3.44 * MB)).toBe('3.4 MB');
-    expect(sizeText(264.4 * MB)).toBe('264 MB');
-    expect(sizeText(1.25 * 1024 * MB)).toBe('1.3 GB');
+    expect(sizeText(0)).toBe('0\u00a0MB');
+    expect(sizeText(1000)).toBe('不到 0.1\u00a0MB');
+    expect(sizeText(3.44 * MB)).toBe('3.4\u00a0MB');
+    expect(sizeText(264.4 * MB)).toBe('264\u00a0MB');
+    expect(sizeText(1.25 * 1024 * MB)).toBe('1.3\u00a0GB');
   });
 });
 
@@ -100,17 +100,17 @@ describe('手機的「下載全部圖片」', () => {
   it('空間不夠：說要多少、另外留 200 MB', () => {
     expect(DOWNLOAD_ALL_SPACE_MARGIN_BYTES).toBe(200 * MB);
     const line = downloadAllStatusLine(dl({ state: 'refused', reason: 'noSpace', remaining: 50, remainingBytes: 264 * MB }));
-    expect(line?.text).toContain('手機的空間不夠：還要下載約 264 MB，另外要留 200 MB 給手機自己用。');
+    expect(line?.text).toContain('手機的空間不夠：還要下載約 264\u00a0MB，另外要留 200\u00a0MB 給手機自己用。');
   });
 
   it('下載中：顯示剩幾張和「停止下載」；不在下載時顯示「還有 N 張、約 X MB」', () => {
     const running = view({ status: status({ missingLocal: 4, downloadAll: dl({ state: 'running', remaining: 4, remainingBytes: 8 * MB }) }) });
-    expect(textOf(running)).toContain('正在下載全部圖片：還剩 4 張（約 8 MB）');
+    expect(textOf(running)).toContain('正在下載全部圖片：還剩 4 張（約 8\u00a0MB）');
     expect(running).toContain('停止下載');
     expect(running).not.toContain('還有 4 張、約');
 
     const idle = view({ status: status({ missingLocal: 4, downloadAll: dl({ remaining: 4, remainingBytes: 8 * MB }) }) });
-    expect(idle).toContain('還有 4 張、約 8 MB');
+    expect(idle).toContain('還有 4 張、約 8\u00a0MB');
     expect(idle).toContain('下載全部圖片');
     const button = idle.slice(idle.lastIndexOf('<button', idle.indexOf('下載全部圖片')), idle.indexOf('下載全部圖片'));
     expect(button).not.toContain('disabled=""');

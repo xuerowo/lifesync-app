@@ -15,19 +15,21 @@ export interface GalleryLine {
 }
 
 const MB = 1024 * 1024;
+/** 不換行空白 */
+const NBSP = '\u00a0';
 
-/** 位元組 → 「3.4 MB」「1.2 GB」這種說法（很小時說「不到 0.1 MB」） */
+/** 位元組 → 「3.4 MB」「1.2 GB」這種說法（很小時說「不到 0.1 MB」）。數字和單位中間是不換行空白，窄螢幕上才不會把「MB」單獨擠到下一行 */
 export function sizeText(bytes: number): string {
   const n = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (n === 0) return '0 MB';
-  if (n < 0.1 * MB) return '不到 0.1 MB';
-  if (n >= 1024 * MB) return `${Math.round((n / (1024 * MB)) * 10) / 10} GB`;
-  if (n >= 100 * MB) return `${Math.round(n / MB)} MB`;
-  return `${Math.round((n / MB) * 10) / 10} MB`;
+  if (n === 0) return `0${NBSP}MB`;
+  if (n < 0.1 * MB) return `不到 0.1${NBSP}MB`;
+  if (n >= 1024 * MB) return `${Math.round((n / (1024 * MB)) * 10) / 10}${NBSP}GB`;
+  if (n >= 100 * MB) return `${Math.round(n / MB)}${NBSP}MB`;
+  return `${Math.round((n / MB) * 10) / 10}${NBSP}MB`;
 }
 
 /** 「下載全部圖片」要多留給手機用的空間（和 gallerySync.ts 的 DOWNLOAD_ALL_SPACE_MARGIN_BYTES 一樣） */
-const SPACE_MARGIN_TEXT = '200 MB';
+const SPACE_MARGIN_TEXT = `200${NBSP}MB`;
 
 export const GALLERY_CARD_TITLE = '雲端圖庫';
 
