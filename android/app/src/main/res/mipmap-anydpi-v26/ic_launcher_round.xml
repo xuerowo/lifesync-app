@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8 以上的自適應圖示：背景是單色（values/ic_launcher_background.xml，測試版在 src/dev/res 換成琥珀色），
+     前景是 App 的圖案（mipmap-*/ic_launcher_foreground.png，兩個版本共用）。兩者都由 scripts/make-android-icons.ps1 產生。
+     沒有單色主題圖示（monochrome）：第 6 階段計畫 S11。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background"/>
     <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
