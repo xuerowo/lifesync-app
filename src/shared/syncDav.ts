@@ -4,6 +4,13 @@
 // 新同步只准碰雲端的 /LifeSync/ 資料夾（手機同步設計第 7 節、第 1 階段計畫修訂 A10）：
 // 舊的 /lifesync_backup_e2ee.dat、它的舊版和 /gallery/ 一律不碰，路徑不在 /LifeSync/ 底下的請求送出前就擋掉。
 // 資料夾的分工見 src/sync/cloudLayout.ts：/LifeSync/sync/（含 versions/）、/LifeSync/savepoints/、/LifeSync/gallery/。
+//
+// 圖庫另外的規則（第 5 階段計畫 D3，checkGalleryWrite）：/LifeSync/gallery/ 裡的正式檔只新增、不刪除也不覆蓋，
+// 只有 .tmp 暫存檔可以刪、可以搬走；COPY/MOVE 到圖庫裡一律不准覆蓋。
+//
+// 例外：電腦版搬舊圖庫（D19）要讀舊的 /gallery/，所以另外有三個只讀的動作（legacyGallery…，SyncDavLegacyOp）。
+// 它們只能 PROPFIND、GET 舊圖庫，或把舊圖庫的一個檔 COPY 到 /LifeSync/gallery/（一律不覆蓋）；
+// 路徑只准 /gallery/ 或 /gallery/<一層>（normalizeLegacyGalleryPath），/lifesync_backup_e2ee.dat 一樣碰不到。
 
 /** 新同步的雲端資料夾（相對於用戶填的 WebDAV 網址） */
 export const SYNC_DAV_ROOT = '/LifeSync/';
@@ -24,7 +31,8 @@ export const PROTECTED_SYNC_DAV_FOLDERS: readonly string[] = [
 
 /**
  * 錯誤代號：和 Android WebDAV 外掛（src/platform/webdavPlugin.ts 的 WebDavErrorCode）相同，另外加上
- * - PATH_NOT_ALLOWED：路徑不在 /LifeSync/ 底下（或格式不對、或要刪除／複製／搬移／蓋掉受保護的資料夾），請求沒有送出
+ * - PATH_NOT_ALLOWED：路徑不在 /LifeSync/ 底下（或格式不對、或要刪除／複製／搬移／蓋掉受保護的資料夾、
+ *   或違反圖庫的寫入規則 checkGalleryWrite、或舊圖庫的路徑不合 normalizeLegacyGalleryPath），請求沒有送出
  * - NEW_SYNC_DISABLED：新同步沒有開（階段 1 只在沙盒加 --new-sync 時開），什麼都沒做
  */
 export type SyncDavErrorCode =
@@ -57,6 +65,27 @@ export type SyncDavErrorCode =
 
 /** WebDAV 的動作 */
 export type SyncDavOp = 'list' | 'stat' | 'mkcol' | 'get' | 'put' | 'copy' | 'move' | 'delete';
+
+/**
+ * 電腦版讀舊圖庫（/gallery/）的動作，只有搬舊圖庫（第 5 階段計畫 D19）用：
+ * - legacyGalleryList：列出 /gallery/（PROPFIND Depth 1）
+ * - legacyGalleryGet：下載 /gallery/<name>（GET）
+ * - legacyGalleryCopyTo：把 /gallery/<name> 用伺服器端 COPY 複製成 /LifeSync/gallery/<destCloudName>.e2ee，一律不覆蓋
+ */
+export type SyncDavLegacyOp = 'legacyGalleryList' | 'legacyGalleryGet' | 'legacyGalleryCopyTo';
+
+/** IPC sync-dav 收得到的所有動作 */
+export type SyncDavRequestOp = SyncDavOp | SyncDavLegacyOp;
+
+/** 舊圖庫的動作實際送出的是哪一種 WebDAV 動作（錯誤代號照這個算） */
+export const LEGACY_GALLERY_DAV_OP: Readonly<Record<SyncDavLegacyOp, SyncDavOp>> = {
+  legacyGalleryList: 'list',
+  legacyGalleryGet: 'get',
+  legacyGalleryCopyTo: 'copy',
+};
+
+export const isLegacyGalleryOp = (op: unknown): op is SyncDavLegacyOp =>
+  typeof op === 'string' && Object.prototype.hasOwnProperty.call(LEGACY_GALLERY_DAV_OP, op);
 
 /**
  * 不成功的 HTTP 狀態碼 → 錯誤代號（同 Android 的 WebDavErrors.codeForStatus）。
@@ -115,6 +144,102 @@ const PROTECTED_KEYS = new Set(PROTECTED_SYNC_DAV_FOLDERS.map((p) => p.slice(0, 
 export const isProtectedSyncDavFolder = (normalized: string): boolean =>
   PROTECTED_KEYS.has((normalized.endsWith('/') ? normalized.slice(0, -1) : normalized).toLowerCase());
 
+// ---------------------------------------------------------------------------
+// 圖庫的寫入規則（第 5 階段計畫 D3）：每台裝置共用的正式檔只新增，不刪除、不覆蓋。
+// ---------------------------------------------------------------------------
+
+const GALLERY_SEGMENT = 'gallery';
+const GALLERY_TEMP_SUFFIX = '.tmp';
+
+/** 片段（['', 'LifeSync', 'gallery', …]，去掉結尾斜線） */
+const segmentsOfNormalized = (normalized: string): string[] =>
+  (normalized.endsWith('/') ? normalized.slice(0, -1) : normalized).split('/');
+
+/**
+ * 是不是在 /LifeSync/gallery/ 裡面（不含資料夾本身，多層的也算）。
+ * 資料夾名稱不分大小寫：有些伺服器不分大小寫，'/LifeSync/Gallery/a.e2ee' 可能就是圖庫裡的檔。
+ * @param normalized normalizeSyncDavPath 的結果
+ */
+export function isInsideSyncGallery(normalized: string): boolean {
+  const segments = segmentsOfNormalized(normalized);
+  return segments.length >= 4 && segments[2].toLowerCase() === GALLERY_SEGMENT;
+}
+
+/**
+ * 是不是圖庫裡可以刪、可以搬走的暫存檔：直接在 /LifeSync/gallery/ 底下（只有一層）、名稱以 .tmp 結尾、不是資料夾寫法。
+ * 包含上傳中的暫存檔（'<cloudName>.e2ee.<deviceId>.tmp'）和探測檔（'*.probe.tmp'）；正式檔以 .e2ee 結尾，一定不算。
+ * @param normalized normalizeSyncDavPath 的結果
+ */
+export function isSyncGalleryTempPath(normalized: string): boolean {
+  if (normalized.endsWith('/')) return false;
+  const segments = segmentsOfNormalized(normalized);
+  return segments.length === 4 && segments[2].toLowerCase() === GALLERY_SEGMENT && segments[3].endsWith(GALLERY_TEMP_SUFFIX);
+}
+
+/**
+ * 圖庫的寫入規則，每種連線方式（電腦主程序、手機）送出前都要檢查；不准時回傳英文的原因，可以時回傳 null：
+ * - DELETE：/LifeSync/gallery/ 裡只准刪暫存檔（isSyncGalleryTempPath）
+ * - MOVE：來源在 /LifeSync/gallery/ 裡時也只准暫存檔（搬走正式檔等於刪掉它）
+ * - COPY/MOVE：目的地在 /LifeSync/gallery/ 裡時不准 overwrite: true
+ * PUT 不在這裡擋（上傳不能用 MOVE 時的備援要直接 PUT；先查過不存在才傳，見 D3）。
+ * @param path、destination normalizeSyncDavPath 的結果；沒有目的地時是 null
+ */
+export function checkGalleryWrite(op: SyncDavOp, path: string, destination: string | null, overwrite: boolean): string | null {
+  if (op === 'delete' && isInsideSyncGallery(path) && !isSyncGalleryTempPath(path)) {
+    return `Only temporary .tmp files can be deleted inside ${SYNC_DAV_ROOT}gallery/`;
+  }
+  if (op === 'move' && isInsideSyncGallery(path) && !isSyncGalleryTempPath(path)) {
+    return `Only temporary .tmp files can be moved out of their place inside ${SYNC_DAV_ROOT}gallery/`;
+  }
+  if ((op === 'copy' || op === 'move') && overwrite && destination !== null && isInsideSyncGallery(destination)) {
+    return `COPY/MOVE into ${SYNC_DAV_ROOT}gallery/ must not overwrite`;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 舊圖庫（/gallery/，舊版「上傳圖庫」放的）：只有電腦版搬舊圖庫（D19）的三個只讀動作碰得到。
+// ---------------------------------------------------------------------------
+
+/** 舊圖庫的資料夾（相對於用戶填的 WebDAV 網址） */
+export const LEGACY_GALLERY_DIR = '/gallery/';
+
+// 舊圖庫的檔名是用戶電腦上的檔名加 .e2ee，可能有 % 和 #，所以只在這裡准這兩個字；
+// 反斜線、斜線、?、控制字元照樣不准
+// eslint-disable-next-line no-control-regex -- 就是要擋控制字元
+const LEGACY_FORBIDDEN_CHARS = /[\\/?\u0000-\u001f\u007f]/;
+// eslint-disable-next-line no-control-regex -- 就是要擋控制字元
+const SEPARATOR_OR_CONTROL = /[\\/\u0000-\u001f\u007f]/;
+
+/** 舊圖庫裡的一個檔名能不能用（規則見 normalizeLegacyGalleryPath） */
+function isLegacyGallerySegment(segment: string): boolean {
+  if (segment === '' || LEGACY_FORBIDDEN_CHARS.test(segment)) return false;
+  if (segment.endsWith('.') || segment.trim() !== segment) return false;
+  // 有些伺服器會多解一次 %XX：解開一次之後也不准變成分隔符號、控制字元、. 結尾或前後空白（例如 '..%2F..%2Fx'）
+  const decodedOnce = segment.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  if (SEPARATOR_OR_CONTROL.test(decodedOnce) || decodedOnce.endsWith('.') || decodedOnce.trim() !== decodedOnce) return false;
+  return true;
+}
+
+/**
+ * 舊圖庫的路徑 → 標準寫法；不合規則時回傳 null。只准兩種：
+ * - '/gallery/'（資料夾本身，只拿來列出）
+ * - '/gallery/<一層檔名>'：不准空的、斜線、反斜線、?、控制字元、以 . 結尾、前後有空白；
+ *   % 和 # 只在這裡准（送出時每段用 encodeURIComponent 編碼，% → %25、# → %23，不會被當成編碼或網址的其他部分）
+ * 大小寫要完全相同（'/Gallery/' 不算），不做任何解碼或合併。'/lifesync_backup_e2ee.dat'、'/gallery'、'/gallery/a/b' → null
+ */
+export function normalizeLegacyGalleryPath(input: unknown): string | null {
+  if (typeof input !== 'string' || input.length > MAX_PATH_LENGTH) return null;
+  if (input === LEGACY_GALLERY_DIR) return LEGACY_GALLERY_DIR;
+  if (!input.startsWith(LEGACY_GALLERY_DIR)) return null;
+  const segment = input.slice(LEGACY_GALLERY_DIR.length);
+  return isLegacyGallerySegment(segment) ? LEGACY_GALLERY_DIR + segment : null;
+}
+
+/** 舊圖庫裡的檔名 → 路徑（'/gallery/<name>'）；名稱不能用（含空字串）時回傳 null */
+export const legacyGalleryFilePath = (name: unknown): string | null =>
+  typeof name === 'string' && name !== '' ? normalizeLegacyGalleryPath(LEGACY_GALLERY_DIR + name) : null;
+
 /** 每個成功的回應都有（同 Android 的 WebDavMeta） */
 export interface SyncDavMeta {
   /** HTTP 狀態碼 */
@@ -158,7 +283,14 @@ export type SyncDavRequest = { connection: SyncDavConnection } & (
   | { op: 'copy'; path: string; destination: string; overwrite?: boolean }
   | { op: 'move'; path: string; destination: string; overwrite?: boolean }
   | { op: 'delete'; path: string }
+  // 舊圖庫（只有電腦版；見 SyncDavLegacyOp）。name 是舊圖庫列出來的檔名（例如 'cat.jpg.e2ee'）
+  | { op: 'legacyGalleryList' }
+  | { op: 'legacyGalleryGet'; name: string; maxBytes?: number }
+  | { op: 'legacyGalleryCopyTo'; name: string; destCloudName: string }
 );
+
+/** 舊圖庫裡的一個項目（沒有 path：舊圖庫的路徑不是新同步的路徑，不能拿去做一般的動作） */
+export type LegacyGalleryEntry = Omit<SyncDavEntry, 'path'>;
 
 /** 失敗時的內容（status、serverDate、serverTime 在有收到伺服器回應時才有值） */
 export interface SyncDavErrorInfo {
@@ -180,10 +312,14 @@ export interface SyncDavResults {
   copy: SyncDavMeta;
   move: SyncDavMeta;
   delete: SyncDavMeta;
+  /** items：用得了的項目；skippedNames：有這個檔、但名稱不合 normalizeLegacyGalleryPath 的規則，碰不到（給畫面報告用） */
+  legacyGalleryList: SyncDavMeta & { items: LegacyGalleryEntry[]; skippedNames: string[] };
+  legacyGalleryGet: SyncDavResults['get'];
+  legacyGalleryCopyTo: SyncDavMeta;
 }
 
 /** 主程序 → 畫面：IPC 傳不了自訂的錯誤物件，所以成功、失敗都用一般物件回傳 */
-export type SyncDavResponse<Op extends SyncDavOp = SyncDavOp> =
+export type SyncDavResponse<Op extends SyncDavRequestOp = SyncDavRequestOp> =
   | ({ ok: true } & SyncDavResults[Op])
   | { ok: false; error: SyncDavErrorInfo };
 

@@ -1,7 +1,9 @@
 // 手機版的 SyncTransport：每個動作交給 Android 的 WebDAV 外掛（src/platform/webdavPlugin.ts）送出
 // （第 2 階段計畫 WP6b）。規則和電腦版的 electron/syncDavHandlers.ts 相同：
 // - 路徑一律先用 normalizeSyncDavPath 檢查，不在 /LifeSync/ 底下就丟 PATH_NOT_ALLOWED，外掛一次都不會被呼叫；
-//   刪除、複製、搬移不准動受保護的資料夾，COPY/MOVE 也不准拿它們當目的地（isProtectedSyncDavFolder）。
+//   刪除、複製、搬移不准動受保護的資料夾，COPY/MOVE 也不准拿它們當目的地（isProtectedSyncDavFolder）；
+//   圖庫（/LifeSync/gallery/）另外照 checkGalleryWrite：只准刪、搬走 .tmp 暫存檔，COPY/MOVE 進去不准覆蓋。
+// - 手機版沒有讀舊圖庫（/gallery/）的動作（legacyGallery 只有電腦版有）。
 // - 外掛只認完整網址：路徑用 resolveSyncDavUrl 接在用戶填的網址後面（Koofr 這類網址本身有路徑，例如 /dav/Koofr）；
 //   列出來的項目用 entryPathFromUrl 去掉那段路徑，換回新同步的路徑。
 // - 下載、上傳都用 base64 經過外掛（getText/putText 的 encoding: 'base64'）；下載上限預設 DEFAULT_MAX_GET_BYTES（8 MB），
@@ -13,7 +15,14 @@ import { base64ToBytes, bytesToBase64 } from './base64.ts';
 import { SyncTransportError } from './syncTransport.ts';
 import type { SyncTransport } from './syncTransport.ts';
 import type { WebDavEntry, WebDavPlugin, WebDavRequest } from './webdavPlugin.ts';
-import { DEFAULT_MAX_GET_BYTES, entryPathFromUrl, isProtectedSyncDavFolder, normalizeSyncDavPath, resolveSyncDavUrl } from '../shared/syncDav.ts';
+import {
+  checkGalleryWrite,
+  DEFAULT_MAX_GET_BYTES,
+  entryPathFromUrl,
+  isProtectedSyncDavFolder,
+  normalizeSyncDavPath,
+  resolveSyncDavUrl,
+} from '../shared/syncDav.ts';
 import type { SyncDavConnection, SyncDavEntry, SyncDavErrorCode, SyncDavMeta } from '../shared/syncDav.ts';
 
 /** 只用到外掛的這幾個方法（測試給假的） */
@@ -117,11 +126,13 @@ export function createPhoneSyncTransport(connection: SyncDavConnection, plugin: 
   };
 
   /** COPY/MOVE 的來源、目的地檢查（同電腦版） */
-  const copyMoveRequest = (path: string, destination: string, overwrite: boolean | undefined) => {
+  const copyMoveRequest = (op: 'copy' | 'move', path: string, destination: string, overwrite: boolean | undefined) => {
     const source = checkPath(path);
     const target = checkPath(destination, 'Destination');
     if (isProtectedSyncDavFolder(target)) throw transportError('PATH_NOT_ALLOWED', `Cannot replace the protected folder ${target}`);
     if (isProtectedSyncDavFolder(source)) throw transportError('PATH_NOT_ALLOWED', `Cannot delete, copy or move the protected folder ${source}`);
+    const galleryRefusal = checkGalleryWrite(op, source, target, overwrite === true);
+    if (galleryRefusal) throw transportError('PATH_NOT_ALLOWED', galleryRefusal);
     return { url: urlFor(source), ...credentials, destination: urlFor(target), overwrite: overwrite === true };
   };
 
@@ -177,16 +188,18 @@ export function createPhoneSyncTransport(connection: SyncDavConnection, plugin: 
       return { ...metaOf(result), bytes: data.byteLength };
     },
     async copy(path, destination, options) {
-      const request = copyMoveRequest(path, destination, options?.overwrite);
+      const request = copyMoveRequest('copy', path, destination, options?.overwrite);
       return metaOf(await call(() => plugin.copy(request)));
     },
     async move(path, destination, options) {
-      const request = copyMoveRequest(path, destination, options?.overwrite);
+      const request = copyMoveRequest('move', path, destination, options?.overwrite);
       return metaOf(await call(() => plugin.move(request)));
     },
     async delete(path) {
       const normalized = checkPath(path);
       if (isProtectedSyncDavFolder(normalized)) throw transportError('PATH_NOT_ALLOWED', `Cannot delete, copy or move the protected folder ${normalized}`);
+      const galleryRefusal = checkGalleryWrite('delete', normalized, null, false);
+      if (galleryRefusal) throw transportError('PATH_NOT_ALLOWED', galleryRefusal);
       const request = { url: urlFor(normalized), ...credentials };
       return metaOf(await call(() => plugin.delete(request)));
     },

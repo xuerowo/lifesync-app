@@ -1,11 +1,16 @@
 // 新同步的 WebDAV 動作（IPC sync-dav）。畫面用 src/platform/electronSyncTransport.ts 呼叫。
 //
 // 規則（手機同步設計第 7、8 節，第 1 階段計畫修訂 A10）：
-// - 新同步沒有開（electron/syncIdentity.ts 的 isNewSyncEnabled）時什麼都不做，回 NEW_SYNC_DISABLED。
+// - 新同步沒有開（electron/syncIdentity.ts 的 isNewSyncEnabled）時什麼都不做，回 NEW_SYNC_DISABLED
+//   （舊圖庫的三個動作也一樣，只有新同步開著才碰得到）。
 // - 路徑一律先用 normalizeSyncDavPath 檢查，不在 /LifeSync/ 底下就回 PATH_NOT_ALLOWED，請求不會送出
 //   （舊的 /lifesync_backup_e2ee.dat、/gallery/ 都碰不到）。刪除、複製、搬移不准動 /LifeSync/ 本身和
 //   /LifeSync/sync/、/LifeSync/sync/versions/、/LifeSync/savepoints/、/LifeSync/gallery/ 這幾個資料夾，
 //   COPY/MOVE 也不准拿它們當目的地（PROTECTED_SYNC_DAV_FOLDERS）；裡面的檔案可以刪，MKCOL 建立它們可以。
+// - 圖庫（/LifeSync/gallery/）另外照 checkGalleryWrite：只准刪、搬走 .tmp 暫存檔，COPY/MOVE 進去不准覆蓋。
+// - 舊圖庫（/gallery/，搬舊圖庫用，第 5 階段計畫 D19）只有三個只讀動作：legacyGalleryList（PROPFIND）、
+//   legacyGalleryGet（GET）、legacyGalleryCopyTo（COPY 到 /LifeSync/gallery/<cloudName>.e2ee，一律送 Overwrite: F）。
+//   舊圖庫的路徑照 normalizeLegacyGalleryPath，PUT、DELETE、MOVE、MKCOL 舊圖庫的路徑沒有任何方法做得到。
 // - 連線一律經過 guardedWebdav.ts 的 createSyncDavClient（沙盒只准連本機）；COPY、MOVE 的目的地也檢查，
 //   而且一定和來源在同一個伺服器。伺服器回 3xx 一律不跟著轉（同 Android 外掛），回 REDIRECT：
 //   有 Location 時第二站在建立連線前就被擋下，沒有 Location 時 3xx 本身就轉成 REDIRECT（codeForStatus）。
@@ -17,25 +22,39 @@ import { createSyncDavClient, guardModeFromEnv, REDIRECT_REFUSED } from './guard
 import type { GuardMode } from './guardedWebdav.ts';
 import { checkConnection, HostNotAllowedError, isLoopbackHost, parseHttpUrl } from '../src/shared/hostGuard.ts';
 import {
+  checkGalleryWrite,
   codeForStatus,
   DEFAULT_MAX_GET_BYTES,
+  isInsideSyncGallery,
+  isLegacyGalleryOp,
   isProtectedSyncDavFolder,
+  LEGACY_GALLERY_DAV_OP,
+  LEGACY_GALLERY_DIR,
+  legacyGalleryFilePath,
+  normalizeLegacyGalleryPath,
   normalizeSyncDavPath,
 } from '../src/shared/syncDav.ts';
 import type {
+  LegacyGalleryEntry,
   SyncDavEntry,
   SyncDavErrorCode,
   SyncDavErrorInfo,
+  SyncDavLegacyOp,
   SyncDavMeta,
   SyncDavOp,
+  SyncDavRequestOp,
   SyncDavResponse,
   SyncDavResults,
 } from '../src/shared/syncDav.ts';
+import { galleryFilePath } from '../src/sync/cloudLayout.ts';
 
 /** 每個請求最久等多久（毫秒）；到了算 TIMEOUT */
 export const DEFAULT_TIMEOUT_MS = 60_000;
 
-const OPS: ReadonlySet<SyncDavOp> = new Set(['list', 'stat', 'mkcol', 'get', 'put', 'copy', 'move', 'delete']);
+const OPS: ReadonlySet<SyncDavRequestOp> = new Set<SyncDavRequestOp>([
+  'list', 'stat', 'mkcol', 'get', 'put', 'copy', 'move', 'delete',
+  'legacyGalleryList', 'legacyGalleryGet', 'legacyGalleryCopyTo',
+]);
 
 /** PROPFIND 要問的欄位（同 Android 的 PropfindParser.REQUEST_BODY） */
 const PROPFIND_BODY =
@@ -243,12 +262,41 @@ export interface SyncDavOptions {
   timeoutMs?: number;
 }
 
+/**
+ * 舊圖庫動作的來源、目的地（送出前先擋）：
+ * - 來源只能是 '/gallery/'（列出）或 '/gallery/<name>'（下載、複製），規則見 normalizeLegacyGalleryPath
+ * - 複製的目的地一定是 galleryFilePath(destCloudName)，也就是 '/LifeSync/gallery/<cloudName>.e2ee'（只有一層）
+ */
+function legacyPaths(request: Record<string, unknown>, legacy: SyncDavLegacyOp): { path: string; destination: string | null } {
+  if (legacy === 'legacyGalleryList') return { path: LEGACY_GALLERY_DIR, destination: null };
+  if (typeof request.name !== 'string') return fail('INVALID_ARGUMENT', 'name must be a string');
+  const path = legacyGalleryFilePath(request.name);
+  if (!path) return fail('PATH_NOT_ALLOWED', `Not a usable file name inside ${LEGACY_GALLERY_DIR}`);
+  if (legacy === 'legacyGalleryGet') return { path, destination: null };
+  if (typeof request.destCloudName !== 'string') return fail('INVALID_ARGUMENT', 'destCloudName must be a string');
+  let destination: string;
+  try {
+    destination = galleryFilePath(request.destCloudName);
+  } catch {
+    return fail('PATH_NOT_ALLOWED', 'destCloudName is not a gallery cloud name');
+  }
+  // galleryFilePath 產生的一定過得了新同步的路徑檢查（WP0 C4），這裡再確認一次，不相信沒驗過的假設
+  if (normalizeSyncDavPath(destination) !== destination || !isInsideSyncGallery(destination) || destination.split('/').length !== 4) {
+    return fail('PATH_NOT_ALLOWED', 'Destination must be one file inside /LifeSync/gallery/');
+  }
+  return { path, destination };
+}
+
 /** 檢查格式、路徑、主機；全部通過才回傳要送出的內容 */
 function prepare(request: unknown, mode: GuardMode) {
-  if (!isPlainObject(request) || typeof request.op !== 'string' || !OPS.has(request.op as SyncDavOp)) {
+  if (!isPlainObject(request) || typeof request.op !== 'string' || !OPS.has(request.op as SyncDavRequestOp)) {
     return fail('INVALID_ARGUMENT', 'Unknown sync-dav operation');
   }
-  const op = request.op as SyncDavOp;
+  const requestOp = request.op as SyncDavRequestOp;
+  /** 舊圖庫的動作；一般動作是 null */
+  const legacy = isLegacyGalleryOp(requestOp) ? requestOp : null;
+  /** 實際送出的 WebDAV 動作 */
+  const op: SyncDavOp = legacy ? LEGACY_GALLERY_DAV_OP[legacy] : (requestOp as SyncDavOp);
   const connection = request.connection;
   if (
     !isPlainObject(connection) ||
@@ -260,16 +308,25 @@ function prepare(request: unknown, mode: GuardMode) {
   }
 
   // 1. 路徑：送出前先擋
-  const path = normalizeSyncDavPath(request.path);
-  if (!path) return fail('PATH_NOT_ALLOWED', 'Path must be inside /LifeSync/');
+  let path: string;
   let destination: string | null = null;
-  if (op === 'copy' || op === 'move') {
-    destination = normalizeSyncDavPath(request.destination);
-    if (!destination) return fail('PATH_NOT_ALLOWED', 'Destination must be inside /LifeSync/');
-    if (isProtectedSyncDavFolder(destination)) return fail('PATH_NOT_ALLOWED', `Cannot replace the protected folder ${destination}`);
-  }
-  if ((op === 'delete' || op === 'copy' || op === 'move') && isProtectedSyncDavFolder(path)) {
-    return fail('PATH_NOT_ALLOWED', `Cannot delete, copy or move the protected folder ${path}`);
+  if (legacy) {
+    ({ path, destination } = legacyPaths(request, legacy));
+  } else {
+    const normalized = normalizeSyncDavPath(request.path);
+    if (!normalized) return fail('PATH_NOT_ALLOWED', 'Path must be inside /LifeSync/');
+    path = normalized;
+    if (op === 'copy' || op === 'move') {
+      destination = normalizeSyncDavPath(request.destination);
+      if (!destination) return fail('PATH_NOT_ALLOWED', 'Destination must be inside /LifeSync/');
+      if (isProtectedSyncDavFolder(destination)) return fail('PATH_NOT_ALLOWED', `Cannot replace the protected folder ${destination}`);
+    }
+    if ((op === 'delete' || op === 'copy' || op === 'move') && isProtectedSyncDavFolder(path)) {
+      return fail('PATH_NOT_ALLOWED', `Cannot delete, copy or move the protected folder ${path}`);
+    }
+    // 圖庫：只准刪、搬走暫存檔，COPY/MOVE 進去不准覆蓋（overwrite 不是布林值的，後面會回 INVALID_ARGUMENT）
+    const galleryRefusal = checkGalleryWrite(op, path, destination, request.overwrite === true);
+    if (galleryRefusal) return fail('PATH_NOT_ALLOWED', galleryRefusal);
   }
 
   // 2. 主機（沙盒只准本機），再檢查其他格式問題（同 Android 的 WebDavClient.parseUrl）
@@ -308,13 +365,15 @@ function prepare(request: unknown, mode: GuardMode) {
     data = Buffer.from(request.data.buffer, request.data.byteOffset, request.data.byteLength);
     if (request.contentType) contentType = request.contentType;
   }
-  if ((op === 'copy' || op === 'move') && request.overwrite !== undefined && typeof request.overwrite !== 'boolean') {
+  if (!legacy && (op === 'copy' || op === 'move') && request.overwrite !== undefined && typeof request.overwrite !== 'boolean') {
     return fail('INVALID_ARGUMENT', 'overwrite must be a boolean');
   }
-  const overwrite = request.overwrite === true;
+  // 舊圖庫的複製一律不覆蓋（請求裡帶了什麼都不管）
+  const overwrite = legacy ? false : request.overwrite === true;
 
   return {
     op,
+    legacy,
     path,
     url,
     destinationUrl,
@@ -385,6 +444,29 @@ async function send(client: WebDAVClient, p: Prepared, timeoutMs: number): Promi
 
 const entryPath = (segments: string[], isDir: boolean) => '/' + segments.join('/') + (isDir ? '/' : '');
 
+/**
+ * 舊圖庫列出來的項目：只留直接在 /gallery/ 底下的。名稱不合 normalizeLegacyGalleryPath 的（例如開頭有空白）
+ * 放進 skippedNames，之後的下載、複製本來就碰不到它們，畫面可以照實報告。
+ */
+function legacyListResult(items: ParsedItem[], selfSegments: string[], baseSegments: string[], meta: SyncDavMeta): SyncDavResults['legacyGalleryList'] {
+  const entries: LegacyGalleryEntry[] = [];
+  const skippedNames: string[] = [];
+  for (const item of items) {
+    if (sameSegments(item.segments, selfSegments)) continue;
+    if (!sameSegments(item.segments.slice(0, baseSegments.length), baseSegments)) continue;
+    const rel = item.segments.slice(baseSegments.length);
+    if (rel.length !== 2 || rel[0] !== 'gallery') continue;
+    const name = rel[1];
+    if (!name) continue;
+    if (normalizeLegacyGalleryPath(LEGACY_GALLERY_DIR + name) === null) {
+      skippedNames.push(name);
+      continue;
+    }
+    entries.push({ name, isDir: item.isDir, size: item.size, lastModified: item.lastModified, etag: item.etag, contentType: item.contentType });
+  }
+  return { ...meta, items: entries, skippedNames };
+}
+
 /** 執行一個 sync-dav 請求；不會丟錯，失敗時回傳 { ok: false, error } */
 export async function performSyncDav(request: unknown, options: SyncDavOptions): Promise<SyncDavResponse> {
   if (!options.enabled) {
@@ -417,7 +499,7 @@ export async function performSyncDav(request: unknown, options: SyncDavOptions):
   }
 }
 
-async function finish(p: Prepared, response: DavResponse, meta: SyncDavMeta): Promise<SyncDavResults[SyncDavOp]> {
+async function finish(p: Prepared, response: DavResponse, meta: SyncDavMeta): Promise<SyncDavResults[SyncDavRequestOp]> {
   switch (p.op) {
     case 'list':
     case 'stat': {
@@ -431,6 +513,7 @@ async function finish(p: Prepared, response: DavResponse, meta: SyncDavMeta): Pr
       const selfSegments = decodedSegments(p.url) ?? [];
       // 用戶填的網址本身的路徑（例如 /dav/Koofr）；項目的路徑要去掉這一段，換回新同步的路徑
       const baseSegments = decodedSegments(p.base) ?? [];
+      if (p.legacy === 'legacyGalleryList') return legacyListResult(items, selfSegments, baseSegments, meta);
       const toEntry = (item: ParsedItem): SyncDavEntry | null => {
         const rel = item.segments.slice(baseSegments.length);
         if (!sameSegments(item.segments.slice(0, baseSegments.length), baseSegments)) return null;
