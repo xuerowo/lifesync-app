@@ -4,6 +4,8 @@ import { motion } from 'framer-motion';
 import { RotateCw, X, CheckCircle2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { useIsPhoneLayout } from '../../hooks/useMediaQuery.ts';
+import { SHEET_BACKDROP, SHEET_BODY, SHEET_HEADER, SHEET_PANEL } from '../Shared/phoneSheet.ts';
 import { INDICATORS } from '../../constants/index.tsx';
 import { formatForDateTimeLocal } from '../../utils/index.ts';
 import { addHistoryRecord, historyFieldsFromTask, linkableHistoryTasks } from '../../domain/taskHistory.ts';
@@ -24,6 +26,8 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
   // syncClampOptions：新同步啟用時完成次數照實加減；平常是 undefined
   const { data, updateData, syncClampOptions } = useAppData();
   useBackHandler(true, () => setEditingTaskHistory(null)); // Android 返回鍵＝按 X
+  // 手機上是從下面滑上來的面板，出現時只往上滑、不縮放（電腦版的動畫不變）
+  const isPhone = useIsPhoneLayout();
   // 預設值先放進一個變數再展開：completedAt 在型別上一定有，直接寫在同一個物件裡型別檢查會說「一定被蓋掉」。
   // 執行起來和原本一樣（資料檔裡缺 completedAt 的舊紀錄仍會用現在時間）
   const defaults: LocalHistory = {
@@ -72,13 +76,13 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
+    <div className={`fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in ${SHEET_BACKDROP}`}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.9, y: 20 }}
+        initial={isPhone ? { opacity: 0, y: 40 } : { opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-full overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
+        className={`bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-full overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative ${SHEET_PANEL}`}
       >
-        <div className="p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10">
+        <div className={`p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10 max-md:shrink-0 ${SHEET_HEADER}`}>
           <h3 className="font-black text-2xl flex items-center gap-3 text-sky-900 drop-shadow-sm">
             <RotateCw className="w-7 h-7 text-sky-500" /> {isNew ? '任務紀錄補登' : '編輯任務紀錄'}
           </h3>
@@ -86,7 +90,8 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
             <X className="w-6 h-6 text-sky-600" />
           </button>
         </div>
-        <div className="p-10 space-y-8 relative z-10">
+        {/* 手機上標題列固定，內容在這裡捲動（鍵盤跳出時面板跟著變矮） */}
+        <div className={`p-10 space-y-8 relative z-10 max-md:space-y-6 ${SHEET_BODY}`}>
           {isNew && (
             <div>
               <label className="block text-[10px] font-black text-sky-600 mb-2 uppercase tracking-widest ml-1">對應的任務</label>
@@ -109,7 +114,7 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
               </p>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-6">
+          <div className="grid grid-cols-2 gap-6 max-md:gap-3">
             <div>
               <label className="block text-[10px] font-black text-sky-600 mb-2 uppercase tracking-widest">維度</label>
               <select 
