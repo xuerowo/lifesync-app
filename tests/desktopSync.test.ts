@@ -23,7 +23,9 @@ import { compareHlc, formatHlc, parseHlc } from '../src/sync/hlc.ts';
 import { syncContentOf } from '../src/sync/index.ts';
 import { newDeviceId } from '../src/sync/model.ts';
 import type { SyncMetaLocal } from '../src/sync/model.ts';
-import type { LifeSyncData } from '../src/types/data.ts';
+import type { LifeSyncData, LotteryPrize } from '../src/types/data.ts';
+import { createGallerySync } from '../src/platform/gallerySync.ts';
+import { createFakeGalleryPort } from './fakeGalleryPort.ts';
 import { createNodeSyncTransport } from './syncNodeTransport.ts';
 import type { NodeSyncTransport } from './syncNodeTransport.ts';
 import { smallData } from './syncFixtures.ts';
@@ -1138,5 +1140,60 @@ describe('getDesktopSync：Android App 才載入 phoneSync.ts', () => {
     expect(loaded.result.ok).toBe(false);
     expect(sync!.getStatus().mode).toBe('unavailable');
     errors.mockRestore();
+  });
+});
+
+describe('給圖庫同步的雲端存取（getCloudAccess，第 5 階段 D1）', () => {
+  it('和同步引擎用同一個 transport、同一個主密碼；reconfigure 後換新的；只是拿東西，不連雲端', async () => {
+    const made: NodeSyncTransport[] = [];
+    const a = makeDevice(fakeDesktop({ disk: smallData(1) as unknown as Record<string, unknown> }), {
+      createTransport: (connection) => {
+        const t = createNodeSyncTransport(connection);
+        made.push(t);
+        return t;
+      },
+    });
+    await a.sync.load();
+    const access = await a.sync.getCloudAccess();
+    expect(access?.connection).toEqual({ url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD });
+    expect(access?.masterPassword).toBe(MASTER);
+    expect(made).toHaveLength(1);
+    expect(access?.transport).toBe(made[0]);
+    expect(made[0].log).toEqual([]);
+    expectSynced(await a.sync.syncNow());
+    expect(made).toHaveLength(1);
+    expect((await a.sync.getCloudAccess())?.transport).toBe(made[0]);
+
+    a.sync.reconfigure();
+    const next = await a.sync.getCloudAccess();
+    expect(made).toHaveLength(2);
+    expect(next?.transport).toBe(made[1]);
+  });
+
+  it('沒有主密碼、或讀不到雲端設定時是 null', async () => {
+    const fake = fakeDesktop();
+    fake.api.syncTestConfigGet = async () => ({ ok: true, config: { url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD, masterPassword: '' } });
+    expect(await makeDevice(fake).sync.getCloudAccess()).toBeNull();
+    const broken = fakeDesktop();
+    broken.api.syncTestConfigGet = async () => ({ ok: false, code: 'BAD_TEST_CONFIG', error: '假的設定錯誤' });
+    expect(await makeDevice(broken).sync.getCloudAccess()).toBeNull();
+  });
+
+  it('真的控制器接上圖庫同步：資料同步成功後跑一輪，把資料用到的圖片傳上雲端', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData(1) as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    await edit(a, (d) => ({
+      ...d,
+      lotteryPrizes: { ...d.lotteryPrizes, N: [...d.lotteryPrizes.N, { id: 'img-1', type: 'image', content: 'gallery\\photo.png' } as LotteryPrize] },
+    }));
+    const port = createFakeGalleryPort({ files: { 'photo.png': new Uint8Array(123) } });
+    const gallery = createGallerySync({ controller: a.sync, port });
+    gallery.attachToController();
+    expectSynced(await a.sync.syncNow());
+    await vi.waitFor(() => expect(gallery.getStatus().lastPassAt).not.toBeNull());
+    await gallery.settled();
+    expect(fs.statSync(path.join(server.davDir, 'LifeSync', 'gallery', 'photo.png.e2ee')).size).toBe(167);
+    expect(gallery.getStatus()).toMatchObject({ state: 'idle', pendingUploads: 0, lastError: null });
+    gallery.dispose();
   });
 });

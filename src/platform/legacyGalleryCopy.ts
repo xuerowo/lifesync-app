@@ -3,7 +3,8 @@
 //
 // 規則：
 // - 根目錄的 /gallery/ 只讀：只用列清單（PROPFIND）、下載（GET）、當 COPY 的來源，絕不寫、不搬、不刪。
-//   這些動作經過 transport 的 legacyGallery（只有電腦版有，WP1 做在 src/shared/syncDav.ts 的 normalizeLegacyGalleryPath 檢查後面）。
+//   這些動作經過 transport 的 legacyGallery（src/platform/syncTransport.ts 的 LegacyGalleryTransport，只有電腦版有，
+//   主程序用 src/shared/syncDav.ts 的 normalizeLegacyGalleryPath 檢查路徑）。
 // - 先確認主密碼：下載根目錄最小的 .e2ee，用 src/utils/crypto.ts 解開；解不開就回 passwordMismatch，什麼都不複製
 //   （新、舊圖庫要用同一個主密碼，不然手機解不開）。
 // - 每張雲端還沒有的（雲端檔名照 D5 跳脫）：伺服器 COPY（Overwrite: F；412 = 已經有了）。
@@ -13,42 +14,13 @@
 //
 // 另外 probeGallery(transport)（第 6 階段用）：用 *.probe.tmp 試伺服器會不會照 Overwrite: F 拒絕蓋掉、PROPFIND 有沒有給大小。
 
-import { galleryCloudName, isSafeGalleryName } from '../shared/galleryNames.ts';
+import { galleryCloudName } from '../shared/galleryNames.ts';
 import { GALLERY_DIR, GALLERY_ENCRYPTED_EXT, LIFESYNC_DIR, galleryFilePath, galleryTempPath } from '../sync/cloudLayout.ts';
+import { isSyncableGalleryName } from '../sync/galleryPlan.ts';
 import { isDeviceId } from '../sync/model.ts';
 import { decryptData } from '../utils/crypto.ts';
 import { SyncTransportError } from './syncTransport.ts';
-import type { SyncTransport } from './syncTransport.ts';
-
-// ── transport 要多提供的舊圖庫動作（WP1 做；這裡只認這個介面）──────────────────────
-
-/** 舊圖庫 /gallery/ 裡的一個項目 */
-export interface LegacyGalleryEntry {
-  /** 檔名（已解碼），例如 'cat.jpg.e2ee' */
-  name: string;
-  isDir: boolean;
-  size: number | null;
-  lastModified: number | null;
-}
-
-/**
- * 根目錄 /gallery/ 的唯讀動作（只有電腦版的 transport 有）。失敗時和其他動作一樣丟 SyncTransportError。
- * name 一律是 /gallery/ 底下的一個檔名（list 回來的 name 原樣，例如 'cat.jpg.e2ee'）。
- */
-export interface LegacyGalleryOps {
-  /** PROPFIND /gallery/（Depth 1，不含資料夾本身）；資料夾不存在時 NOT_FOUND */
-  list(): Promise<{ items: LegacyGalleryEntry[] }>;
-  /** GET /gallery/<name>；超過 maxBytes 時 TOO_LARGE */
-  get(name: string, options?: { maxBytes?: number }): Promise<{ data: Uint8Array; size: number }>;
-  /**
-   * 伺服器端 COPY /gallery/<name> → /LifeSync/gallery/<destCloudName>.e2ee，一律 Overwrite: F。
-   * destCloudName 是雲端檔名（galleryCloudName 的結果，不含 .e2ee）。目的地已存在 PRECONDITION_FAILED，不支援 UNSUPPORTED_METHOD
-   */
-  copyTo(name: string, destCloudName: string): Promise<unknown>;
-}
-
-/** 有（或沒有）舊圖庫動作的 transport */
-export type LegacyCapableTransport = SyncTransport & { legacyGallery?: LegacyGalleryOps };
+import type { LegacyGalleryEntry, SyncTransport } from './syncTransport.ts';
 
 // ── copyLegacyGallery ────────────────────────────────────────────────────────
 
@@ -67,7 +39,8 @@ export interface LegacyCopyProgress {
 }
 
 export interface LegacyCopyOptions {
-  transport: LegacyCapableTransport;
+  /** 要有 legacyGallery（電腦版的 transport）；沒有時回 unsupported */
+  transport: SyncTransport;
   masterPassword: string;
   /** 這台的裝置代號（備援做法的暫存檔名用） */
   deviceId: string;
@@ -88,8 +61,10 @@ export interface LegacyCopyResult {
   /** 新圖庫已經有、不必複製的 */
   already: number;
   failed: number;
-  /** 舊圖庫裡名稱不安全、略過的 */
+  /** 舊圖庫裡名稱不安全、略過的（含結尾是 '.' 或空白的，C3） */
   skippedUnsafe: number;
+  /** 主程序列清單時就碰不到的檔名（legacyGallery.list() 的 skippedNames，例如開頭有空白），原樣列出 */
+  skippedNames: string[];
   /** 做完比對大小，新舊不一樣的（圖庫檔名） */
   sizeMismatch: string[];
   /** 用了哪種做法（還沒複製任何一張時 null） */
@@ -163,6 +138,7 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
     already: 0,
     failed: 0,
     skippedUnsafe: 0,
+    skippedNames: [],
     sizeMismatch: [],
     method: null,
     errors: [],
@@ -177,7 +153,9 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
   let dest: Map<string, number | null> | null;
   try {
     try {
-      rootItems = (await legacy.list()).items;
+      const listed = await legacy.list();
+      rootItems = listed.items;
+      result.skippedNames = [...listed.skippedNames];
     } catch (e) {
       if (codeOf(e) !== 'NOT_FOUND') throw e;
       rootItems = [];
@@ -190,7 +168,7 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
   for (const item of rootItems) {
     if (item.isDir || !item.name.endsWith(GALLERY_ENCRYPTED_EXT)) continue;
     const name = item.name.slice(0, -GALLERY_ENCRYPTED_EXT.length);
-    if (!isSafeGalleryName(name)) {
+    if (!isSyncableGalleryName(name)) {
       result.skippedUnsafe += 1;
       continue;
     }

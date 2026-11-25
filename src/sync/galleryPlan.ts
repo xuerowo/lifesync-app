@@ -58,12 +58,15 @@ export interface GalleryCloudFinal {
 }
 
 export interface PlannedUpload {
-  /** 資料用的圖庫檔名（雲端檔名照這個算） */
+  /** 資料用的圖庫檔名 */
   name: string;
   /** 本機實際的檔名（通常和 name 一樣；只差大小寫或 NFC 時是本機的寫法） */
   localName: string;
   localSize: number;
-  /** 要上傳成的雲端檔名（galleryCloudName(name)） */
+  /**
+   * 要上傳成的雲端檔名：照本機實際的檔名算（galleryCloudName(localName)），雲端和本機的名字一致；
+   * 資料寫法不同的另一台照 D6（NFC＋小寫比對）找得到，下載後存成它資料裡的寫法
+   */
   cloudName: string;
   /** 上傳完雲端應該是幾個位元組（localSize + 44） */
   expectedCloudSize: number;
@@ -183,7 +186,7 @@ export function planGallery(input: GalleryPlanInput): GalleryPlan {
         name,
         localName: local.name,
         localSize: local.size,
-        cloudName: galleryCloudName(name),
+        cloudName: galleryCloudName(local.name),
         expectedCloudSize: encryptedSize(local.size),
       });
     } else if (!local && cloudName !== null) {
@@ -193,9 +196,9 @@ export function planGallery(input: GalleryPlanInput): GalleryPlan {
     } else if (cloudName !== null) {
       // 兩邊都有：只檢查「一模一樣的雲端檔名、內容雜湊名、比應有的小」這一種（之前直接 PUT 傳到一半）
       const final = finals.get(cloudName);
-      const hashName = parseContentHashName(name);
+      const hashName = parseContentHashName(local.name);
       const expectedSize = encryptedSize(local.size);
-      if (final && cloudName === galleryCloudName(name) && hashName && final.size !== null && final.size < expectedSize) {
+      if (final && cloudName === galleryCloudName(local.name) && hashName && final.size !== null && final.size < expectedSize) {
         plan.truncatedHashFinals.push({
           name,
           localName: local.name,

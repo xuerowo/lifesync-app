@@ -394,6 +394,8 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     if ((await statSize(transport, final)) !== undefined) return 'theirs';
     await ensureDir();
     const up = await port.upload({ name: item.localName, remotePath: final, access: ctx.cloud });
+    // 電腦主程序上傳正式檔前會再看一次，雲端已經有了就回 ALREADY_EXISTS（別台剛傳好）
+    if (!up.ok && up.code === 'ALREADY_EXISTS') return 'theirs';
     if (!up.ok) throw portError(up);
     const size = await statSize(transport, final);
     if (size !== null && size !== item.expectedCloudSize) {
@@ -456,6 +458,8 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     const size = await statSize(transport, final);
     if (size === undefined || size === null || size >= item.expectedSize) return false;
     const up = await port.upload({ name: item.localName, remotePath: final, access: ctx.cloud });
+    // 主程序自己也會檢查一次（雜湊對得上、而且真的太小才准蓋），不准時回 ALREADY_EXISTS
+    if (!up.ok && up.code === 'ALREADY_EXISTS') return false;
     if (!up.ok) throw portError(up);
     const after = await statSize(transport, final);
     if (after !== null && after !== item.expectedSize) {

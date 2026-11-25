@@ -4,9 +4,9 @@ import os from 'os';
 import path from 'path';
 import { createClient } from 'webdav';
 import type { FileStat } from 'webdav';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MOCK_PASSWORD, MOCK_USERNAME, parseArgs, startMockWebDav } from '../scripts/mock-webdav.ts';
-import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
+import type { MockRequestEntry, MockWebDavServer } from '../scripts/mock-webdav.ts';
 
 const auth = 'Basic ' + Buffer.from(`${MOCK_USERNAME}:${MOCK_PASSWORD}`).toString('base64');
 
@@ -240,6 +240,37 @@ describe('故障注入的命令列參數', () => {
       ['--hide', '/../x'],
     ]) {
       expect(() => parseArgs(argv), argv.join(' ')).toThrow();
+    }
+  });
+
+  it('--ignore-overwrite：預設關，加了才開', () => {
+    expect(parseArgs([]).ignoreOverwrite).toBe(false);
+    expect(parseArgs(['--ignore-overwrite']).ignoreOverwrite).toBe(true);
+  });
+});
+
+describe('ignoreOverwrite 和 onRequest（第 5 階段圖庫測試用）', () => {
+  it('ignoreOverwrite：MOVE 帶 Overwrite: F 照樣蓋掉；onRequest 記下方法、路徑、目的地、Overwrite、處理前存不存在', async () => {
+    const entries: MockRequestEntry[] = [];
+    const other = await startMockWebDav({ root: path.join(tmpRoot, 'ignore-overwrite'), port: 0, ignoreOverwrite: true, onRequest: (e) => entries.push(e) });
+    try {
+      const auth = { Authorization: 'Basic ' + Buffer.from(`${MOCK_USERNAME}:${MOCK_PASSWORD}`).toString('base64') };
+      await fetch(`${other.url}a.txt`, { method: 'PUT', headers: auth, body: 'A' });
+      await fetch(`${other.url}b.txt`, { method: 'PUT', headers: auth, body: 'B' });
+      await fetch(`${other.url}b.txt`, { method: 'PUT', headers: auth, body: 'B2' });
+      const moved = await fetch(`${other.url}a.txt`, { method: 'MOVE', headers: { ...auth, Destination: `${other.url}b%20x/../b.txt`, Overwrite: 'F' } });
+      expect(moved.status).toBe(204);
+      expect(fs.readFileSync(path.join(other.davDir, 'b.txt'), 'utf8')).toBe('A');
+      await vi.waitFor(() => expect(entries).toHaveLength(4));
+      expect(entries.map((e) => [e.method, e.path, e.targetExisted, e.status])).toEqual([
+        ['PUT', '/a.txt', false, 201],
+        ['PUT', '/b.txt', false, 201],
+        ['PUT', '/b.txt', true, 204],
+        ['MOVE', '/a.txt', true, 204],
+      ]);
+      expect(entries[3]).toMatchObject({ destination: '/b.txt', overwrite: 'F', destinationExisted: true });
+    } finally {
+      await other.close();
     }
   });
 });
