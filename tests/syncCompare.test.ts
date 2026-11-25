@@ -7,11 +7,15 @@ import { encodeLsync } from '../src/sync/cloudFile.ts'
 import type { CloudDoc } from '../src/sync/model.ts'
 import {
   CompareArgsError,
+  adbReadArgs,
   compareSandboxes,
+  compareSides,
   diffPaths,
   formatReport,
   parseArgs,
+  parseSide,
   resolveMockDav,
+  sideLabel,
 } from '../scripts/sync-compare.ts'
 
 const PASSWORD = 'test-only-master-password'
@@ -199,8 +203,8 @@ describe('sync-compare 參數與假雲端資料夾', () => {
     const a = path.join(root, 'a')
     const b = path.join(root, 'b')
     expect(parseArgs([a, b, '--cloud', 'x', '--expect-tickets', '-8'], root)).toEqual({
-      dirA: a,
-      dirB: b,
+      sideA: { kind: 'sandbox', dir: a },
+      sideB: { kind: 'sandbox', dir: b },
       cloud: 'x',
       config: path.join(root, 'lifesync-sync-test', 'config.json'),
       expectTickets: -8,
@@ -208,6 +212,63 @@ describe('sync-compare 參數與假雲端資料夾', () => {
     for (const argv of [[a], [a, b, '--expect-tickets', 'x'], [a, b, '--cloud'], [a, b, '--what']]) {
       expect(() => parseArgs(argv, root), argv.join(' ')).toThrow(CompareArgsError)
     }
+  })
+
+  it('parseArgs：一邊可以是 adb:com.lifesync.app.test[@序號]（不當成路徑）', () => {
+    const a = path.join(root, 'a')
+    expect(parseArgs([a, 'adb:com.lifesync.app.test'], root)).toMatchObject({
+      sideA: { kind: 'sandbox', dir: a },
+      sideB: { kind: 'adb', appId: 'com.lifesync.app.test', serial: null },
+    })
+    expect(parseArgs(['adb:com.lifesync.app.test@emulator-5554', a], root).sideA).toEqual({ kind: 'adb', appId: 'com.lifesync.app.test', serial: 'emulator-5554' })
+    expect(parseSide('adb:com.lifesync.app.test@192.168.1.5:5555')).toEqual({ kind: 'adb', appId: 'com.lifesync.app.test', serial: '192.168.1.5:5555' })
+  })
+
+  it('parseSide：adb 只准測試版 App（正式版是用戶真正的資料），序號不能帶空白、選項或 shell 字元', () => {
+    for (const bad of [
+      'adb:com.lifesync.app',
+      'adb:com.lifesync.app.wp9.test',
+      'adb:',
+      'adb:com.lifesync.app.test@',
+      'adb:com.lifesync.app.test@-d',
+      'adb:com.lifesync.app.test@emu 5554',
+      'adb:com.lifesync.app.test@x;rm',
+      'adb:com.lifesync.app.test@a$(b)',
+    ]) {
+      expect(() => parseSide(bad), bad).toThrow(CompareArgsError)
+    }
+    expect(sideLabel(parseSide('adb:com.lifesync.app.test@emulator-5554'))).toBe('adb:com.lifesync.app.test@emulator-5554')
+  })
+
+  it('adb 那邊：只用 exec-out run-as … cat files/lifesync-data.json 讀（不寫），讀到的和沙盒一樣比較', async () => {
+    const { dataB, dirA, davDir } = await setup()
+    expect(adbReadArgs({ kind: 'adb', appId: 'com.lifesync.app.test', serial: 'emulator-5554' })).toEqual([
+      '-s',
+      'emulator-5554',
+      'exec-out',
+      'run-as',
+      'com.lifesync.app.test',
+      'cat',
+      'files/lifesync-data.json',
+    ])
+    expect(adbReadArgs({ kind: 'adb', appId: 'com.lifesync.app.test', serial: null })).toEqual(['exec-out', 'run-as', 'com.lifesync.app.test', 'cat', 'files/lifesync-data.json'])
+    expect(() => adbReadArgs({ kind: 'adb', appId: 'com.lifesync.app', serial: null })).toThrow(CompareArgsError)
+    const calls: string[][] = []
+    const runAdb = (args: string[]) => {
+      calls.push(args)
+      return Buffer.from(String.fromCharCode(0xfeff) + JSON.stringify(dataB), 'utf-8')
+    }
+    const r = await compareSides({ kind: 'sandbox', dir: dirA }, parseSide('adb:com.lifesync.app.test@emulator-5554'), { cloudDavDir: davDir, masterPassword: PASSWORD }, runAdb)
+    expect(r.problems).toEqual([])
+    expect(r.sides[1].deviceId).toBe(DEV_B)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('adb 那邊：run-as 失敗（印出錯誤訊息，不是 JSON）時丟錯，訊息不含輸出內容', async () => {
+    const { dirA } = await setup()
+    const runAdb = () => Buffer.from("run-as: package not debuggable: com.lifesync.app.test secret-output\n")
+    const error = await compareSides({ kind: 'sandbox', dir: dirA }, parseSide('adb:com.lifesync.app.test'), {}, runAdb).catch((e: Error) => e)
+    expect((error as Error).message).toBe('could not read lifesync-data.json from adb:com.lifesync.app.test')
   })
 
   it('resolveMockDav：只接受暫存資料夾底下的 lifesync-mock-webdav-…（或它的 dav）', () => {

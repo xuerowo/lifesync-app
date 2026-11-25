@@ -3,6 +3,8 @@
 //
 // 用法（在專案資料夾執行）：
 //   node scripts/sync-compare.ts <沙盒A> <沙盒B> [--cloud <假雲端資料夾>] [--config <測試用雲端設定>] [--expect-tickets <張數>]
+//   任一邊可以換成 adb:com.lifesync.app.test[@<裝置序號>]：模擬器（或接上的手機）裡測試版 App 的資料檔，
+//   經過 `adb exec-out run-as com.lifesync.app.test cat files/lifesync-data.json` 只讀（只准測試版，正式版一律拒絕）
 //   --cloud：mock-webdav 印出的資料夾（lifesync-mock-webdav-…，或它底下的 dav）；不給就不看雲端
 //   --config：解開雲端檔用的測試用主密碼所在的設定檔；預設是 dev-sandbox.ts 建的那份（系統暫存資料夾\lifesync-sync-test\config.json）
 //   --expect-tickets：另外記帳算出的券數，兩邊都要等於它
@@ -14,7 +16,9 @@
 // - 雲端：每一份裝置檔都解得開；內容、共用同步資訊和兩邊一樣；這台自己的雲端檔＝這台現在會上傳的內容（再同步一次不會上傳）
 // 結果全部一致時結束碼 0，否則 1；參數錯誤 2。
 //
-// 安全規則：沙盒只接受 dev-sandbox.ts 建的（isSandboxDir），雲端只接受系統暫存資料夾底下的 lifesync-mock-webdav-…；只讀不寫。
+// 安全規則：沙盒只接受 dev-sandbox.ts 建的（isSandboxDir），adb 只接受測試版 App（com.lifesync.app.test），
+// 雲端只接受系統暫存資料夾底下的 lifesync-mock-webdav-…；只讀不寫。
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -126,11 +130,79 @@ export interface CompareOptions {
   expectTickets?: number | null;
 }
 
-function readDataFile(dir: string): Record<string, unknown> {
-  const text = fs.readFileSync(path.join(dir, DATA_FILE_NAME), 'utf-8');
+const parseDataText = (text: string): Record<string, unknown> => {
   const data: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   if (!isObj(data)) throw new Error(`${DATA_FILE_NAME} is not a JSON object`);
   return data;
+};
+
+function readDataFile(dir: string): Record<string, unknown> {
+  return parseDataText(fs.readFileSync(path.join(dir, DATA_FILE_NAME), 'utf-8'));
+}
+
+// ── 比較的一邊：沙盒資料夾，或模擬器（手機）裡測試版 App 的資料檔 ──
+
+/** 只准讀這個 App（測試版）的資料：正式版 com.lifesync.app 是用戶真正的資料，絕不碰 */
+export const ADB_TEST_APP_ID = 'com.lifesync.app.test';
+
+/**
+ * 比較的一邊：
+ * - sandbox：dev-sandbox.ts 建的沙盒資料夾
+ * - adb：`adb:com.lifesync.app.test[@<裝置序號>]`，經過 `adb exec-out run-as <id> cat files/lifesync-data.json` 只讀
+ */
+export type CompareSide = { kind: 'sandbox'; dir: string } | { kind: 'adb'; appId: string; serial: string | null };
+
+/** adb 裝置序號：只准英數和 . : _ -（會放進 adb 的參數，不經過 shell，也不能帶空白或選項） */
+const SERIAL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,63}$/;
+
+/** 命令列的一邊 → CompareSide；adb: 開頭但不是測試版 App、序號不合格時丟 CompareArgsError */
+export function parseSide(arg: string): CompareSide {
+  if (!arg.startsWith('adb:')) return { kind: 'sandbox', dir: path.resolve(arg) };
+  const rest = arg.slice('adb:'.length);
+  const at = rest.indexOf('@');
+  const appId = at === -1 ? rest : rest.slice(0, at);
+  const serial = at === -1 ? null : rest.slice(at + 1);
+  if (appId !== ADB_TEST_APP_ID) throw new CompareArgsError(`only adb:${ADB_TEST_APP_ID} is allowed (got adb:${appId})`);
+  if (serial !== null && !SERIAL_PATTERN.test(serial)) throw new CompareArgsError(`bad adb serial: ${serial}`);
+  return { kind: 'adb', appId, serial };
+}
+
+/** 一邊的名稱（顯示用） */
+export const sideLabel = (side: CompareSide): string => (side.kind === 'sandbox' ? side.dir : `adb:${side.appId}${side.serial ? `@${side.serial}` : ''}`);
+
+/** adb 讀資料檔的參數（不經過 shell；run-as 只讀得到可除錯的測試版 App 自己的檔案） */
+export function adbReadArgs(side: Extract<CompareSide, { kind: 'adb' }>): string[] {
+  if (side.appId !== ADB_TEST_APP_ID) throw new CompareArgsError(`only ${ADB_TEST_APP_ID} is allowed`);
+  return [...(side.serial ? ['-s', side.serial] : []), 'exec-out', 'run-as', side.appId, 'cat', `files/${DATA_FILE_NAME}`];
+}
+
+/** 執行 adb、回傳 stdout（測試給假的） */
+export type AdbRunner = (args: string[]) => Buffer;
+
+/** 預設的 adb：ANDROID_HOME（去掉前後的引號）\platform-tools\adb，找不到時用 PATH 上的 adb */
+export function defaultAdbPath(env: NodeJS.ProcessEnv = process.env): string {
+  const exe = process.platform === 'win32' ? 'adb.exe' : 'adb';
+  for (const name of ['ANDROID_HOME', 'ANDROID_SDK_ROOT']) {
+    const key = Object.keys(env).find((k) => k.toLowerCase() === name.toLowerCase());
+    const raw = key ? env[key] : undefined;
+    const sdk = raw?.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+    if (sdk) {
+      const candidate = path.join(sdk, 'platform-tools', exe);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return 'adb';
+}
+
+const defaultAdbRunner: AdbRunner = (args) => execFileSync(defaultAdbPath(), args, { maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+
+/** 讀一邊的資料檔 */
+export function readSide(side: CompareSide, runAdb: AdbRunner = defaultAdbRunner): Record<string, unknown> {
+  if (side.kind === 'sandbox') return readDataFile(side.dir);
+  const out = runAdb(adbReadArgs(side)).toString('utf-8');
+  // run-as 失敗時（沒裝、不是 debug 版）stdout 是錯誤訊息，不是 JSON（trimStart 也會去掉開頭的 BOM）
+  if (!out.trimStart().startsWith('{')) throw new Error(`could not read ${DATA_FILE_NAME} from ${sideLabel(side)}`);
+  return parseDataText(out);
 }
 
 function sideReport(label: string, data: Record<string, unknown>): SideReport {
@@ -153,10 +225,18 @@ function sideReport(label: string, data: Record<string, unknown>): SideReport {
   };
 }
 
-export async function compareSandboxes(dirA: string, dirB: string, options: CompareOptions = {}): Promise<CompareReport> {
+export function compareSandboxes(dirA: string, dirB: string, options: CompareOptions = {}): Promise<CompareReport> {
+  return compareData(readDataFile(dirA), readDataFile(dirB), options);
+}
+
+/** 比較兩邊（沙盒或 adb:com.lifesync.app.test） */
+export async function compareSides(sideA: CompareSide, sideB: CompareSide, options: CompareOptions = {}, runAdb?: AdbRunner): Promise<CompareReport> {
+  return compareData(readSide(sideA, runAdb), readSide(sideB, runAdb), options);
+}
+
+/** 比較兩份已經讀進來的資料檔 */
+export async function compareData(dataA: Record<string, unknown>, dataB: Record<string, unknown>, options: CompareOptions = {}): Promise<CompareReport> {
   const problems: string[] = [];
-  const dataA = readDataFile(dirA);
-  const dataB = readDataFile(dirB);
   const contentA = contentOf(dataA);
   const contentB = contentOf(dataB);
   const contentDiff = diffPaths(contentA, contentB);
@@ -277,15 +357,15 @@ export function formatReport(r: CompareReport): string {
 export class CompareArgsError extends Error {}
 
 export interface CompareArgs {
-  dirA: string;
-  dirB: string;
+  sideA: CompareSide;
+  sideB: CompareSide;
   cloud: string | null;
   config: string;
   expectTickets: number | null;
 }
 
 export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
-  const positional: string[] = [];
+  const positional: CompareSide[] = [];
   let cloud: string | null = null;
   let config = path.join(tmpRoot, SYNC_TEST_CONFIG_DIR_NAME, 'config.json');
   let expectTickets: number | null = null;
@@ -303,10 +383,14 @@ export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
       if (!/^-?\d+$/.test(v)) throw new CompareArgsError('--expect-tickets must be an integer');
       expectTickets = Number(v);
     } else if (arg.startsWith('--')) throw new CompareArgsError(`unknown option ${arg}`);
-    else positional.push(path.resolve(arg));
+    else positional.push(parseSide(arg));
   }
-  if (positional.length !== 2) throw new CompareArgsError('usage: node scripts/sync-compare.ts <sandboxA> <sandboxB> [--cloud <mock root>] [--config <file>] [--expect-tickets <n>]');
-  return { dirA: positional[0], dirB: positional[1], cloud, config, expectTickets };
+  if (positional.length !== 2) {
+    throw new CompareArgsError(
+      `usage: node scripts/sync-compare.ts <sandboxA|adb:${ADB_TEST_APP_ID}[@serial]> <sandboxB|adb:…> [--cloud <mock root>] [--config <file>] [--expect-tickets <n>]`,
+    );
+  }
+  return { sideA: positional[0], sideB: positional[1], cloud, config, expectTickets };
 }
 
 async function main() {
@@ -317,9 +401,9 @@ async function main() {
     console.error((e as Error).message);
     process.exit(2);
   }
-  for (const dir of [args.dirA, args.dirB]) {
-    if (!isSandboxDir(dir)) {
-      console.error(`not a sandbox folder made by dev-sandbox.ts: ${dir}`);
+  for (const side of [args.sideA, args.sideB]) {
+    if (side.kind === 'sandbox' && !isSandboxDir(side.dir)) {
+      console.error(`not a sandbox folder made by dev-sandbox.ts: ${side.dir}`);
       process.exit(2);
     }
   }
@@ -339,7 +423,7 @@ async function main() {
       masterPassword = null;
     }
   }
-  const report = await compareSandboxes(args.dirA, args.dirB, { cloudDavDir, masterPassword, expectTickets: args.expectTickets });
+  const report = await compareSides(args.sideA, args.sideB, { cloudDavDir, masterPassword, expectTickets: args.expectTickets });
   console.log(formatReport(report));
   process.exit(report.ok ? 0 : 1);
 }
