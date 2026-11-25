@@ -16,6 +16,8 @@
 //   有 Location 時第二站在建立連線前就被擋下，沒有 Location 時 3xx 本身就轉成 REDIRECT（codeForStatus）。
 // - 每個成功的結果都帶伺服器的 Date 標頭（serverDate、serverTime）；錯誤代號同 Android 外掛。
 // - 另外有啟用前的唯讀檢查 performNewSyncPreflight（IPC new-sync-preflight，新同步關著時也能用），走同一套連線。
+// - send、readBody、errorInfoOf、decodedSegments 另外給 electron/legacyCleanupMain.ts（清掉舊版雲端檔案，S8）用：
+//   它有自己更窄的路徑白名單、不經過這裡的 prepare，所以這裡的路徑檢查不必放寬。
 import type { IpcMain } from 'electron';
 import { parseXML } from 'webdav';
 import type { WebDAVClient } from 'webdav';
@@ -86,7 +88,7 @@ const fail = (code: SyncDavErrorCode, message: string, meta?: Partial<SyncDavMet
 interface HeaderReader {
   get(name: string): string | null;
 }
-interface DavResponse {
+export interface DavResponse {
   status: number;
   headers: HeaderReader;
   body?: unknown;
@@ -115,7 +117,7 @@ function resolveDavUrl(base: URL, normalizedPath: string): URL {
 }
 
 /** 網址路徑的片段（解碼、去掉空的）；有解不開的編碼時回傳 null */
-function decodedSegments(url: URL): string[] | null {
+export function decodedSegments(url: URL): string[] | null {
   try {
     return url.pathname
       .split('/')
@@ -199,7 +201,7 @@ export async function parsePropfind(xml: string, requestUrl: URL, meta: SyncDavM
 const sameSegments = (a: string[], b: string[]) => a.length === b.length && a.every((s, i) => s === b[i]);
 
 /** 讀回應內容，超過 maxBytes 就停（丟 TOO_LARGE） */
-async function readBody(response: DavResponse, maxBytes: number, meta: SyncDavMeta): Promise<Uint8Array> {
+export async function readBody(response: DavResponse, maxBytes: number, meta: SyncDavMeta): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length') ?? NaN);
   if (Number.isFinite(declared) && declared > maxBytes) {
     fail('TOO_LARGE', `File is ${declared} bytes, more than maxBytes (${maxBytes})`, meta);
@@ -236,7 +238,7 @@ const NETWORK_CODES = new Set([
 const TLS_CODE = /^(CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT|ERR_TLS_|ERR_SSL_)/;
 
 /** 連線過程的錯誤（不是 HTTP 狀態碼的）→ 錯誤代號 */
-function errorInfoOf(error: unknown): SyncDavErrorInfo {
+export function errorInfoOf(error: unknown): SyncDavErrorInfo {
   if (error instanceof DavFailure) return error.info;
   const e = (error ?? {}) as { name?: unknown; code?: unknown; type?: unknown; message?: unknown; cause?: { code?: unknown } };
   const code = typeof e.code === 'string' ? e.code : typeof e.cause?.code === 'string' ? e.cause.code : '';
@@ -388,7 +390,7 @@ function prepare(request: unknown, mode: GuardMode) {
   };
 }
 
-type Prepared = ReturnType<typeof prepare>;
+export type Prepared = ReturnType<typeof prepare>;
 
 const METHOD: Record<SyncDavOp, string> = {
   list: 'PROPFIND',
@@ -402,7 +404,7 @@ const METHOD: Record<SyncDavOp, string> = {
 };
 
 /** 送出請求；2xx 回傳回應（DELETE、COPY、MOVE 的 207 算部分失敗），其他轉成錯誤 */
-async function send(client: WebDAVClient, p: Prepared, timeoutMs: number): Promise<{ response: DavResponse; meta: SyncDavMeta }> {
+export async function send(client: WebDAVClient, p: Prepared, timeoutMs: number): Promise<{ response: DavResponse; meta: SyncDavMeta }> {
   const headers: Record<string, string> = {};
   let data: string | Buffer | undefined;
   if (p.op === 'list' || p.op === 'stat') {

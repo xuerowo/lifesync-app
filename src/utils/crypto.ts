@@ -11,8 +11,9 @@ export const DECRYPT_FAILED = 'DECRYPT_FAILED';
 
 /**
  * 從密碼與鹽值衍生加密金鑰
+ * （不寫回傳型別：主程序也會 import 這個檔（經過 src/sync/cloudFile.ts），那邊沒有瀏覽器的 CryptoKey 型別，讓 TypeScript 自己推）
  */
-async function deriveKey(password: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+async function deriveKey(password: string, salt: Uint8Array<ArrayBuffer>) {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',

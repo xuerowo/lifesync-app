@@ -17,7 +17,8 @@ function mediaOf(root: postcss.Root, className: string): string | null | undefin
   const selector = '.' + className.replace(/([:[\]/=.])/g, '\\$1');
   let found: string | null | undefined;
   root.walkRules((rule: Rule) => {
-    if (!rule.selectors.some((s) => s === selector || s.startsWith(selector + ':') || s.startsWith(selector + '['))) return;
+    // group-hover: 這類的選擇器是「.group:hover .group-hover\:x」，class 在最後面
+    if (!rule.selectors.some((s) => s === selector || s.startsWith(selector + ':') || s.startsWith(selector + '[') || s.endsWith(' ' + selector))) return;
     const parent = rule.parent;
     found = parent && parent.type === 'atrule' && (parent as AtRule).name === 'media' ? (parent as AtRule).params : null;
   });
@@ -50,9 +51,11 @@ describe('觸控與寬度的 Tailwind 變體', () => {
     expect(order).toEqual(['hidden', 'no-hover']);
   });
 
-  it('還沒打開 hoverOnlyWhenSupported：hover: 不包 media query（打開是 WP10 的事）', async () => {
-    const root = await generate('<div class="hover:bg-sky-50"></div>');
-    expect(mediaOf(root, 'hover:bg-sky-50')).toBeNull();
+  it('hoverOnlyWhenSupported 已打開：hover:、group-hover: 只在有滑鼠時生效（和 can-hover: 同一個條件）', async () => {
+    const root = await generate('<div class="hover:bg-sky-50 group-hover:opacity-100 group-hover/row:opacity-100"></div>');
+    expect(mediaOf(root, 'hover:bg-sky-50')).toBe('(hover: hover) and (pointer: fine)');
+    expect(mediaOf(root, 'group-hover:opacity-100')).toBe('(hover: hover) and (pointer: fine)');
+    expect(mediaOf(root, 'group-hover/row:opacity-100')).toBe('(hover: hover) and (pointer: fine)');
   });
 
   it('變體可以和 data-[open=true]: 疊在一起用（「⋯」打開的工具列）', async () => {
