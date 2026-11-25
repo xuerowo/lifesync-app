@@ -2,6 +2,7 @@
 // - 新的 IPC（sync-gallery、完整備份 zip、資料夾還原的兩步）有註冊，但每個都只回 NEW_SYNC_DISABLED：不開對話框、不碰圖庫、不連網路
 // - sync-images 照舊保留原檔名；import-full-backup 照舊蓋掉同名的圖（回傳格式和以前一樣，沒有多的欄位）
 // - 不建立身分檔、啟動時不清圖庫裡的暫存檔、本機假雲端收不到任何請求
+// - 第 6 階段：沒有開關檔＝關；開關檔只讀不建立，開關的 IPC 有註冊但不連網路（啟用前的檢查只在呼叫時才連）
 // 真的載入 main.ts（electron 換成 tests/fakeElectron.ts），測的是實際接線，不是另外抄一份。
 import fs from 'fs';
 import os from 'os';
@@ -11,6 +12,7 @@ import { fakeElectron, invoke } from './fakeElectron.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { SYNC_IDENTITY_FILE_NAME } from '../src/shared/syncIdentity.ts';
+import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncSetting.ts';
 import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
 import type { ImportFullBackupResult, SyncImagesResult } from '../src/types/electronApi.ts';
@@ -149,9 +151,36 @@ describe('新同步沒打開時 main.ts 的新功能不起作用', () => {
     expect(fs.readFileSync(path.join(galleryDir, 'b.png'), 'utf-8')).toBe('B-from-backup');
   });
 
-  it('沒有身分檔、啟動時沒清圖庫的暫存檔、假雲端沒收到任何請求', () => {
+  it('新同步開關的四個 IPC 有註冊；get 回「關」，activation-record 回 NEW_SYNC_DISABLED，set 格式不對時不寫、不重新啟動', async () => {
+    for (const channel of Object.values(NEW_SYNC_IPC)) expect(fakeElectron.handlers.has(channel), channel).toBe(true);
+    expect((await invoke(NEW_SYNC_IPC.settingGet)).result).toEqual({ active: false, configSource: null, setting: null, corrupt: false });
+    expect((await invoke(NEW_SYNC_IPC.activationRecord, { firstSync: { at: 1, ok: true } })).result).toMatchObject({ ok: false, code: 'NEW_SYNC_DISABLED' });
+    expect((await invoke(NEW_SYNC_IPC.settingSet, { enabled: 'yes' })).result).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    // 已經是關的，再關一次：什麼都不寫
+    expect((await invoke(NEW_SYNC_IPC.settingSet, { enabled: false })).result).toEqual({ ok: true, relaunching: false });
+    expect(fakeElectron.appCalls).toEqual([]);
+    // 測試用雲端設定、本機存檔點照舊沒有處理程序
+    expect(fakeElectron.handlers.has('sync-test-config-get')).toBe(false);
+    expect(fakeElectron.handlers.has('sync-savepoint-local')).toBe(false);
+  });
+
+  it('沒有身分檔、沒有開關檔（只讀不建立）、啟動時沒清圖庫的暫存檔、假雲端沒收到任何請求', () => {
     expect(fs.existsSync(path.join(userDataDir(), SYNC_IDENTITY_FILE_NAME))).toBe(false);
+    expect(fs.existsSync(path.join(userDataDir(), NEW_SYNC_SETTING_FILE_NAME))).toBe(false);
     expect(fs.existsSync(path.join(galleryDir, LEFTOVER_TEMP))).toBe(true);
     expect(requests).toEqual([]);
+  });
+
+  it('啟用前的檢查只在呼叫時連雲端：一個 PROPFIND /LifeSync/，不寫任何東西（沙盒照樣只准本機）', async () => {
+    const config = { type: 'webdav', url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD, masterPassword: 'test-master', enabled: true };
+    const { result } = await invoke(NEW_SYNC_IPC.preflight, config);
+    expect(result).toEqual({ ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false });
+    expect(requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual(['PROPFIND /LifeSync/']);
+    expect((await invoke(NEW_SYNC_IPC.preflight, { ...config, url: 'https://app.koofr.net/dav/Koofr' })).result).toMatchObject({
+      ok: false,
+      code: 'HOST_NOT_ALLOWED',
+    });
+    expect(fs.existsSync(path.join(userDataDir(), SYNC_IDENTITY_FILE_NAME))).toBe(false);
+    expect(fs.existsSync(path.join(userDataDir(), NEW_SYNC_SETTING_FILE_NAME))).toBe(false);
   });
 });

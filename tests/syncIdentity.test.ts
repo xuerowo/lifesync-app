@@ -8,6 +8,7 @@ import {
   createSyncIdentityStore,
   getSyncIdentityForIpc,
   isNewSyncEnabled,
+  newSyncConfigSource,
   NewSyncDisabledError,
   setupSyncIdentityHandlers,
   updateIdentityForIpc,
@@ -36,6 +37,40 @@ describe('階段 1 的開關', () => {
     expect(isNewSyncEnabled({ LIFESYNC_DATA_DIR: 'C:\\Temp\\sb', LIFESYNC_NEW_SYNC: 'true' })).toBe(false);
     expect(isNewSyncEnabled({ LIFESYNC_DATA_DIR: 'C:\\Temp\\sb', LIFESYNC_NEW_SYNC: '0' })).toBe(false);
     expect(isNewSyncEnabled({ LIFESYNC_DATA_DIR: 'C:\\Temp\\sb', LIFESYNC_NEW_SYNC: '1' })).toBe(true);
+  });
+
+  it('第 6 階段（S3）：測試開關 × 開關檔 × 沙盒 的每一種組合，以及用哪份雲端設定', () => {
+    const envs = {
+      installed: {},
+      installedWithFlag: { LIFESYNC_NEW_SYNC: '1' },
+      sandbox: { LIFESYNC_DATA_DIR: 'C:\\Temp\\sb' },
+      sandboxNewSync: { LIFESYNC_DATA_DIR: 'C:\\Temp\\sb', LIFESYNC_NEW_SYNC: '1' },
+    } as const;
+    const settings = {
+      none: undefined,
+      missingOrCorrupt: null,
+      off: { enabled: false },
+      on: { enabled: true },
+    } as const;
+    // [env, setting] → [打開了嗎, 雲端設定來源]
+    const expected: Record<keyof typeof envs, Record<keyof typeof settings, [boolean, 'test' | 'user' | null]>> = {
+      installed: { none: [false, null], missingOrCorrupt: [false, null], off: [false, null], on: [true, 'user'] },
+      // 安裝版就算有人設了 LIFESYNC_NEW_SYNC 也不算測試開關（要同時是沙盒）
+      installedWithFlag: { none: [false, null], missingOrCorrupt: [false, null], off: [false, null], on: [true, 'user'] },
+      sandbox: { none: [false, null], missingOrCorrupt: [false, null], off: [false, null], on: [true, 'user'] },
+      // 測試開關優先：開關檔怎麼寫都用測試用設定
+      sandboxNewSync: { none: [true, 'test'], missingOrCorrupt: [true, 'test'], off: [true, 'test'], on: [true, 'test'] },
+    };
+    for (const [envName, env] of Object.entries(envs) as [keyof typeof envs, NodeJS.ProcessEnv][]) {
+      for (const [settingName, setting] of Object.entries(settings) as [keyof typeof settings, { enabled: boolean } | null | undefined][]) {
+        const [enabled, source] = expected[envName][settingName];
+        expect(isNewSyncEnabled(env, setting), `${envName} × ${settingName}`).toBe(enabled);
+        expect(newSyncConfigSource(env, setting), `${envName} × ${settingName}`).toBe(source);
+      }
+    }
+    // 只有 enabled === true 才算（壞掉的值不會被當成打開）
+    expect(isNewSyncEnabled({}, { enabled: 'true' } as unknown as { enabled: boolean })).toBe(false);
+    expect(newSyncConfigSource({}, { enabled: 1 } as unknown as { enabled: boolean })).toBeNull();
   });
 
   it('沒打開：每個方法都丟 NEW_SYNC_DISABLED，身分檔永遠不會被建立，資料夾也不會被建立', () => {

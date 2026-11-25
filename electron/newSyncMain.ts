@@ -1,8 +1,8 @@
 // 新同步在主程序這一側的其他部分（第 9 部分）：沙盒的測試用雲端設定、關窗前同步、本機存檔點資料夾。
 // 設計見第 1 階段計畫草稿「Desktop integration」、第 1 階段計畫修訂 A11、A37、A53。
 //
-// 這裡的每一個功能都只在新同步打開時（electron/syncIdentity.ts 的 isNewSyncEnabled：沙盒 + --new-sync）才註冊；
-// 沒開時（安裝版）什麼都不註冊、不讀寫任何檔案，關窗也照舊直接關（A11、A19）。
+// 這裡的每一個功能都只在新同步打開時（electron/syncIdentity.ts 的 isNewSyncEnabled：沙盒 + --new-sync，
+// 或第 6 階段用戶打開的開關檔）才註冊；沒開時什麼都不註冊、不讀寫任何檔案，關窗也照舊直接關（A11、A19）。
 // 這個檔案刻意不 import electron，讓它能直接在 Node（Vitest）中測試。
 import fs from 'fs';
 import path from 'path';
@@ -11,6 +11,7 @@ import { nodeError } from './nodeError.ts';
 import { isLoopbackHost, parseHttpUrl } from '../src/shared/hostGuard.ts';
 import { parseSavepointFileName } from '../src/sync/cloudLayout.ts';
 import type { SavepointLocalRequest, SavepointLocalResponse, SyncTestConfig, SyncTestConfigResult } from '../src/shared/newSyncIpc.ts';
+import type { NewSyncConfigSource } from '../src/shared/newSyncSetting.ts';
 
 // ---------------------------------------------------------------------------
 // 沙盒的測試用雲端設定
@@ -21,10 +22,14 @@ export const SYNC_TEST_CONFIG_ENV = 'LIFESYNC_SYNC_TEST_CONFIG';
 
 /**
  * 讀沙盒的測試用雲端設定（本機假雲端的網址、帳號、密碼、另外產生的測試用主密碼；檔案放在專案以外的暫存資料夾）。
- * 只接受連到這台電腦（127.0.0.1、localhost）的網址：階段 1 的新同步絕不連真正的雲端（手機同步設計第 10 節）。
+ * 只接受連到這台電腦（127.0.0.1、localhost）的網址：測試用設定絕不連真正的雲端（手機同步設計第 10 節）。
+ * 新同步是用戶在設定頁打開的（configSource 'user'，第 6 階段 S3）時回 USER_CONFIG：不讀測試用設定，畫面改用 data.cloudConfig。
  */
-export function readSyncTestConfig(env: NodeJS.ProcessEnv, enabled: boolean): SyncTestConfigResult {
+export function readSyncTestConfig(env: NodeJS.ProcessEnv, enabled: boolean, configSource: NewSyncConfigSource = 'test'): SyncTestConfigResult {
   if (!enabled) return { ok: false, code: 'NEW_SYNC_DISABLED', error: 'New sync is turned off' };
+  if (configSource === 'user') {
+    return { ok: false, code: 'USER_CONFIG', error: 'New sync was turned on in settings: use the cloud settings in the data (cloudConfig)' };
+  }
   const file = env[SYNC_TEST_CONFIG_ENV];
   if (!file) return { ok: false, code: 'NO_TEST_CONFIG', error: `${SYNC_TEST_CONFIG_ENV} is not set` };
   let raw: unknown;
@@ -90,16 +95,31 @@ export interface CloseSyncOptions {
  * - Windows 登出、關機（query-session-end、session-end）時不攔，免得擋住關機
  * - 畫面已經當掉、或關不掉（卡住）時，再過 forceAfterMs 強制關，絕不讓程式關不掉
  * 沒打開時什麼都不註冊，回傳 null（關窗和改版前完全一樣）。
+ *
+ * syncBeforeQuit()（第 6 階段：關掉新同步、重新啟動 App 之前用）：同樣請畫面存檔並同步、最多等 timeoutMs，
+ * 但不關窗、不藏視窗；做完之後下一次關窗（app.quit()）直接關，不再同步一次（照樣有 forceAfterMs 的保險）。
  */
+export interface CloseSyncHandle {
+  readonly phase: 'open' | 'syncing' | 'presynced' | 'closing';
+  syncBeforeQuit(): Promise<void>;
+}
+
 export function setupCloseSync(
   win: CloseSyncWindow,
   ipcMain: Pick<IpcMain, 'on' | 'handle' | 'removeHandler'>,
   { enabled, timeoutMs = CLOSE_SYNC_TIMEOUT_MS, forceAfterMs = CLOSE_FORCE_AFTER_MS, setTimer = setTimeout, clearTimer = (t) => clearTimeout(t as ReturnType<typeof setTimeout>) }: CloseSyncOptions,
-): { readonly phase: 'open' | 'syncing' | 'closing' } | null {
+): CloseSyncHandle | null {
   if (!enabled) return null;
-  let phase: 'open' | 'syncing' | 'closing' = 'open';
+  let phase: CloseSyncHandle['phase'] = 'open';
   let sessionEnding = false;
   let waitTimer: unknown = null;
+  /** syncBeforeQuit 正在等畫面的 sync-close-ready（不關窗） */
+  let presyncDone: (() => void) | null = null;
+
+  const forceCloseLater = () =>
+    setTimer(() => {
+      if (!win.isDestroyed()) win.destroy();
+    }, forceAfterMs);
 
   const reallyClose = () => {
     if (phase === 'closing') return;
@@ -109,9 +129,7 @@ export function setupCloseSync(
     if (win.isDestroyed()) return;
     win.close();
     // 畫面卡住時 close 可能永遠等不到 beforeunload：過一段時間還在就強制關
-    setTimer(() => {
-      if (!win.isDestroyed()) win.destroy();
-    }, forceAfterMs);
+    forceCloseLater();
   };
 
   win.on('query-session-end', () => {
@@ -122,6 +140,12 @@ export function setupCloseSync(
   });
   win.on('close', (event) => {
     if (phase === 'closing' || sessionEnding) return;
+    if (phase === 'presynced') {
+      // 剛做完 syncBeforeQuit：直接關（畫面的 beforeunload 照舊補存），卡住時照樣強制關
+      phase = 'closing';
+      forceCloseLater();
+      return;
+    }
     event.preventDefault();
     if (phase === 'syncing') return;
     phase = 'syncing';
@@ -140,6 +164,10 @@ export function setupCloseSync(
   });
   ipcMain.on(SYNC_CLOSE_READY_CHANNEL, (event: Pick<IpcMainEvent, 'sender'>) => {
     if (phase !== 'syncing' || event.sender !== (win.webContents as unknown)) return;
+    if (presyncDone) {
+      presyncDone();
+      return;
+    }
     reallyClose();
   });
   // 畫面的 window.close()：照標題列的 X 一樣關（上面的 close 事件會接手）。同一個頻道只能有一個處理程序，先拿掉舊的
@@ -149,10 +177,39 @@ export function setupCloseSync(
     win.close();
     return true;
   });
+  const syncBeforeQuit = () =>
+    new Promise<void>((resolve) => {
+      // 已經在關、或已經做過：不再做一次
+      if (phase !== 'open') return resolve();
+      const contents = win.webContents;
+      if (win.isDestroyed() || contents.isDestroyed() || contents.isCrashed()) {
+        phase = 'presynced';
+        return resolve();
+      }
+      phase = 'syncing';
+      let timer: unknown = null;
+      const done = () => {
+        if (presyncDone !== done) return;
+        presyncDone = null;
+        if (timer !== null) clearTimer(timer);
+        // 等的時候用戶按了 X 之類的（被擋下來了）：照樣交給接下來的 app.quit() 關
+        if (phase === 'syncing') phase = 'presynced';
+        resolve();
+      };
+      presyncDone = done;
+      timer = setTimer(done, timeoutMs);
+      try {
+        contents.send(SYNC_BEFORE_CLOSE_CHANNEL);
+      } catch {
+        done();
+      }
+    });
+
   return {
     get phase() {
       return phase;
     },
+    syncBeforeQuit,
   };
 }
 
@@ -306,16 +363,16 @@ export function handleSavepointRequest(store: SavepointFileStore, request: unkno
 }
 
 /**
- * 新同步打開時才註冊：sync-test-config-get（測試用雲端設定）、sync-savepoint-local（本機存檔點）。
- * 沒開時什麼都不註冊。
+ * 新同步打開時才註冊：sync-test-config-get（測試用雲端設定；用戶自己打開的回 USER_CONFIG）、sync-savepoint-local（本機存檔點）。
+ * 沒開時什麼都不註冊。configSource 不給時當成 test（沙盒 --new-sync）。
  */
 export function setupNewSyncMainHandlers(
   ipcMain: Pick<IpcMain, 'handle'>,
-  { enabled, env, dataDir }: { enabled: boolean; env: NodeJS.ProcessEnv; dataDir: string },
+  { enabled, env, dataDir, configSource = 'test' }: { enabled: boolean; env: NodeJS.ProcessEnv; dataDir: string; configSource?: NewSyncConfigSource },
 ): boolean {
   if (!enabled) return false;
   const store = createSavepointFileStore(path.join(dataDir, SAVEPOINT_DIR_NAME));
-  ipcMain.handle('sync-test-config-get', () => readSyncTestConfig(env, enabled));
+  ipcMain.handle('sync-test-config-get', () => readSyncTestConfig(env, enabled, configSource));
   ipcMain.handle('sync-savepoint-local', (_event, request: unknown) => handleSavepointRequest(store, request));
   return true;
 }

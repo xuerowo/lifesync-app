@@ -39,7 +39,10 @@ export const NEW_SYNC_IPC = {
   /** 寫入開關後主程序會重新啟動 App（S2），所以成功時畫面通常收不到回覆 */
   settingSet: 'new-sync-setting-set',
   activationRecord: 'new-sync-activation-record',
-  /** 啟用前的唯讀檢查：只對 /LifeSync/ 做一次 PROPFIND Depth 1，不跟轉址 */
+  /**
+   * 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND Depth 1；裡面有 sync/ 資料夾時再對 /LifeSync/sync/ 做一次
+   * （看有沒有裝置檔），最多兩次，都不跟轉址（electron/syncDavHandlers.ts 的 performNewSyncPreflight）
+   */
   preflight: 'new-sync-preflight',
 } as const;
 

@@ -418,3 +418,84 @@ describe('資料檔的寫法', () => {
     expect(lines[lines.length - 2]).toBe(`  "_sync": ${JSON.stringify(withSync._sync)}`);
   });
 });
+
+// ── 第 6 階段：關掉新同步、重新啟動之前的同步；用戶自己打開時沒有測試用設定 ──
+
+describe('關掉新同步之前的同步（syncBeforeQuit）', () => {
+  it('請畫面存檔、同步，但不藏、不關視窗；畫面回報後，接下來的關窗直接關、不再同步一次', async () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const fake = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: true })!;
+    const done = handle.syncBeforeQuit();
+    expect(win.sent).toEqual(['sync-before-close']);
+    expect(win.hidden).toBe(false);
+    expect(handle.phase).toBe('syncing');
+    // 等的時候用戶按 X：先擋下（不重複送）
+    expect(win.userClose()).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+    // 別的視窗送來的不算
+    fake.ipc.emit('sync-close-ready', { sender: {} });
+    expect(handle.phase).toBe('syncing');
+    fake.ipc.emit('sync-close-ready', { sender: win.webContents });
+    await done;
+    expect(handle.phase).toBe('presynced');
+    expect(win.destroyed).toBe(false);
+    expect(win.closed).toBe(0);
+    // 再做一次：什麼都不送
+    await handle.syncBeforeQuit();
+    expect(win.sent).toEqual(['sync-before-close']);
+    // app.quit() 關窗：直接關，不再送 sync-before-close
+    expect(win.userClose()).toBe(false);
+    expect(win.destroyed).toBe(true);
+    expect(win.sent).toEqual(['sync-before-close']);
+  });
+
+  it('畫面一直沒回：等滿上限就繼續；關窗卡住時照樣強制關', async () => {
+    vi.useFakeTimers();
+    const win = new FakeWindow();
+    const fake = fakeIpc();
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, fake as never, { enabled: true })!;
+    const done = handle.syncBeforeQuit();
+    vi.advanceTimersByTime(CLOSE_SYNC_TIMEOUT_MS);
+    await done;
+    expect(handle.phase).toBe('presynced');
+    // 晚到的回報不會把視窗關掉
+    fake.ipc.emit('sync-close-ready', { sender: win.webContents });
+    expect(win.destroyed).toBe(false);
+    // 關窗事件放行了，但視窗沒真的關（卡住）：過一段時間強制關
+    const event = { prevented: false, preventDefault() { this.prevented = true; } };
+    win.emit('close', event);
+    expect(event.prevented).toBe(false);
+    expect(win.destroyed).toBe(false);
+    vi.advanceTimersByTime(CLOSE_FORCE_AFTER_MS);
+    expect(win.destroyed).toBe(true);
+  });
+
+  it('畫面已經當掉：不送訊息，直接算做完', async () => {
+    const win = new FakeWindow();
+    win.contentsCrashed = true;
+    const handle = setupCloseSync(win as unknown as CloseSyncWindow, fakeIpc() as never, { enabled: true })!;
+    await handle.syncBeforeQuit();
+    expect(win.sent).toEqual([]);
+    expect(handle.phase).toBe('presynced');
+  });
+});
+
+describe('雲端設定來源是 user（用戶在設定頁打開的）', () => {
+  it('sync-test-config-get 回 USER_CONFIG，不讀測試用設定檔', () => {
+    const file = path.join(dir, 'config.json');
+    fs.writeFileSync(file, JSON.stringify({ url: 'http://127.0.0.1:8765/', username: 'u', password: 'p', masterPassword: 'm' }));
+    const env = { [SYNC_TEST_CONFIG_ENV]: file };
+    const read = vi.spyOn(fs, 'readFileSync');
+    expect(readSyncTestConfig(env, true, 'user')).toMatchObject({ ok: false, code: 'USER_CONFIG' });
+    expect(read).not.toHaveBeenCalled();
+    expect(readSyncTestConfig(env, false, 'user')).toMatchObject({ ok: false, code: 'NEW_SYNC_DISABLED' });
+    expect(readSyncTestConfig(env, true, 'test')).toMatchObject({ ok: true });
+
+    const handle = vi.fn();
+    expect(setupNewSyncMainHandlers({ handle } as never, { enabled: true, env, dataDir: dir, configSource: 'user' })).toBe(true);
+    const get = handle.mock.calls.find(([channel]) => channel === 'sync-test-config-get')![1] as () => unknown;
+    expect(get()).toMatchObject({ ok: false, code: 'USER_CONFIG' });
+  });
+});

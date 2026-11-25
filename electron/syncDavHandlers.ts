@@ -15,6 +15,7 @@
 //   而且一定和來源在同一個伺服器。伺服器回 3xx 一律不跟著轉（同 Android 外掛），回 REDIRECT：
 //   有 Location 時第二站在建立連線前就被擋下，沒有 Location 時 3xx 本身就轉成 REDIRECT（codeForStatus）。
 // - 每個成功的結果都帶伺服器的 Date 標頭（serverDate、serverTime）；錯誤代號同 Android 外掛。
+// - 另外有啟用前的唯讀檢查 performNewSyncPreflight（IPC new-sync-preflight，新同步關著時也能用），走同一套連線。
 // - send、readBody、errorInfoOf、decodedSegments 另外給 electron/legacyCleanupMain.ts（清掉舊版雲端檔案，S8）用：
 //   它有自己更窄的路徑白名單、不經過這裡的 prepare，所以這裡的路徑檢查不必放寬。
 import type { IpcMain } from 'electron';
@@ -48,7 +49,8 @@ import type {
   SyncDavResponse,
   SyncDavResults,
 } from '../src/shared/syncDav.ts';
-import { galleryFilePath } from '../src/sync/cloudLayout.ts';
+import { galleryFilePath, LIFESYNC_DIR, parseSyncDirName, SYNC_DIR } from '../src/sync/cloudLayout.ts';
+import type { NewSyncPreflightResult } from '../src/shared/newSyncSetting.ts';
 
 /** 每個請求最久等多久（毫秒）；到了算 TIMEOUT */
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -553,6 +555,59 @@ async function finish(p: Prepared, response: DavResponse, meta: SyncDavMeta): Pr
     default:
       return meta;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 啟用前的唯讀檢查（IPC new-sync-preflight，第 6 階段 §2 第 4 步）
+// ---------------------------------------------------------------------------
+
+export interface NewSyncPreflightOptions {
+  /** 預設照 LIFESYNC_DATA_DIR 決定：安裝版 passthrough（不限主機），沙盒只准連本機；兩種都只准一條連線、不跟轉址 */
+  mode?: GuardMode;
+  timeoutMs?: number;
+  /** 本機資料檔有沒有 _sync（只讀；electron/newSyncSetting.ts 的 dataFileHasSyncMeta） */
+  localHasSync: () => boolean | Promise<boolean>;
+}
+
+/**
+ * 新同步還沒打開時也能用（用戶在「啟用新同步…」裡按下一步時才呼叫）。config 是用戶剛填的雲端設定（還沒存），
+ * 只用 url、username、password（主密碼不用、不送出）。
+ * - 第一個請求：對 /LifeSync/ 做一次 PROPFIND Depth 1。404＝lifeSyncExists false，到此為止。
+ * - /LifeSync/ 存在、而且列出來有 sync/ 資料夾時，才對 /LifeSync/sync/ 再做一次 PROPFIND Depth 1，看有沒有裝置檔（*.lsync）。
+ *   所以最多兩個請求，都是唯讀的 PROPFIND，只碰 /LifeSync/ 和 /LifeSync/sync/。
+ * - 連線和 sync-dav 完全一樣（performSyncDav → createSyncDavClient）：每個請求一條連線，3xx 一律不跟（回 REDIRECT），
+ *   同樣的逾時；沙盒照樣只准連本機。
+ * 不會丟錯；失敗時回 { ok: false, code, error }，代號同 sync-dav。
+ */
+export async function performNewSyncPreflight(config: unknown, options: NewSyncPreflightOptions): Promise<NewSyncPreflightResult> {
+  if (!isPlainObject(config) || typeof config.url !== 'string' || !config.url || !optionalString(config.username) || !optionalString(config.password)) {
+    return { ok: false, code: 'INVALID_ARGUMENT', error: 'config must have a url and optional username/password strings' };
+  }
+  const connection = { url: config.url, username: config.username, password: config.password };
+  const davOptions: SyncDavOptions = { enabled: true, mode: options.mode, timeoutMs: options.timeoutMs };
+  const listItems = (response: SyncDavResponse): SyncDavEntry[] => (response as { items?: SyncDavEntry[] }).items ?? [];
+
+  const root = await performSyncDav({ op: 'list', path: LIFESYNC_DIR, connection }, davOptions);
+  let lifeSyncExists = true;
+  let hasDeviceFiles = false;
+  if (!root.ok) {
+    if (root.error.code !== 'NOT_FOUND') return { ok: false, code: root.error.code, error: root.error.message };
+    lifeSyncExists = false;
+  } else if (listItems(root).some((item) => item.isDir && item.path === SYNC_DIR)) {
+    const sync = await performSyncDav({ op: 'list', path: SYNC_DIR, connection }, davOptions);
+    if (!sync.ok) {
+      if (sync.error.code !== 'NOT_FOUND') return { ok: false, code: sync.error.code, error: sync.error.message };
+    } else {
+      hasDeviceFiles = listItems(sync).some((item) => !item.isDir && parseSyncDirName(item.name)?.kind === 'device');
+    }
+  }
+  let localHasSync = false;
+  try {
+    localHasSync = (await options.localHasSync()) === true;
+  } catch {
+    localHasSync = false;
+  }
+  return { ok: true, lifeSyncExists, hasDeviceFiles, localHasSync };
 }
 
 /** 註冊 IPC sync-dav。新同步沒開時照樣註冊（畫面會收到清楚的 NEW_SYNC_DISABLED，而不是「沒有這個處理程序」），但什麼都不做 */

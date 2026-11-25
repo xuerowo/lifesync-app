@@ -349,12 +349,12 @@ export interface ElectronAPI {
   sendFocusDiagnostics(requestId: number, result: unknown): void;
   /**
    * 新同步的 WebDAV 動作（electron/syncDavHandlers.ts）；路徑只准 /LifeSync/ 底下。
-   * 新同步沒開時（階段 1 只在沙盒加 --new-sync 時開）回 NEW_SYNC_DISABLED。畫面用 src/platform/electronSyncTransport.ts，不直接呼叫
+   * 新同步沒開時（沙盒加 --new-sync，或用戶在設定頁打開才開）回 NEW_SYNC_DISABLED。畫面用 src/platform/electronSyncTransport.ts，不直接呼叫
    */
   syncDav(request: SyncDavRequest): Promise<SyncDavResponse>;
   /** 新同步的裝置身分（electron/syncIdentity.ts）；新同步沒開時回 NEW_SYNC_DISABLED，不建立任何檔案 */
   syncIdentityGet(): Promise<SyncIdentityGetResult>;
-  // 下面幾個只在新同步打開時（沙盒加 --new-sync）主程序才有處理程序；畫面只在 syncIdentityGet 成功後才呼叫
+  // 下面幾個只在新同步打開時（沙盒加 --new-sync，或用戶在設定頁打開）主程序才有處理程序；畫面只在 syncIdentityGet 成功後才呼叫
   /** 寫帶 _sync 的資料檔之前：存檔號碼加一並寫進身分檔（A4），回傳新的號碼 */
   syncIdentityBump(): Promise<SyncIdentityBumpResult>;
   /** 同上，關窗前（beforeunload）用的同步版本 */
@@ -363,7 +363,7 @@ export interface ElectronAPI {
   syncIdentityUpdate(patch: SyncIdentityPatch): Promise<SyncIdentityUpdateResult>;
   /** 換新的裝置代號（deviceId：開檔時已經決定好的新代號；不給就隨機產生） */
   syncIdentityRotate(deviceId?: string): Promise<SyncIdentityRotateResult>;
-  /** 沙盒的測試用雲端設定（本機假雲端） */
+  /** 沙盒的測試用雲端設定（本機假雲端）；新同步是用戶在設定頁打開的時回 USER_CONFIG（改用 data.cloudConfig） */
   syncTestConfigGet(): Promise<SyncTestConfigResult>;
   /** 本機存檔點資料夾（資料資料夾裡的 sync-savepoints） */
   syncSavepointLocal(request: SavepointLocalRequest): Promise<SavepointLocalResponse>;
@@ -398,11 +398,14 @@ export interface ElectronAPI {
   // 這四個一定有註冊（新同步關著時也有），因為「啟用新同步…」要在關著時用
   /** 這次啟動有沒有開新同步、用哪份雲端設定、開關檔內容 */
   newSyncSettingGet(): Promise<NewSyncSettingResult>;
-  /** 寫入開關並重新啟動 App（先存好還沒存的資料；關掉前先做關窗前同步） */
+  /**
+   * 寫入開關；下次啟動的狀態和這次不同時重新啟動 App（relaunching: true，通常收不到回覆）。
+   * 主程序不會叫畫面先存檔：呼叫前畫面要自己先存好（關窗時 beforeunload 的同步存檔只是保險）。開著要關時，主程序寫檔前先做一次關窗前同步
+   */
   newSyncSettingSet(request: NewSyncSettingSetRequest): Promise<NewSyncSettingSetResult>;
   /** 把啟用步驟的紀錄合併進開關檔（新同步沒開時回 NEW_SYNC_DISABLED） */
   newSyncActivationRecord(patch: ActivationRecordPatch): Promise<ActivationRecordResult>;
-  /** 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND，不跟轉址 */
+  /** 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND（裡面有 sync/ 時再列一次 /LifeSync/sync/，最多兩次），不跟轉址 */
   newSyncPreflight(config: CloudConfig): Promise<NewSyncPreflightResult>;
 }
 

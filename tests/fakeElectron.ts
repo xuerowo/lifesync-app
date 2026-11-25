@@ -12,6 +12,8 @@ export const fakeElectron = {
   /** ipcMain.on 註冊的處理程序 */
   listeners: new Map<string, Handler>(),
   paths: new Map<string, string>(),
+  /** app.relaunch()、app.quit() 依序被呼叫的紀錄 */
+  appCalls: [] as string[],
   dialog: {
     showSaveDialog: vi.fn(async (..._args: unknown[]): Promise<{ canceled: boolean; filePath?: string }> => ({ canceled: true })),
     showOpenDialog: vi.fn(async (..._args: unknown[]): Promise<{ canceled: boolean; filePaths: string[] }> => ({ canceled: true, filePaths: [] })),
@@ -41,7 +43,12 @@ const app = {
   getVersion: () => '0.0.0-test',
   whenReady: () => new Promise<never>(() => {}),
   on: () => app,
-  quit: () => {},
+  relaunch: () => {
+    fakeElectron.appCalls.push('relaunch');
+  },
+  quit: () => {
+    fakeElectron.appCalls.push('quit');
+  },
   requestSingleInstanceLock: () => true,
 };
 
