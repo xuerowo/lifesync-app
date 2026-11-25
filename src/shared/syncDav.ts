@@ -189,3 +189,86 @@ export type SyncDavResponse<Op extends SyncDavOp = SyncDavOp> =
 
 /** 下載的預設上限（同 Android 外掛 getText 的預設 8 MB） */
 export const DEFAULT_MAX_GET_BYTES = 8 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// 新同步的路徑 ↔ 完整網址（手機版 src/platform/phoneSyncTransport.ts 用；Android 外掛只認完整網址）。
+// 規則和電腦版 electron/syncDavHandlers.ts 的 resolveDavUrl、列出項目時去掉網址路徑的做法相同。
+// ---------------------------------------------------------------------------
+
+/**
+ * 用戶填的 WebDAV 網址能不能當成新同步的起點：http(s) 的絕對網址，不帶帳號密碼、查詢字串、#（連 ? 和 # 本身都不准）、反斜線。
+ * 可以時回傳解析過的 URL 和「原本的寫法去掉結尾斜線」，否則回傳 null（不檢查主機，主機由連線那一側的防護決定）。
+ */
+function parseSyncDavBase(base: string | URL): { url: URL; prefix: string } | null {
+  const raw = typeof base === 'string' ? base.trim() : base.href;
+  if (/[?#\\]/.test(raw)) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  return { url, prefix: raw.replace(/\/+$/, '') };
+}
+
+/**
+ * 新同步的路徑 → 完整網址：用戶填的網址 + 各片段編碼後的路徑。
+ * 例：('https://app.koofr.net/dav/Koofr', '/LifeSync/sync/a b.lsync') → 'https://app.koofr.net/dav/Koofr/LifeSync/sync/a%20b.lsync'
+ * 用戶填的部分照原本的寫法接上去、不先換成標準寫法：主機的寫法（例如 127.1）交給連線那一側的防護照原樣判斷，
+ * 不會因為這裡先改成 127.0.0.1 而變寬鬆。
+ * 網址不能用（見 parseSyncDavBase）、或路徑不在 /LifeSync/ 底下（normalizeSyncDavPath）時回傳 null。
+ */
+export function resolveSyncDavUrl(base: string | URL, path: string): string | null {
+  const parsed = parseSyncDavBase(base);
+  const normalized = normalizeSyncDavPath(path);
+  if (!parsed || !normalized) return null;
+  const encoded = normalized
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const result = parsed.prefix + encoded;
+  try {
+    new URL(result);
+  } catch {
+    return null;
+  }
+  return result;
+}
+
+/** 網址路徑的片段（解碼、去掉空的）；有解不開的編碼時回傳 null */
+function decodedPathSegments(url: URL): string[] | null {
+  try {
+    return url.pathname
+      .split('/')
+      .filter((s) => s !== '')
+      .map((s) => decodeURIComponent(s));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 伺服器列出來的項目網址 → 新同步的路徑（去掉用戶填的網址本身的路徑，例如 /dav/Koofr）。
+ * isDir：是資料夾時結尾加斜線（伺服器給的網址不一定有）。
+ * 不在用戶填的網址底下、名稱有斜線或反斜線、或換回來的路徑不在 /LifeSync/ 底下時回傳 null。
+ * 只比對路徑，不比對主機（Android 外掛已經把項目網址的主機換成送出請求的那台）。
+ */
+export function entryPathFromUrl(base: string | URL, entryUrl: string, isDir: boolean): string | null {
+  const baseUrl = parseSyncDavBase(base)?.url;
+  if (!baseUrl) return null;
+  let entry: URL;
+  try {
+    entry = new URL(entryUrl);
+  } catch {
+    return null;
+  }
+  const baseSegments = decodedPathSegments(baseUrl);
+  const segments = decodedPathSegments(entry);
+  if (!baseSegments || !segments || segments.length <= baseSegments.length) return null;
+  if (!baseSegments.every((s, i) => segments[i] === s)) return null;
+  const rel = segments.slice(baseSegments.length);
+  if (rel.some((s) => /[/\\]/.test(s))) return null;
+  return normalizeSyncDavPath('/' + rel.join('/') + (isDir ? '/' : ''));
+}

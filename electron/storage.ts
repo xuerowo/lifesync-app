@@ -9,68 +9,55 @@ import type {
   LoadFailure,
   LoadResult,
   RestoreBackupResult,
-  SaveResult,
   SecretField,
 } from '../src/types/electronApi.ts';
 import { nodeError } from './nodeError.ts';
 import { carryOverSyncMeta, FORMAT_TOO_NEW, readSyncFormat, syncMetaOf } from '../src/sync/format.ts';
 import { stringifyDataFile } from '../src/sync/size.ts';
+// 檔名、排序、保留份數、挑哪一份備份還原、錯誤訊息這些純規則和手機版（src/platform/phoneStorage.ts）共用
+import {
+  BACKUP_DIR_NAME,
+  backupsToPrune,
+  corruptBaseName,
+  DAILY_BACKUP_RE,
+  dailyBackupName,
+  DATA_FILE_NAME,
+  INVALID_DATA_MESSAGE,
+  INVALID_FORMAT_MESSAGE,
+  inspectBackupText,
+  isBackupFileName,
+  isPlainObject,
+  isStaleSave as isStaleSaveAgainst,
+  MISSING_WITH_BACKUPS_MESSAGE,
+  NO_BACKUP_MESSAGE,
+  numberedFileName,
+  orderRestoreCandidates,
+  parsesAsObject,
+  pickRestoreCandidate,
+  restoredFromTimeOf,
+  restoreNotAllowedMessage,
+  saveBlockedMessage,
+  selectBackupNames,
+  snapshotBaseName,
+  snapshotBlockedMessage,
+  SNAPSHOT_RE,
+  stripBom,
+  UNREADABLE_BACKUP,
+} from '../src/shared/storageRules.ts';
+import type { StorageLoadStatus, WriteResult } from '../src/shared/storageRules.ts';
 
-export const DATA_FILE_NAME = 'lifesync-data.json';
-export const BACKUP_DIR_NAME = 'backups';
+export { BACKUP_DIR_NAME, compareBackupNames, DATA_FILE_NAME, isBackupFileName } from '../src/shared/storageRules.ts';
+export type { WriteResult } from '../src/shared/storageRules.ts';
 
 const SECRET_FIELDS: readonly SecretField[] = ['password', 'masterPassword'];
 // Windows 上防毒軟體或索引服務暫時鎖住檔案時常見的錯誤碼
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const MAX_RENAME_RETRIES = 5;
 
-const DAILY_BACKUP_RE = /^lifesync-data-\d{4}-\d{2}-\d{2}\.json$/;
-const SNAPSHOT_RE = /^snapshot-\d{8}-\d{6}(-[A-Za-z0-9_-]+)?\.json$/;
-// 從檔名取出時間（daily：日期；snapshot：日期-時間）與同一秒內的序號（-2、-3…，沒有就是 1）
-const DAILY_KEY_RE = /^lifesync-data-(\d{4}-\d{2}-\d{2})\.json$/;
-const SNAPSHOT_KEY_RE = /^snapshot-(\d{8}-\d{6})(?:-[A-Za-z0-9_-]*?)?(?:-(\d+))?\.json$/;
-
-/** 是不是程式自己建立的備份檔（每日備份或快照）；偵測「有沒有備份」和還原時都用這個判斷 */
-export const isBackupFileName = (name: string): boolean => DAILY_BACKUP_RE.test(name) || SNAPSHOT_RE.test(name);
-
-/**
- * 備份檔的排序依據：先比時間，同一秒內再比序號（沒有序號的是第 1 份）。
- * 不能直接比字串：「-2.json」的「-」排在「.json」的「.」前面，第 2 份會被當成比第 1 份舊。
- */
-const backupSortKey = (name: string): { time: string; seq: number } => {
-  const daily = DAILY_KEY_RE.exec(name);
-  if (daily) return { time: daily[1], seq: 1 };
-  const snap = SNAPSHOT_KEY_RE.exec(name);
-  if (snap) return { time: snap[1], seq: snap[2] ? Number(snap[2]) : 1 };
-  return { time: '', seq: 0 };
-};
-
-/** 舊的在前 */
-export const compareBackupNames = (a: string, b: string): number => {
-  const ka = backupSortKey(a);
-  const kb = backupSortKey(b);
-  if (ka.time !== kb.time) return ka.time < kb.time ? -1 : 1;
-  if (ka.seq !== kb.seq) return ka.seq - kb.seq;
-  return a < b ? -1 : a > b ? 1 : 0;
-};
-
-const pad = (n: number) => String(n).padStart(2, '0');
-const dateStamp = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const timeStamp = (d: Date) =>
-  `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
-// 去掉可能被文字編輯器加上的 BOM
-const stripBom = (s: string) => (s.charCodeAt(0) === 0xfeff ? s.slice(1) : s);
-
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 const makeError = (code: string, message: string) => Object.assign(new Error(message), { code });
-
-// 錯誤訊息裡描述讀檔狀態的中文（訊息會顯示在畫面的「錯誤代碼」那一行，不要露出 error、ok 這種內部代碼）
-const LOAD_STATUS_TEXT: Record<LoadStatus, string> = { ok: '已正常讀取', new: '新建立的資料', error: '上次讀檔失敗' };
-const loadStatusText = (status: LoadStatus | null) => (status && LOAD_STATUS_TEXT[status]) || '還沒讀取';
 
 const existsSync = (p: string) => {
   try {
@@ -82,10 +69,7 @@ const existsSync = (p: string) => {
 };
 
 /** 讀檔結果的狀態；error 時禁止存檔 */
-type LoadStatus = LoadResult['status'];
-
-/** 寫入成功（失敗時丟錯，由呼叫端轉成 SaveResult 的失敗格式） */
-export type WriteResult = Extract<SaveResult, { success: true }>;
+type LoadStatus = StorageLoadStatus;
 
 export interface StorageOptions {
   /** 資料資料夾：資料檔與 backups\ 都在這裡 */
@@ -158,7 +142,7 @@ export function createStorage({
 
   const assertCanSave = () => {
     if (!canSave()) {
-      throw makeError('SAVE_BLOCKED', `資料沒有成功載入（${loadStatusText(lastLoadStatus)}），已停止存檔以免覆蓋原檔`);
+      throw makeError('SAVE_BLOCKED', saveBlockedMessage(lastLoadStatus));
     }
     if (formatTooNew) {
       throw makeError(FORMAT_TOO_NEW, '資料檔是比較新版本的程式存的，這一版看不懂其中的同步資訊，已停止存檔以免把它弄壞');
@@ -170,7 +154,7 @@ export function createStorage({
   // 把要寫入的資料轉成 JSON：處理密碼加密，不修改傳入物件。
   // 回傳 JSON 和轉換後的物件；_sync 的補上要等到真正寫入的那一刻（resolveSyncMeta）才決定
   const serialize = (data: unknown): Serialized => {
-    if (!isPlainObject(data)) throw makeError('INVALID_DATA', '要存檔的資料格式不正確');
+    if (!isPlainObject(data)) throw makeError('INVALID_DATA', INVALID_DATA_MESSAGE);
     const out = { ...data };
     if (isPlainObject(data.cloudConfig)) {
       const cloudConfig: Record<string, unknown> = { ...data.cloudConfig };
@@ -205,20 +189,18 @@ export function createStorage({
 
   const listBackupFiles = (re: RegExp): string[] => {
     try {
-      return fs.readdirSync(backupDir).filter((name) => re.test(name)).sort(compareBackupNames);
+      return selectBackupNames(fs.readdirSync(backupDir), re);
     } catch {
       return [];
     }
   };
 
   const prune = (re: RegExp, keep: number) => {
-    const files = listBackupFiles(re);
-    const excess = files.length - Math.max(0, keep);
-    for (let i = 0; i < excess; i++) {
+    for (const name of backupsToPrune(listBackupFiles(re), keep)) {
       try {
-        fs.rmSync(path.join(backupDir, files[i]), { force: true });
+        fs.rmSync(path.join(backupDir, name), { force: true });
       } catch (e) {
-        console.warn('[storage] 刪除舊備份失敗:', files[i], nodeError(e).message);
+        console.warn('[storage] 刪除舊備份失敗:', name, nodeError(e).message);
       }
     }
   };
@@ -235,7 +217,7 @@ export function createStorage({
   // 資料檔現在讀得出來、而且是物件（用在上次讀檔失敗、但檔案可能已經好了的情況）
   const dataFileParses = () => {
     try {
-      return isPlainObject(JSON.parse(stripBom(fs.readFileSync(dataFile, 'utf-8'))));
+      return parsesAsObject(fs.readFileSync(dataFile, 'utf-8'));
     } catch {
       return false;
     }
@@ -280,7 +262,7 @@ export function createStorage({
   // 每天第一次存檔前，把原檔複製到 backups/
   const ensureDailyBackupSync = () => {
     if (!existsSync(dataFile)) return;
-    const target = path.join(backupDir, `lifesync-data-${dateStamp(now())}.json`);
+    const target = path.join(backupDir, dailyBackupName(now()));
     if (existsSync(target)) return;
     try {
       fs.mkdirSync(backupDir, { recursive: true });
@@ -292,20 +274,8 @@ export function createStorage({
     }
   };
 
-  // 新同步：同一台裝置、存檔號碼比資料檔上目前的小，就是排在後面才到的舊存檔
-  // （例如畫面重新載入、關窗前，非同步存檔已經拿到號碼但還沒送到，同步存檔就用較大的號碼先寫了）。
-  // 它的內容不會比已經寫進去的新，寫了反而讓資料檔的號碼倒退、下次開檔時誤以為檔案被退回而換裝置代號，
-  // 所以不寫，當作被較新的存檔取代。沒有 _sync 的資料（新同步沒開）永遠不會走到這裡。
-  const saveStampOf = (sync: unknown): { deviceId: string; saveNo: number } | null => {
-    if (!isPlainObject(sync)) return null;
-    const { deviceId, saveNo } = sync;
-    return typeof deviceId === 'string' && typeof saveNo === 'number' && Number.isSafeInteger(saveNo) ? { deviceId, saveNo } : null;
-  };
-  const isStaleSave = (sync: unknown): boolean => {
-    const next = saveStampOf(sync);
-    const current = saveStampOf(committedSync);
-    return next !== null && current !== null && next.deviceId === current.deviceId && next.saveNo < current.saveNo;
-  };
+  // 新同步：同一台裝置、存檔號碼比資料檔上目前的小，就是排在後面才到的舊存檔，不寫（A67，規則見 storageRules.ts）
+  const isStaleSave = (sync: unknown): boolean => isStaleSaveAgainst(sync, committedSync);
 
   const writeAtomicSync = ({ json, sync }: PreparedWrite, gen: number): WriteResult => {
     if (committedGeneration > gen || isStaleSave(sync)) return { success: true, superseded: true };
@@ -393,7 +363,7 @@ export function createStorage({
       const e = nodeError(caught);
       if (e.code === 'ENOENT') {
         if (hasAnyBackup()) {
-          return loadError('MISSING_WITH_BACKUPS', '找不到資料檔，但備份資料夾中有備份檔');
+          return loadError('MISSING_WITH_BACKUPS', MISSING_WITH_BACKUPS_MESSAGE);
         }
         lastLoadStatus = 'new';
         committedSync = undefined;
@@ -409,7 +379,7 @@ export function createStorage({
       return loadError('PARSE_ERROR', nodeError(e).message);
     }
     if (!isPlainObject(parsed)) {
-      return loadError('INVALID_FORMAT', '資料檔的內容不是預期的格式');
+      return loadError('INVALID_FORMAT', INVALID_FORMAT_MESSAGE);
     }
 
     const data = normalizeData(parsed);
@@ -464,19 +434,14 @@ export function createStorage({
     enqueue(async (): Promise<string | null> => {
       if (!existsSync(dataFile)) return null;
       if (!canSave() && !dataFileParses()) {
-        throw makeError(
-          'SNAPSHOT_BLOCKED',
-          `資料檔沒有成功載入（${loadStatusText(lastLoadStatus)}），而且現在仍讀不出來，不替它拍快照，以免擠掉較舊的好快照`,
-        );
+        throw makeError('SNAPSHOT_BLOCKED', snapshotBlockedMessage(lastLoadStatus));
       }
       fs.mkdirSync(backupDir, { recursive: true });
-      // 原因結尾若是「-數字」，會和同一秒內的序號（-2、-3…）分不清，所以改成「_數字」
-      const safeReason =
-        String(reason).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40).replace(/-(\d+)$/, '_$1') || 'manual';
-      const base = `snapshot-${timeStamp(now())}-${safeReason}`;
-      let target = path.join(backupDir, `${base}.json`);
+      // 原因裡的特殊字元換掉；結尾的「-數字」改成「_數字」（見 sanitizeSnapshotReason）
+      const base = snapshotBaseName(now(), reason);
+      let target = path.join(backupDir, numberedFileName(base, 1));
       for (let i = 2; existsSync(target); i++) {
-        target = path.join(backupDir, `${base}-${i}.json`);
+        target = path.join(backupDir, numberedFileName(base, i));
       }
       copyAtomicSync(dataFile, target);
       prune(SNAPSHOT_RE, maxSnapshots);
@@ -500,11 +465,12 @@ export function createStorage({
         return {
           status: 'error',
           code: 'RESTORE_NOT_ALLOWED',
-          error: `資料沒有讀檔失敗（${loadStatusText(lastLoadStatus)}），不需要也不允許從備份還原`,
+          error: restoreNotAllowedMessage(lastLoadStatus),
         };
       }
-      const candidates = [...listBackupFiles(DAILY_BACKUP_RE), ...listBackupFiles(SNAPSHOT_RE)]
-        .map((name) => {
+      // 新的在前；修改時間相同時依檔名排序
+      const candidates = orderRestoreCandidates(
+        [...listBackupFiles(DAILY_BACKUP_RE), ...listBackupFiles(SNAPSHOT_RE)].map((name) => {
           const full = path.join(backupDir, name);
           let mtime = 0;
           try {
@@ -513,29 +479,19 @@ export function createStorage({
             /* 讀不到就排最後 */
           }
           return { name, full, mtime };
-        })
-        // 新的在前；修改時間相同時依檔名排序
-        .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+        }),
+      );
 
-      const parsesOk = ({ full }: { full: string }) => {
+      const inspect = ({ full }: { full: string }) => {
         try {
-          const parsed = JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')));
-          return isPlainObject(parsed);
+          return inspectBackupText(fs.readFileSync(full, 'utf-8'));
         } catch {
-          return false;
+          return UNREADABLE_BACKUP;
         }
       };
-      const hasSyncMeta = ({ full }: { full: string }) => {
-        try {
-          return readSyncFormat(JSON.parse(stripBom(fs.readFileSync(full, 'utf-8')))).present;
-        } catch {
-          return false;
-        }
-      };
-      const usable =
-        (options.preferSyncMeta ? candidates.find((c) => parsesOk(c) && hasSyncMeta(c)) : undefined) ?? candidates.find(parsesOk);
+      const usable = pickRestoreCandidate(candidates, Boolean(options.preferSyncMeta), inspect);
       if (!usable) {
-        return { status: 'error', code: 'NO_BACKUP', error: '找不到可用的備份' };
+        return { status: 'error', code: 'NO_BACKUP', error: NO_BACKUP_MESSAGE };
       }
 
       // 讓排隊中、內容較舊的存檔不會蓋掉還原後的資料
@@ -544,10 +500,10 @@ export function createStorage({
       // 壞掉的資料檔只改名保留，絕不刪除（之後可能還救得回裡面的內容）
       let preservedAs: string | null = null;
       if (existsSync(dataFile)) {
-        const base = `lifesync-data.corrupt-${timeStamp(now())}`;
-        let corruptPath = path.join(dataDir, `${base}.json`);
+        const base = corruptBaseName(now());
+        let corruptPath = path.join(dataDir, numberedFileName(base, 1));
         for (let i = 2; existsSync(corruptPath); i++) {
-          corruptPath = path.join(dataDir, `${base}-${i}.json`);
+          corruptPath = path.join(dataDir, numberedFileName(base, i));
         }
         renameWithRetrySync(dataFile, corruptPath);
         preservedAs = corruptPath;
@@ -558,7 +514,7 @@ export function createStorage({
         ...result,
         restoredFrom: usable.full,
         // 備份檔的修改時間，讓畫面告訴使用者「還原到什麼時候的資料」
-        restoredFromTime: usable.mtime ? new Date(usable.mtime).toISOString() : null,
+        restoredFromTime: restoredFromTimeOf(usable.mtime),
         preservedAs,
       };
     });

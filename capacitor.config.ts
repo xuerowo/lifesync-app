@@ -14,8 +14,14 @@ const config: CapacitorConfig = {
   loggingBehavior: 'none',
   plugins: {
     SystemBars: {
-      // index.html 的 viewport 一定有 viewport-fit=cover；先告訴 Capacitor，啟動時畫面不會先擠一下再彈開
-      initialViewportFitValueHint: 'cover',
+      // 狀態列、手勢列的位置由 App 自己處理（android/.../ui/EdgeInsets.kt）：畫面一律畫到系統列底下，
+      // 不分 WebView 版本都注入 --safe-area-inset-*。Capacitor 自己的做法在 WebView 140 以前是原生留白，
+      // 露出灰白底色，不是 App 的顏色（第 2 階段計畫 D9）。
+      insetsHandling: 'disable',
+      // 'LIGHT' 指「淺色背景用的樣式」＝深色圖示（Capacitor 8.6.2 SystemBars.java：
+      // setAppearanceLightStatusBars(!style.equals("DARK"))）。系統開深色模式也一樣，因為 App 永遠是淺色畫面；
+      // 深色的全螢幕畫面（抽卡、看大圖、專注結算）打開時由 src/platform/systemBars.ts 暫時換成淺色圖示。
+      style: 'LIGHT',
     },
   },
 };

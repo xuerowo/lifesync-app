@@ -18,7 +18,7 @@ installNativeDialogs(window)
 installFocusGuard(window)
 // 焦點診斷：平常不記錄，Ctrl+Shift+F11 開啟、Ctrl+Shift+F12 記下狀態（見 focusDiagnostics.ts）
 installFocusDiagnostics(window)
-// Android 返回鍵：暫時先縮到背景（見 platform/backButton.ts）
+// Android 返回鍵：先關視窗、再退回分頁，最後才縮到背景（見 platform/backButton.ts）
 installBackButton()
 // 手機：點了輸入框、鍵盤跳出來後，輸入框被鍵盤蓋住時自動捲到看得到的地方（電腦版不作用，見 utils/softKeyboard.ts）
 installKeepFocusedVisible(window)

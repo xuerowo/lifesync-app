@@ -44,6 +44,55 @@ android {
     }
 }
 
+// 測試版內建的測試用雲端設定（第 2 階段計畫 D6）。
+// scripts/android-gradle.ts 在建置測試版時把 LIFESYNC_SYNC_TEST_CONFIG 指向系統暫存資料夾的
+// lifesync-sync-test\config.json（和電腦沙盒共用：電腦上模擬雲端的網址、公開的假帳密、隨機產生的測試用主密碼）。
+// 這裡讀進來、嚴格檢查，只放進測試版（dev）的 BuildConfig；正式版一律是空字串。專案裡不存任何值。
+// 沒有或不合格時只警告、欄位留空，App 會說「這個測試版建置時沒有帶到測試用雲端設定」。
+def EMPTY_TEST_CLOUD = [url: '', username: '', password: '', masterPassword: '']
+def readTestCloudConfig = { ->
+    def wantsDev = gradle.startParameter.taskNames.any { it.contains('Dev') }
+    def path = System.getenv('LIFESYNC_SYNC_TEST_CONFIG')
+    if (!path) {
+        if (wantsDev) logger.warn('LifeSync: LIFESYNC_SYNC_TEST_CONFIG is not set; the test build will have no test cloud settings (build with npm run android:apk)')
+        return EMPTY_TEST_CLOUD
+    }
+    def invalid = { String why ->
+        logger.warn("LifeSync: ignoring the test cloud settings in ${path}: ${why}")
+        return EMPTY_TEST_CLOUD
+    }
+    def raw
+    try {
+        def text = new File(path).getText('UTF-8')
+        if (text && text.charAt(0) == (char) 0xFEFF) text = text.substring(1)
+        raw = new groovy.json.JsonSlurper().parseText(text)
+    } catch (Exception e) {
+        return invalid("cannot read it (${e.class.simpleName})")
+    }
+    if (!(raw instanceof Map)) return invalid('not a JSON object')
+    def config = [:]
+    for (key in ['url', 'username', 'password', 'masterPassword']) {
+        def value = raw[key]
+        // 只准可列印的 ASCII：放進 BuildConfig 的 Java 字串時只要跳脫 \ 和 "
+        if (!(value instanceof String) || !(value ==~ /[\x20-\x7E]+/)) return invalid("${key} must be a non-empty printable ASCII string")
+        config[key] = value
+    }
+    def uri
+    try {
+        uri = new URI(config.url)
+    } catch (Exception e) {
+        return invalid('url is not a valid address')
+    }
+    // 和 electron/newSyncMain.ts 的 readSyncTestConfig 一樣：只准連這台電腦
+    if (!(uri.scheme in ['http', 'https']) || !(uri.host in ['127.0.0.1', 'localhost']) || uri.userInfo != null) {
+        return invalid('the test cloud must be on this computer (http://127.0.0.1 or http://localhost)')
+    }
+    if (!(config.masterPassword ==~ /test-[0-9a-f]{24}/)) return invalid('masterPassword is not a test master password (test- and 24 hex digits)')
+    return config
+}
+def devTestCloud = readTestCloudConfig()
+def javaString = { String value -> '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"' }
+
 // BuildConfig.ALLOW_USER_CLOUD_HOSTS：這個版本能不能連「用戶自己填的雲端網址」。
 // 只有正式版（prod）的 release 是 true；其他（測試版的所有版本、正式版的 debug）一律 false，
 // 之後的雲端外掛在 false 時只准連本機測試伺服器，開發時跑錯版本也碰不到用戶的雲端。
@@ -54,6 +103,20 @@ androidComponents {
             "ALLOW_USER_CLOUD_HOSTS",
             new com.android.build.api.variant.BuildConfigField(
                 "boolean", allow.toString(), "true only for the prod release build"))
+
+        // BuildConfig.TEST_CLOUD_*：只有測試版有值（tests/androidGradle.test.ts 檢查這一行）
+        def cloud = variant.flavorName == 'dev' ? devTestCloud : EMPTY_TEST_CLOUD
+        [
+            TEST_CLOUD_URL            : cloud.url,
+            TEST_CLOUD_USERNAME       : cloud.username,
+            TEST_CLOUD_PASSWORD       : cloud.password,
+            TEST_CLOUD_MASTER_PASSWORD: cloud.masterPassword,
+        ].each { name, value ->
+            variant.buildConfigFields.put(
+                name,
+                new com.android.build.api.variant.BuildConfigField(
+                    "String", javaString(value), "test cloud settings; empty except in the dev flavor"))
+        }
     }
 }
 
@@ -81,6 +144,8 @@ dependencies {
     // 電腦上跑的單元測試（npm run android:test）
     testImplementation "junit:junit:$junitVersion"
     testImplementation "com.squareup.okhttp3:mockwebserver3:$okhttpVersion"
+    // 電腦上的單元測試裡，Android 內建的 org.json 只是空殼（呼叫就丟例外）；換成真正的實作（secure/ 的測試要用）
+    testImplementation "org.json:json:$orgJsonVersion"
 }
 
 apply from: 'capacitor.build.gradle'

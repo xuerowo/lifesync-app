@@ -4,10 +4,13 @@
 // - ANDROID_HOME／ANDROID_SDK_ROOT 的值前後多了引號（"C:\...\Sdk"）時去掉；
 //   android/local.properties（不進版控）還沒有時，用找到的 SDK 位置建立。
 // - 沒有設 JAVA_HOME 時，改用 Android Studio 內附的 Java（JBR）；PATH 上的新版 Java 不一定被 Gradle 支援。
+// 另外，建置測試版時把測試用雲端設定的位置交給 Gradle（見 withTestCloudConfig）。
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { SYNC_TEST_CONFIG_ENV } from '../electron/newSyncMain.ts';
+import { ensureSyncTestConfig } from './dev-sandbox.ts';
 
 /** 環境變數裡的路徑：去掉前後空白與成對的引號；空的回傳 undefined */
 export function cleanEnvPath(value: string | undefined): string | undefined {
@@ -57,10 +60,48 @@ export function findJavaHome(env: NodeJS.ProcessEnv, exists: (p: string) => bool
   return candidates.find((p): p is string => !!p && exists(p));
 }
 
+/**
+ * 這次的 Gradle 指令會不會建置測試版（dev）：有工作名稱含 `Dev`（assembleDevDebug、testDevDebugUnitTest…），
+ * 或沒指定版本、會連測試版一起做的工作（assembleDebug、build、test…）。只做正式版（名稱含 Prod、不含 Dev）的不算。
+ * 以 - 開頭的是 Gradle 的選項，不是工作。
+ */
+export function buildsDevFlavor(args: string[]): boolean {
+  const tasks = args.filter((a) => !a.startsWith('-'));
+  return tasks.some((t) => t.includes('Dev') || !t.includes('Prod'));
+}
+
+/**
+ * Gradle 子程序的環境變數加上測試用雲端設定（第 2 階段計畫 D6）：
+ * 會建置測試版時，用 ensureSyncTestConfig 拿到（沒有就建立）系統暫存資料夾的 lifesync-sync-test\config.json，
+ * 把路徑放進 LIFESYNC_SYNC_TEST_CONFIG，android/app/build.gradle 讀它、檢查後只放進測試版的 BuildConfig。
+ * 只做正式版時一律拿掉這個變數（即使外面的 shell 有設），正式版的建置完全碰不到測試設定。
+ * 拿不到設定時印警告、照樣建置（測試版的 App 會說建置時沒帶到設定）。
+ */
+export function withTestCloudConfig(
+  env: NodeJS.ProcessEnv,
+  args: string[],
+  ensureConfig: () => string = ensureSyncTestConfig,
+  warn: (message: string) => void = console.warn,
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(next)) {
+    if (key.toLowerCase() === SYNC_TEST_CONFIG_ENV.toLowerCase()) delete next[key];
+  }
+  if (!buildsDevFlavor(args)) return next;
+  try {
+    next[SYNC_TEST_CONFIG_ENV] = ensureConfig();
+  } catch (e) {
+    warn(`無法準備測試用雲端設定，測試版會沒有內建的雲端設定：${e instanceof Error ? e.message : String(e)}`);
+  }
+  return next;
+}
+
 const main = () => {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const androidDir = path.join(projectRoot, 'android');
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const args = process.argv.slice(2);
+  const env: NodeJS.ProcessEnv = withTestCloudConfig(process.env, args);
+  if (env[SYNC_TEST_CONFIG_ENV]) console.log(`測試版的測試用雲端設定：${env[SYNC_TEST_CONFIG_ENV]}`);
 
   const sdkDir = findSdkDir(env);
   if (sdkDir) {
@@ -90,7 +131,6 @@ const main = () => {
   const isWindows = process.platform === 'win32';
   // 用完整路徑：有些 Windows 設定（NoDefaultCurrentDirectoryInExePath）不會在目前資料夾找指令
   const gradlew = path.join(androidDir, isWindows ? 'gradlew.bat' : 'gradlew');
-  const args = process.argv.slice(2);
   // Windows 的 .bat 要經過 shell 才能執行，所以路徑加上引號；參數只有 Gradle 的工作名稱與選項，不含空白
   const result = spawnSync(isWindows ? `"${gradlew}"` : gradlew, args, { cwd: androidDir, env, stdio: 'inherit', shell: isWindows });
   process.exit(result.status ?? 1);

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { RotateCw, X, CheckCircle2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { INDICATORS } from '../../constants/index.tsx';
 import { formatForDateTimeLocal } from '../../utils/index.ts';
 import { addHistoryRecord, historyFieldsFromTask, linkableHistoryTasks } from '../../domain/taskHistory.ts';
@@ -22,6 +23,7 @@ type LocalHistory = EditingTaskHistory & Required<Pick<EditingTaskHistory, 'titl
 const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHistoryEditorProps) => {
   // syncClampOptions：新同步啟用時完成次數照實加減；平常是 undefined
   const { data, updateData, syncClampOptions } = useAppData();
+  useBackHandler(true, () => setEditingTaskHistory(null)); // Android 返回鍵＝按 X
   // 預設值先放進一個變數再展開：completedAt 在型別上一定有，直接寫在同一個物件裡型別檢查會說「一定被蓋掉」。
   // 執行起來和原本一樣（資料檔裡缺 completedAt 的舊紀錄仍會用現在時間）
   const defaults: LocalHistory = {
@@ -70,11 +72,11 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
+        className="bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-full overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
       >
         <div className="p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10">
           <h3 className="font-black text-2xl flex items-center gap-3 text-sky-900 drop-shadow-sm">

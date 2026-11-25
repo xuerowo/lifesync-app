@@ -673,3 +673,96 @@ describe('two engines alternating', () => {
     expect(a.transport.counts.list).toBe(2);
   }, T);
 });
+
+describe('join-only devices (allowConvert: false, the phone; stage 2 plan D5)', () => {
+  const joinOnly = (data: LifeSyncData = smallData(), extra: Partial<ConstructorParameters<typeof TestDevice>[0]> = {}) =>
+    device(data, { ...extra, engine: { ...extra.engine, allowConvert: false } });
+  /** 寫雲端的請求（建資料夾、上傳、複製、搬移、刪除） */
+  const writesOf = (d: TestDevice) => d.transport.log.filter((r) => r.op !== 'list' && r.op !== 'stat' && r.op !== 'get');
+
+  it('an empty cloud blocks with cloudEmpty and writes nothing to the cloud (no MKCOL, no PUT), again and again', async () => {
+    const phone = joinOnly(smallData(1));
+    const before = phone.data;
+    for (let i = 0; i < 2; i++) {
+      const outcome = await phone.engine.sync();
+      expect(outcome).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+      expect(outcome.stats.uploaded).toBe(false);
+    }
+    expect(writesOf(phone)).toEqual([]);
+    expect(phone.transport.counts.mkcol).toBe(0);
+    expect(phone.transport.counts.put).toBe(0);
+    expect(fs.existsSync(path.join(server.davDir, 'LifeSync'))).toBe(false);
+    expect(phone.session).toBeNull();
+    expect(phone.adopts).toHaveLength(0);
+    expect(phone.data).toBe(before);
+    // 舊的雲端檔案沒被碰、只看了 /LifeSync/ 底下
+    expect(fs.readFileSync(path.join(server.davDir, 'lifesync_backup_e2ee.dat'), 'utf8')).toBe('old backup');
+    expect(phone.transport.log.every((r) => r.path.startsWith('/LifeSync/'))).toBe(true);
+    // 還原清單、存檔點也不會在雲端建資料夾
+    const list = await phone.engine.listRestorePoints();
+    expect(list.points).toEqual([]);
+    expect(await phone.engine.createSavepoint({ name: 'x' })).toEqual({ status: 'unavailable', reason: 'syncNotActive' });
+    expect(writesOf(phone)).toEqual([]);
+    expect(fs.existsSync(path.join(server.davDir, 'LifeSync'))).toBe(false);
+  }, T);
+
+  it('an empty sync folder or an old leftover temp file is still cloudEmpty; a recent temp file is cloudBusy', async () => {
+    const dir = path.join(server.davDir, 'LifeSync', 'sync');
+    fs.mkdirSync(path.join(dir, 'versions'), { recursive: true });
+    const phone = joinOnly(smallData(1));
+    expect(await phone.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+    const tmp = path.join(dir, '0123456789ab.lsync.tmp');
+    fs.writeFileSync(tmp, 'partial');
+    expect(await phone.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudBusy' });
+    const old = new Date(Date.now() - 60 * 60_000);
+    fs.utimesSync(tmp, old, old);
+    expect(await phone.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+    expect(writesOf(phone)).toEqual([]);
+    expect(cloudFiles('LifeSync/sync')).toEqual(['0123456789ab.lsync.tmp', 'versions']);
+  }, T);
+
+  it('joins once a converted set is in the cloud (snapshot first), then syncs both ways', async () => {
+    const phone = joinOnly(withCloudConfig(smallData(2)));
+    expect(await phone.engine.sync()).toMatchObject({ status: 'blocked', reason: 'cloudEmpty' });
+    const desktop = device(smallData(1));
+    expect(expectSynced(await desktop.engine.sync()).started).toBe('convert');
+    // 加入時 versions/ 不在也沒關係（加入時才建）
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync', 'versions'), { recursive: true, force: true });
+
+    const joined = expectSynced(await phone.engine.sync());
+    expect(joined.started).toBe('join');
+    expect(phone.snapshots).toHaveLength(1);
+    expect(phone.session!.head.dataSetId).toBe(desktop.session!.head.dataSetId);
+    expect(phone.content()).toEqual(desktop.content());
+    expect((phone.data.cloudConfig as { password: string }).password).toBe('fake-cloud-password');
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${desktop.deviceId}.lsync`, `${phone.deviceId}.lsync`, 'versions'].sort());
+
+    desktop.edit(renameFirstTask('電腦改的'));
+    phone.edit(addNote('note-from-phone', '手機的筆記'));
+    await converge(desktop, phone);
+    expect((desktop.data as unknown as LifeSyncData).notes.some((n) => n.id === 'note-from-phone')).toBe(true);
+    expect((phone.data as unknown as LifeSyncData).subTasks[0].title).toBe('電腦改的');
+  }, T);
+
+  it('a wrong master password still blocks joining without writing anything', async () => {
+    const desktop = device(smallData(1));
+    expectSynced(await desktop.engine.sync());
+    const phone = joinOnly(smallData(2), { password: 'not-the-master-password' });
+    expect(await phone.engine.sync()).toMatchObject({ status: 'blocked', reason: 'wrongPassword' });
+    expect(writesOf(phone)).toEqual([]);
+  }, T);
+
+  it('already joined and the cloud is wiped later: a normal sync that re-uploads its own file (not a conversion)', async () => {
+    const desktop = device(smallData(1));
+    expectSynced(await desktop.engine.sync());
+    const phone = joinOnly(smallData(2));
+    expectSynced(await phone.engine.sync());
+    fs.rmSync(path.join(server.davDir, 'LifeSync'), { recursive: true, force: true });
+    const again = expectSynced(await phone.engine.sync());
+    expect(again.started).toBeUndefined();
+    expect(again.stats.uploaded).toBe(true);
+    expect(cloudFiles('LifeSync/sync')).toEqual([`${phone.deviceId}.lsync`, 'versions']);
+    const { header } = await decodeLsync(readCloud(`LifeSync/sync/${phone.deviceId}.lsync`), TEST_MASTER_PASSWORD);
+    expect(header.dataSetId).toBe(desktop.session!.head.dataSetId);
+  }, T);
+});

@@ -2,7 +2,7 @@
 // 由這裡依環境（src/platform/detect.ts）決定實際怎麼做：
 // - electron：透過 window.electronAPI 交給主程序（electron/storage.ts）
 // - browser：呼叫 server.ts 的 /api/data
-// - capacitor：Android App，存在 App 自己的私有資料夾（src/platform/capacitorData.ts）
+// - capacitor：Android App，存在 App 自己的私有資料夾（src/platform/capacitorData.ts → phoneStorage.ts）
 // 電腦版、瀏覽器模式的做法和搬過來之前完全一樣。
 
 import { normalizeData } from '../shared/defaultData.ts';
@@ -116,7 +116,7 @@ export const createBrowserBackend = (fetchImpl: typeof fetch = (...args) => fetc
   },
 });
 
-// Android 版的做法只在手機上載入（另外打包成一個小檔），電腦版和瀏覽器模式不會讀到 @capacitor/filesystem
+// Android 版的做法只在手機上載入（另外打包成一個小檔），電腦版和瀏覽器模式不會讀到手機的檔案外掛
 let capacitorBackend: Promise<AppDataBackend> | null = null;
 const loadCapacitorBackend = (): Promise<AppDataBackend> => {
   capacitorBackend ??= import('./capacitorData.ts').then((m) => m.createCapacitorBackend());
@@ -142,6 +142,26 @@ export const fetchAppData = async (): Promise<AppLoadResult> => {
     }
   }
   return createBrowserBackend().load();
+};
+
+/**
+ * 讀檔失敗畫面能不能提供「載入最近一次自動備份」：電腦版看 electronAPI 有沒有 restoreLatestBackup（和原本一樣）；
+ * Android App 一律可以（手機的存檔層也有每日備份和快照）；瀏覽器模式不行
+ */
+export const canRestoreLatestBackup = (): boolean => {
+  if (window.electronAPI?.restoreLatestBackup) return true;
+  return detectPlatform() === 'capacitor';
+};
+
+/**
+ * 「載入最近一次自動備份」：電腦版交給主程序（electronAPI.restoreLatestBackup，和原本一樣，失敗時可能丟錯）；
+ * Android App 用手機的存檔層（優先用帶 _sync 的備份、還原後換裝置代號，不丟錯）。
+ * 只在 canRestoreLatestBackup() 是 true 時呼叫
+ */
+export const restoreLatestBackupOnPlatform = async (): Promise<RestoreBackupResult> => {
+  if (window.electronAPI?.restoreLatestBackup) return window.electronAPI.restoreLatestBackup();
+  if (detectPlatform() === 'capacitor') return (await import('./capacitorData.ts')).restorePhoneLatestBackup();
+  return { status: 'error', code: 'RESTORE_NOT_AVAILABLE', error: '這個環境不能從自動備份還原' };
 };
 
 /** 存檔。失敗時丟出帶 code 的錯誤 */

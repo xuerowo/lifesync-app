@@ -12,6 +12,7 @@ import PomodoroHistory from './PomodoroHistory.tsx';
 import { completionRewardTickets } from '../../domain/tasks.ts';
 import { addableSessionTasks, nextBreakInfo, normalizePomodoroSettings, POMODORO_RANGES, pomodoroCandidateTasks, pomodoroSettlementTickets, settlePomodoroTickets } from '../../domain/pomodoro.ts';
 import AddSessionTaskPicker from './AddSessionTaskPicker.tsx';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { sortTasksLikePlanList } from '../../shared/taskOrder.ts';
 import type { PomodoroSettings, PomodoroStatus } from '../../domain/pomodoro.ts';
 import type { Awaiting } from '../../domain/pomodoroClock.ts';
@@ -105,6 +106,8 @@ const Pomodoro = ({
   const { data, updateData, addPomodoroRecord } = useAppData();
 
   const [isAddingTask, setIsAddingTask] = useState(false);
+  // 結算畫面的兩個按鈕都有後果（領券／作廢），沒有安全的關法：Android 返回鍵不做事
+  useBackHandler(showSettlement, null);
 
   // 設定一律經過整理再存（長休息的值保證是範圍內的整數）
   const updateSettings = (patch: Partial<PomodoroSettings>) => setSettings(prev => normalizePomodoroSettings({ ...prev, ...patch }));

@@ -11,7 +11,7 @@ import {
 } from '../domain/taskActions.ts';
 import { withoutReenteredSecret } from '../domain/loadError.ts';
 import { AppDataContext } from './useAppData.ts';
-import { fetchAppData, messageOf, persistData, toLoadResult } from '../platform/appData.ts';
+import { canRestoreLatestBackup, fetchAppData, messageOf, persistData, restoreLatestBackupOnPlatform, toLoadResult } from '../platform/appData.ts';
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import { getDesktopSync } from '../platform/desktopSync.ts';
 import { OLD_BACKUP_WHOLE_RESTORE_CONFIRM } from '../domain/newSyncText.ts';
@@ -78,6 +78,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const pendingSaveRef = useRef(createPendingRun());
   const saveFailCountRef = useRef(0);
   const lastFailedSeqRef = useRef(0);
+  // 新同步：正在經過控制器存的那一份（沒有時 null）
+  const inFlightSaveRef = useRef<{ target: LifeSyncData; done: Promise<void> } | null>(null);
 
   // 關窗前存檔用：記住最新資料、最後一次確定存好的資料，以及是否允許存檔
   const latestDataRef = useRef(data);
@@ -161,9 +163,15 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     const seq = ++saveSeqRef.current;
     const retrying = saveFailedRef.current;
     if (retrying) setIsRetryingSave(true);
+    // 新同步：記下正在存哪一份，控制器要「先存好」（flushPending）時同一份不必再排一次。
+    // 整個存檔流程（含失敗的紀錄）做完才算完，等的人才看得到這次是成功還是失敗
+    let inFlight: { target: LifeSyncData; done: Promise<void> } | null = null;
+    let finishInFlight = () => {};
     try {
       const sync = syncRef.current;
       if (sync) {
+        inFlight = { target, done: new Promise<void>((resolve) => { finishInFlight = resolve; }) };
+        inFlightSaveRef.current = inFlight;
         // 新同步：排隊、先加存檔號碼、蓋戳記再寫。這份已經不是畫面上的資料時略過（較新的會自己存）
         if (!(await sync.save(target))) return;
       } else {
@@ -183,6 +191,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       }
     } finally {
       if (retrying) setIsRetryingSave(false);
+      if (inFlight && inFlightSaveRef.current === inFlight) inFlightSaveRef.current = null;
+      finishInFlight();
     }
   }, [clearSaveFailure]);
 
@@ -213,8 +223,17 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
         flushPending: async () => {
           pendingSaveRef.current.cancel();
           if (!canSaveRef.current) return;
-          const current = sync.currentData();
-          if (!current || (current === savedDataRef.current && !saveFailedRef.current)) return;
+          const needsSave = (d: LifeSyncData | null): d is LifeSyncData => Boolean(d) && (d !== savedDataRef.current || saveFailedRef.current);
+          let current = sync.currentData();
+          if (!needsSave(current)) return;
+          // 同一份正在存（0.5 秒的延遲剛到、或另一個「先存好」剛開始）：等它做完；存好了就不再多存一次，
+          // 失敗了（或期間又改了）才再存
+          const inFlight = inFlightSaveRef.current;
+          if (inFlight && inFlight.target === current) {
+            await inFlight.done;
+            current = sync.currentData();
+            if (!needsSave(current)) return;
+          }
           await saveDataNow(current);
         },
         saveNow: (next, force) => saveDataNow(next, force),
@@ -240,23 +259,23 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     setLoadBusy(null);
   };
 
-  // 讀檔失敗畫面的「載入最近一次自動備份」（只有 Electron 有）
-  const canRestoreFromBackup = Boolean(window.electronAPI?.restoreLatestBackup);
+  // 讀檔失敗畫面的「載入最近一次自動備份」（電腦版、Android App 有；瀏覽器模式沒有）
+  const canRestoreFromBackup = canRestoreLatestBackup();
   const restoreFromBackup = async () => {
     if (loadBusy || !canRestoreFromBackup) return;
     setLoadBusy('restore');
     setRestoreFailure(null);
     let res: RestoreBackupResult;
     try {
-      // 上面已經確認 canRestoreFromBackup（有 window.electronAPI.restoreLatestBackup），所以 ! 是安全的
-      res = await window.electronAPI!.restoreLatestBackup();
+      // 電腦版：主程序（electronAPI.restoreLatestBackup）；手機：手機的存檔層，還原後換裝置代號（見 appData.ts）
+      res = await restoreLatestBackupOnPlatform();
     } catch (error) {
       res = { status: 'error', code: 'RESTORE_FAILED', error: messageOf(error) || String(error) };
     }
     if (res && (res.status === 'ok' || res.status === 'new')) {
       const sync = syncRef.current;
       if (sync) {
-        // 新同步：主程序已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
+        // 新同步：主程序（手機是 appData.ts 的還原）已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
         // 沒有 _sync 的舊備份會讓兩台一起回到那份：開始同步前先問用戶
         const { loaded } = await loadWithSync(sync, () =>
           sync.restoreFromBackup(toLoadResult(res), { confirmWholeRestore: () => confirm(OLD_BACKUP_WHOLE_RESTORE_CONFIRM) }),
@@ -293,7 +312,12 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   // 手機（Capacitor）退到背景時，把還在等的存檔馬上存完：之後 App 隨時可能被滑掉或被系統關掉。
   // 電腦版關窗時由下面的 beforeunload 同步存檔處理；電腦版和瀏覽器模式這裡什麼都不做。
-  useEffect(() => installFlushOnBackground(() => { pendingSaveRef.current.flush(); }), []);
+  // 手機有新同步控制器時不在這裡存：控制器自己接了 App 進背景（phoneSync.ts），會先存好畫面上最新的資料再同步，
+  // 這裡再存一次只會和它搶著存同一份（多寫一次、多用一個存檔號碼）
+  useEffect(() => installFlushOnBackground(() => {
+    if (syncRef.current) return;
+    pendingSaveRef.current.flush();
+  }), []);
 
   // 存檔失敗後自動重試：2、5、10、30 秒，之後每 60 秒一次。
   // 被擋下的存檔（SAVE_BLOCKED：資料沒有成功載入；FORMAT_TOO_NEW：資料檔是較新版本的程式存的）重試也沒用，不自動重試。

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Zap, X, ArrowUp, ArrowDown } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { comparePriorityOrder } from '../../domain/tasks.ts';
 
 interface PriorityManagerProps {
@@ -12,6 +13,7 @@ interface PriorityManagerProps {
 
 const PriorityManager = ({ isOpen, onClose }: PriorityManagerProps) => {
   const { data, updateData } = useAppData();
+  useBackHandler(isOpen, onClose); // Android 返回鍵＝按 X
   
   if (!isOpen) return null;
   
@@ -40,7 +42,7 @@ const PriorityManager = ({ isOpen, onClose }: PriorityManagerProps) => {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

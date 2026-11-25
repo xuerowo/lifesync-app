@@ -1,7 +1,7 @@
 // 同步核心：資料檔的寫法（_sync 寫成一行）與大小量測。
 // 第 1 階段計畫草稿第 16 點：資料＋base＋戳記＋位置鍵如果整份縮排寫出來可能到 1.5～3 MB，每 0.5 秒寫一次太大。
 // 所以資料照舊縮排（人看得懂、和現在的檔案一樣），_sync（含 base）寫成一行、不縮排。
-// 存檔那一層（electron/storage.ts、src/platform/capacitorData.ts，第 9 部分接上）改用 stringifyDataFile 寫檔。
+// 存檔那一層（electron/storage.ts、src/platform/phoneStorage.ts）用 stringifyDataFile 寫檔。
 // 純 TypeScript，手機和電腦共用。
 
 import { SYNC_META_KEY } from './format.ts';

@@ -2,6 +2,7 @@ import React, { useEffect, useEffectEvent, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Target, X } from 'lucide-react';
 import { formatTaskTime } from '../../utils/index.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import type { SubTask } from '../../types/data.ts';
 
 interface AddSessionTaskPickerProps {
@@ -19,6 +20,7 @@ interface AddSessionTaskPickerProps {
  */
 const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerProps) => {
   const closeRef = useRef<HTMLButtonElement>(null);
+  useBackHandler(true, onClose); // Android 返回鍵＝按 X
 
   // 計時器每秒都會讓畫面重繪，onClose 每次都是新的函式；用 useEffectEvent 讓下面的 effect 只在打開時跑一次，
   // 否則鍵盤焦點會每秒被拉回關閉鈕
@@ -38,7 +40,7 @@ const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerPro
   }, []);
 
   return createPortal(
-    <div className="fixed inset-0 z-[450] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
+    <div className="fixed inset-0 z-[450] flex items-center justify-center safe-p-4" role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
       <div className="absolute inset-0 bg-sky-950/40 backdrop-blur-sm" onClick={onClose} />
       <div className="relative w-full max-w-md bg-white/95 backdrop-blur-2xl rounded-[32px] shadow-2xl border border-white/60 flex flex-col max-h-[80vh] animate-in fade-in">
         <div className="flex items-center justify-between gap-3 p-5 md:p-6 border-b border-sky-100">

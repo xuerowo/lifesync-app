@@ -5,6 +5,8 @@ import { Trophy, Clock, CheckCircle2, Zap, Timer, X, Calendar, ArrowRight, Spark
 import { formatFlowTime, calculatePomodoroStats, pomodoroWorkSeconds } from '../../utils/index.ts';
 import { formatDisplayTime } from '../../utils/displayFormat.ts';
 import { segmentWidthPercent, taskMarkerPercent, timelinePercent } from '../../domain/pomodoroChart.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { useSystemBarStyle } from '../../platform/systemBars.ts';
 import type { PomodoroEvent, PomodoroEventType, PomodoroRecord } from '../../types/data.ts';
 
 interface PomodoroSummaryProps {
@@ -61,11 +63,15 @@ const PomodoroSummary = ({ stats, onConfirm, onClose }: PomodoroSummaryProps) =>
       });
   }, [timeline, startTime, totalDuration]);
 
+  // Android 返回鍵＝按 X；剛結束一輪（沒有 X、只有「下一步」）時不做事
+  useBackHandler(!!stats, onClose ?? null);
+  useSystemBarStyle('dark', !!stats); // 深色遮罩鋪滿全螢幕：Android 系統列換成淺色圖示
+
   if (!stats) return null;
   // 以下（畫面）一定有 stats，直接讀 stats 的欄位（和上面的 startTime、timeline 等是同一個值）
 
   return createPortal(
-    <div style={{ zIndex: 9999 }} className="fixed inset-0 flex items-center justify-center p-4">
+    <div style={{ zIndex: 9999 }} className="fixed inset-0 flex items-center justify-center safe-p-4">
       {/* 全域遮罩層 */}
       <motion.div
         initial={{ opacity: 0 }}

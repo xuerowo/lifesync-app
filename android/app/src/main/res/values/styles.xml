@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
@@ -9,10 +9,14 @@
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
-    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <!-- App 畫面用的主題（BridgeActivity 在 onCreate 換成這個）。
+         一律用淺色主題：App 只有淺色畫面，系統開深色模式時不跟著變（原本繼承 DayNight，
+         系統列旁露出的底色會變深灰）。forceDarkAllowed=false：不讓系統（例如小米 HyperOS）把畫面強制反成深色。 -->
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 
 

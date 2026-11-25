@@ -1,58 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { detectPlatform } from '../src/platform/detect.ts';
 import { createBrowserBackend, createElectronBackend } from '../src/platform/appData.ts';
-import {
-  DATA_FILE_NAME,
-  TEMP_FILE_NAME,
-  createCapacitorDataStore,
-  isTestAppId,
-  serializeForPhone,
-} from '../src/platform/capacitorData.ts';
-import type { DataFiles } from '../src/platform/capacitorData.ts';
+import { createPhoneBackend, isTestAppId, serializeForPhone } from '../src/platform/capacitorData.ts';
+import { createPhoneStorage, DATA_FILE_NAME, LEGACY_TEMP_FILE_NAME } from '../src/platform/phoneStorage.ts';
+import type { PhoneStorageOptions } from '../src/platform/phoneStorage.ts';
 import { createSampleData } from '../src/platform/sampleData.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
+import { stringifyDataFile } from '../src/sync/size.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import type { ElectronAPI } from '../src/types/electronApi.ts';
+import { createFakeFilesPlugin } from './fakeFilesPlugin.ts';
+import type { FakeFilesPlugin } from './fakeFilesPlugin.ts';
 
-// ---- 記憶體裡的假檔案（代替 @capacitor/filesystem） ----
-
-interface FakeFiles extends DataFiles {
-  store: Map<string, string>;
-  calls: string[];
-}
-
-const fakeFiles = (initial: Record<string, string> = {}, failures: { list?: boolean; write?: boolean; rename?: boolean } = {}): FakeFiles => {
-  const store = new Map(Object.entries(initial));
-  const calls: string[] = [];
-  return {
-    store,
-    calls,
-    async list() {
-      calls.push('list');
-      if (failures.list) throw new Error('list failed');
-      return [...store.keys()];
-    },
-    async read(name) {
-      calls.push(`read ${name}`);
-      const text = store.get(name);
-      if (text === undefined) throw new Error(`File does not exist: ${name}`);
-      return text;
-    },
-    async write(name, text) {
-      calls.push(`write ${name}`);
-      if (failures.write) throw new Error('disk full');
-      store.set(name, text);
-    },
-    async rename(from, to) {
-      calls.push(`rename ${from} -> ${to}`);
-      if (failures.rename) throw new Error('rename failed');
-      const text = store.get(from);
-      if (text === undefined) throw new Error(`File does not exist: ${from}`);
-      store.delete(from);
-      store.set(to, text);
-    },
-  };
-};
+// 手機存檔層和電腦版共通的規則（每日備份、快照、還原、_sync…）在 tests/storageContract.test.ts；
+// 這裡只測手機才有的部分，檔案操作用記憶體裡的假外掛（tests/fakeFilesPlugin.ts）
 
 const withData = (patch: Partial<LifeSyncData>): LifeSyncData => ({ ...createDefaultData(), ...patch });
 
@@ -119,202 +80,184 @@ describe('createBrowserBackend（行為和搬家前相同）', () => {
   });
 });
 
-describe('createCapacitorDataStore', () => {
-  it('第一次打開：用初始資料，並馬上寫成資料檔（先寫暫存檔再改名）', async () => {
-    const files = fakeFiles();
+const phone = (files: FakeFilesPlugin, options: Partial<PhoneStorageOptions> = {}) =>
+  createPhoneStorage({ files, initialData: createDefaultData, now: () => new Date(2026, 10, 24, 8, 5, 9), ...options });
+/** 改動檔案的呼叫 */
+const mutations = (files: FakeFilesPlugin) => files.calls.filter((c) => /^(writeText|writeBase64|copy|rename|delete) /.test(c));
+const ticketsOf = (files: FakeFilesPlugin, path = DATA_FILE_NAME) => JSON.parse(files.get(path)!).lotteryTickets;
+
+describe('手機存檔層（createPhoneStorage）：手機才有的規則', () => {
+  it('第一次打開：用初始資料，並馬上直接寫成資料檔（原子寫入由外掛負責，不另外寫暫存檔）', async () => {
+    const files = createFakeFilesPlugin();
     const initial = withData({ lotteryTickets: 7 });
-    const store = createCapacitorDataStore({ files, initialData: () => initial });
-    const result = await store.load();
-    expect(result).toEqual({ ok: true, data: normalizeData(initial), secretsUnavailable: [] });
-    expect(files.calls).toEqual(['list', `write ${TEMP_FILE_NAME}`, `rename ${TEMP_FILE_NAME} -> ${DATA_FILE_NAME}`]);
-    expect(JSON.parse(files.store.get(DATA_FILE_NAME)!).lotteryTickets).toBe(7);
-    expect(files.store.has(TEMP_FILE_NAME)).toBe(false);
+    const res = await phone(files, { initialData: () => initial }).load();
+    expect(res).toEqual({ status: 'new', data: normalizeData(initial), secretsUnavailable: [] });
+    expect(mutations(files)).toEqual([`writeText data:${DATA_FILE_NAME}`]);
+    expect(ticketsOf(files)).toBe(7);
   });
 
-  it('第一次存檔失敗也能照常使用（下次修改再存）', async () => {
-    const files = fakeFiles({}, { write: true });
-    const store = createCapacitorDataStore({ files, initialData: () => createDefaultData() });
-    expect((await store.load()).ok).toBe(true);
-    expect(files.store.size).toBe(0);
+  it('第一次存檔失敗也能照常使用（下次修改再存）；產生初始資料失敗時改用空白資料', async () => {
+    const files = createFakeFilesPlugin();
+    files.fail('writeText', 'NO_SPACE');
+    expect((await phone(files).load()).status).toBe('new');
+    expect(files.has(DATA_FILE_NAME)).toBe(false);
+
+    const res = await phone(createFakeFilesPlugin(), { initialData: () => { throw new Error('boom'); } }).load();
+    expect(res).toEqual({ status: 'new', data: createDefaultData(), secretsUnavailable: [] });
   });
 
-  it('產生初始資料失敗時改用空白資料', async () => {
-    const files = fakeFiles();
-    const store = createCapacitorDataStore({ files, initialData: () => { throw new Error('boom'); } });
-    const result = await store.load();
-    expect(result).toEqual({ ok: true, data: createDefaultData(), secretsUnavailable: [] });
+  it('讀資料檔失敗（不是「不存在」）→ READ_ERROR，不當成沒有資料去建新的', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify(withData({ lotteryTickets: 1 })));
+    files.fail('readText', 'IO_ERROR');
+    const storage = phone(files);
+    expect(await storage.load()).toMatchObject({ status: 'error', code: 'READ_ERROR' });
+    await expect(storage.save(createDefaultData())).rejects.toMatchObject({ code: 'SAVE_BLOCKED' });
+    expect(mutations(files)).toEqual([]);
   });
 
-  it('讀到的資料經過 normalizeData（也去掉 BOM）', async () => {
-    const raw = { lotteryTickets: '4', notes: 'not-an-array' };
-    const files = fakeFiles({ [DATA_FILE_NAME]: `\uFEFF${JSON.stringify(raw)}` });
-    const store = createCapacitorDataStore({ files, initialData: () => createSampleData() });
-    expect(await store.load()).toEqual({ ok: true, data: normalizeData(raw), secretsUnavailable: [] });
+  it('沒有資料檔、又讀不到備份資料夾 → READ_ERROR，不建新的（備份裡可能有使用者的資料）', async () => {
+    const files = createFakeFilesPlugin();
+    files.fail('list', 'IO_ERROR');
+    expect(await phone(files).load()).toMatchObject({ status: 'error', code: 'READ_ERROR' });
+    expect(mutations(files)).toEqual([]);
   });
 
-  it('資料檔壞掉：回報 PARSE_ERROR，不覆蓋原檔，存檔一律被擋下', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: '{"broken": ' });
-    const store = createCapacitorDataStore({ files, initialData: () => createSampleData() });
-    const result = await store.load();
-    expect(result).toMatchObject({ ok: false, code: 'PARSE_ERROR', dataFile: DATA_FILE_NAME });
-    await expect(store.save(createDefaultData())).rejects.toMatchObject({ code: 'SAVE_BLOCKED' });
-    expect(files.store.get(DATA_FILE_NAME)).toBe('{"broken": ');
-    expect(files.calls.some((c) => c.startsWith('write'))).toBe(false);
-  });
-
-  it('內容不是物件時回報 INVALID_FORMAT', async () => {
-    const store = createCapacitorDataStore({ files: fakeFiles({ [DATA_FILE_NAME]: '[1,2]' }), initialData: createDefaultData });
-    expect(await store.load()).toMatchObject({ ok: false, code: 'INVALID_FORMAT' });
-  });
-
-  it('讀不到資料夾時回報 READ_ERROR，不當成「沒有資料」去建新的', async () => {
-    const files = fakeFiles({}, { list: true });
-    const store = createCapacitorDataStore({ files, initialData: () => createSampleData() });
-    expect(await store.load()).toMatchObject({ ok: false, code: 'READ_ERROR' });
-    expect(files.store.size).toBe(0);
-    await expect(store.save(createDefaultData())).rejects.toMatchObject({ code: 'SAVE_BLOCKED' });
-  });
-
-  it('還沒讀檔就存檔會被擋下', async () => {
-    const store = createCapacitorDataStore({ files: fakeFiles(), initialData: createDefaultData });
-    await expect(store.save(createDefaultData())).rejects.toMatchObject({ code: 'SAVE_BLOCKED' });
-  });
-
-  it('讀檔失敗後重試成功，就可以存檔', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: 'oops' });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    expect((await store.load()).ok).toBe(false);
-    files.store.set(DATA_FILE_NAME, JSON.stringify(createDefaultData()));
-    expect((await store.load()).ok).toBe(true);
-    await store.save(withData({ lotteryTickets: 2 }));
-    expect(JSON.parse(files.store.get(DATA_FILE_NAME)!).lotteryTickets).toBe(2);
-  });
-
-  it('存檔：先寫暫存檔再改名；雲端密碼不寫進檔案', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(createDefaultData()) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    files.calls.length = 0;
+  it('存檔：雲端密碼存成空字串，畫面上的資料不被改動', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify(createDefaultData()));
+    const storage = phone(files);
+    await storage.load();
     const data = withData({ lotteryTickets: 9, cloudConfig: { ...createDefaultData().cloudConfig, url: 'http://10.0.2.2:1900', password: 'p', masterPassword: 'm' } });
-    await store.save(data);
-    expect(files.calls).toEqual([`write ${TEMP_FILE_NAME}`, `rename ${TEMP_FILE_NAME} -> ${DATA_FILE_NAME}`]);
-    const saved = JSON.parse(files.store.get(DATA_FILE_NAME)!);
-    expect(saved.lotteryTickets).toBe(9);
-    expect(saved.cloudConfig).toMatchObject({ url: 'http://10.0.2.2:1900', password: '', masterPassword: '' });
-    // 畫面上的資料不被改動
+    await storage.save(data);
+    expect(JSON.parse(files.get(DATA_FILE_NAME)!).cloudConfig).toMatchObject({ url: 'http://10.0.2.2:1900', password: '', masterPassword: '' });
     expect(data.cloudConfig.password).toBe('p');
+    // 快照裡也沒有密碼
+    await storage.snapshotCurrent('x', data);
+    expect(files.get('backups/snapshot-20261124-080509-x.json')).not.toContain('"p"');
   });
 
-  it('寫暫存檔或改名失敗：原本的資料檔不變，丟出 WRITE_FAILED', async () => {
+  it('寫入失敗：空間不足是 ENOSPC（存檔失敗提示認得），其他是 WRITE_FAILED；原檔不變，之後的存檔不受影響', async () => {
     const original = JSON.stringify(withData({ lotteryTickets: 1 }));
-    for (const failure of [{ write: true }, { rename: true }]) {
-      const files = fakeFiles({ [DATA_FILE_NAME]: original }, failure);
-      const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-      await store.load();
-      await expect(store.save(withData({ lotteryTickets: 5 }))).rejects.toMatchObject({ code: 'WRITE_FAILED' });
-      expect(files.store.get(DATA_FILE_NAME)).toBe(original);
-    }
-  });
-
-  it('連續存檔依序完成，最後一次的內容留在檔案裡', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(createDefaultData()) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    await Promise.all([1, 2, 3].map((n) => store.save(withData({ lotteryTickets: n }))));
-    expect(JSON.parse(files.store.get(DATA_FILE_NAME)!).lotteryTickets).toBe(3);
-  });
-
-  it('只剩完整的暫存檔（上次改名時被中斷）：改回正式檔名並讀它', async () => {
-    const files = fakeFiles({ [TEMP_FILE_NAME]: JSON.stringify(withData({ lotteryTickets: 11 })) });
-    const initialData = vi.fn(() => createSampleData());
-    const store = createCapacitorDataStore({ files, initialData });
-    const result = await store.load();
-    expect(result.ok && result.data.lotteryTickets).toBe(11);
-    expect(initialData).not.toHaveBeenCalled();
-    expect(files.store.has(DATA_FILE_NAME)).toBe(true);
-    expect(files.store.has(TEMP_FILE_NAME)).toBe(false);
-  });
-
-  it('只剩寫到一半的暫存檔：改名保留（不刪），當成第一次打開', async () => {
-    const files = fakeFiles({ [TEMP_FILE_NAME]: '{"half": ' });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData, now: () => new Date(2026, 10, 24, 8, 5, 9) });
-    expect((await store.load()).ok).toBe(true);
-    expect(files.store.get('lifesync-data.corrupt-20261124-080509.json')).toBe('{"half": ');
-    expect(files.store.has(DATA_FILE_NAME)).toBe(true);
-  });
-
-  it('資料檔和暫存檔都在時讀資料檔（暫存檔是沒改名成功的舊嘗試）', async () => {
-    const files = fakeFiles({
-      [DATA_FILE_NAME]: JSON.stringify(withData({ lotteryTickets: 1 })),
-      [TEMP_FILE_NAME]: '{"half": ',
-    });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    const result = await store.load();
-    expect(result.ok && result.data.lotteryTickets).toBe(1);
-  });
-});
-
-describe('createCapacitorDataStore：_sync 的格式版本保護與原封不動帶過去', () => {
-  const X0 = { formatVersion: 1, deviceId: 'phone', clock: 'c0' };
-  const X1 = { formatVersion: 1, deviceId: 'phone', clock: 'c1' };
-  const savedJson = (files: FakeFiles) => JSON.parse(files.store.get(DATA_FILE_NAME)!);
-  // 沒有 _sync 的畫面資料
-  const plain = (patch: Partial<LifeSyncData> = {}) => withData(patch);
-  const synced = (sync: unknown, patch: Partial<LifeSyncData> = {}) => ({ ...withData(patch), _sync: sync }) as LifeSyncData;
-
-  it('格式比這版新：照常讀進來，但存檔被 FORMAT_TOO_NEW 擋下，原檔不變', async () => {
-    const original = JSON.stringify({ ...withData({ lotteryTickets: 3 }), _sync: { formatVersion: 2 } });
-    const files = fakeFiles({ [DATA_FILE_NAME]: original });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    const result = await store.load();
-    expect(result.ok && result.data.lotteryTickets).toBe(3);
-    await expect(store.save(plain({ lotteryTickets: 4 }))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' });
-    await expect(store.save(synced({ formatVersion: 1 }))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' });
-    expect(files.store.get(DATA_FILE_NAME)).toBe(original);
-    expect(files.calls.some((c) => c.startsWith('write'))).toBe(false);
-  });
-
-  it('沒有 _sync 的資料：寫出的內容和以前完全相同', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(createDefaultData()) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    const data = plain({ lotteryTickets: 2 });
-    await store.save(data);
-    expect(files.store.get(DATA_FILE_NAME)).toBe(serializeForPhone(data));
-    expect(files.store.get(DATA_FILE_NAME)).not.toContain('_sync');
-  });
-
-  it('要存的內容沒有 _sync：資料檔上的 _sync 原封不動保留；自己有 _sync 時用它的', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    await store.save(plain({ lotteryTickets: 2 }));
-    expect(savedJson(files)).toMatchObject({ lotteryTickets: 2, _sync: X0 });
-    expect(files.store.get(DATA_FILE_NAME)).toBe(serializeForPhone(synced(X0, { lotteryTickets: 2 })));
-    await store.save(synced(X1, { lotteryTickets: 3 }));
-    expect(savedJson(files)._sync).toEqual(X1);
-    await store.save(plain({ lotteryTickets: 4 }));
-    expect(savedJson(files)).toMatchObject({ lotteryTickets: 4, _sync: X1 });
-  });
-
-  it('排在前面的存檔換了 _sync：後面沒有 _sync 的存檔帶的是換過的那份', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    await Promise.all([store.save(synced(X1, { lotteryTickets: 1 })), store.save(plain({ lotteryTickets: 2 }))]);
-    expect(savedJson(files)).toMatchObject({ lotteryTickets: 2, _sync: X1 });
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, original);
+    const storage = phone(files);
+    await storage.load();
+    files.fail('writeText', 'NO_SPACE', { once: true });
+    await expect(storage.save(withData({ lotteryTickets: 5 }))).rejects.toMatchObject({ code: 'ENOSPC' });
+    files.fail('writeText', 'IO_ERROR', { once: true });
+    await expect(storage.save(withData({ lotteryTickets: 5 }))).rejects.toMatchObject({ code: 'WRITE_FAILED' });
+    expect(files.get(DATA_FILE_NAME)).toBe(original);
+    await storage.save(withData({ lotteryTickets: 6 }));
+    expect(ticketsOf(files)).toBe(6);
   });
 
   it('寫入失敗的存檔，不算資料檔上的 _sync', async () => {
-    const files = fakeFiles({ [DATA_FILE_NAME]: JSON.stringify(synced(X0)) });
-    const store = createCapacitorDataStore({ files, initialData: createDefaultData });
-    await store.load();
-    const realRename = files.rename;
-    files.rename = async () => { throw new Error('rename failed'); };
-    await expect(store.save(synced(X1))).rejects.toMatchObject({ code: 'WRITE_FAILED' });
-    files.rename = realRename;
-    await store.save(plain({ lotteryTickets: 5 }));
-    expect(savedJson(files)).toMatchObject({ lotteryTickets: 5, _sync: X0 });
+    const X0 = { formatVersion: 1, deviceId: 'phone', clock: 'c0' };
+    const X1 = { formatVersion: 1, deviceId: 'phone', clock: 'c1' };
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify({ ...createDefaultData(), _sync: X0 }));
+    const storage = phone(files);
+    await storage.load();
+    files.fail('writeText', 'IO_ERROR', { once: true });
+    await expect(storage.save({ ...createDefaultData(), _sync: X1 })).rejects.toMatchObject({ code: 'WRITE_FAILED' });
+    await storage.save(withData({ lotteryTickets: 5 }));
+    expect(JSON.parse(files.get(DATA_FILE_NAME)!)).toMatchObject({ lotteryTickets: 5, _sync: X0 });
+  });
+
+  it('每日備份：同一天只檢查一次；備份失敗不阻擋存檔，下一次存檔再試', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify(withData({ lotteryTickets: 1 })));
+    const storage = phone(files);
+    await storage.load();
+    files.fail('copy', 'IO_ERROR', { once: true });
+    await storage.save(withData({ lotteryTickets: 2 }));
+    expect(ticketsOf(files)).toBe(2);
+    expect(files.names('backups')).toEqual([]);
+    await storage.save(withData({ lotteryTickets: 3 }));
+    expect(ticketsOf(files, 'backups/lifesync-data-2026-11-24.json')).toBe(2);
+    files.calls.length = 0;
+    await storage.save(withData({ lotteryTickets: 4 }));
+    expect(files.calls).toEqual([`writeText data:${DATA_FILE_NAME}`]);
+  });
+
+  it('只剩完整的第 0 階段暫存檔（上次改名時被中斷）：改回正式檔名並讀它', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(LEGACY_TEMP_FILE_NAME, JSON.stringify(withData({ lotteryTickets: 11 })));
+    const initialData = vi.fn(() => createSampleData());
+    const res = await phone(files, { initialData }).load();
+    expect(res.status === 'ok' && res.data.lotteryTickets).toBe(11);
+    expect(initialData).not.toHaveBeenCalled();
+    expect(files.names('')).toEqual([DATA_FILE_NAME]);
+  });
+
+  it('只剩寫到一半的暫存檔：改名保留（不刪），當成第一次打開', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(LEGACY_TEMP_FILE_NAME, '{"half": ');
+    expect((await phone(files).load()).status).toBe('new');
+    expect(files.get('lifesync-data.corrupt-20261124-080509.json')).toBe('{"half": ');
+    expect(files.has(DATA_FILE_NAME)).toBe(true);
+    expect(files.has(LEGACY_TEMP_FILE_NAME)).toBe(false);
+  });
+
+  it('資料檔和暫存檔都在時讀資料檔，暫存檔不動', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify(withData({ lotteryTickets: 1 })));
+    files.put(LEGACY_TEMP_FILE_NAME, '{"half": ');
+    const res = await phone(files).load();
+    expect(res.status === 'ok' && res.data.lotteryTickets).toBe(1);
+    expect(files.get(LEGACY_TEMP_FILE_NAME)).toBe('{"half": ');
+  });
+
+  it('還原時複製備份失敗：丟出 RESTORE_FAILED；壞檔已改名保留，重新打開後可以再還原', async () => {
+    const files = createFakeFilesPlugin();
+    files.put('backups/lifesync-data-2026-11-23.json', JSON.stringify(withData({ lotteryTickets: 23 })));
+    files.put(DATA_FILE_NAME, 'garbage');
+    const storage = phone(files);
+    await storage.load();
+    files.fail('copy', 'IO_ERROR', { once: true });
+    await expect(storage.restoreLatestBackup()).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    expect(files.get('lifesync-data.corrupt-20261124-080509.json')).toBe('garbage');
+
+    const again = phone(files.reopen());
+    expect(await again.load()).toMatchObject({ status: 'error', code: 'MISSING_WITH_BACKUPS' });
+    expect(await again.restoreLatestBackup()).toMatchObject({ status: 'ok', preservedAs: null, restoredFrom: 'backups/lifesync-data-2026-11-23.json' });
+  });
+
+  it('還原時列不出備份資料夾：丟出 RESTORE_FAILED，不動任何檔案', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, 'garbage');
+    const storage = phone(files);
+    await storage.load();
+    files.fail('list', 'IO_ERROR');
+    await expect(storage.restoreLatestBackup()).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    expect(mutations(files)).toEqual([]);
+  });
+
+  it('回傳的位置都是 App 資料夾裡的相對路徑', () => {
+    const storage = phone(createFakeFilesPlugin());
+    expect(storage.dataFile).toBe('lifesync-data.json');
+    expect(storage.backupDir).toBe('backups');
+  });
+});
+
+describe('createPhoneBackend（畫面用的讀檔、存檔）', () => {
+  it('讀檔成功時帶回資料；讀檔失敗時帶 code、error 和資料檔的位置', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify({ lotteryTickets: 4 }));
+    expect(await createPhoneBackend(phone(files)).load()).toEqual({ ok: true, data: normalizeData({ lotteryTickets: 4 }), secretsUnavailable: [] });
+
+    files.put(DATA_FILE_NAME, '{"broken": ');
+    expect(await createPhoneBackend(phone(files)).load()).toMatchObject({ ok: false, code: 'PARSE_ERROR', dataFile: DATA_FILE_NAME });
+  });
+
+  it('存檔失敗時丟出帶 code 的錯誤（SAVE_BLOCKED、FORMAT_TOO_NEW 時畫面不自動重試）', async () => {
+    const files = createFakeFilesPlugin();
+    files.put(DATA_FILE_NAME, JSON.stringify({ _sync: { formatVersion: 99 } }));
+    const backend = createPhoneBackend(phone(files));
+    await expect(backend.save(createDefaultData())).rejects.toMatchObject({ code: 'SAVE_BLOCKED' });
+    expect((await backend.load()).ok).toBe(true);
+    await expect(backend.save(createDefaultData())).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' });
   });
 });
 
@@ -323,6 +266,10 @@ describe('serializeForPhone', () => {
     const data = { lotteryTickets: 1 } as unknown as LifeSyncData;
     expect(JSON.parse(serializeForPhone(data))).toEqual({ lotteryTickets: 1 });
     expect(() => serializeForPhone(null as unknown as LifeSyncData)).toThrow(expect.objectContaining({ code: 'INVALID_DATA' }));
+  });
+  it('_sync 寫成一行（A34），和電腦版的資料檔寫法相同', () => {
+    const data = { ...createDefaultData(), _sync: { formatVersion: 1, deviceId: 'phone' } } as LifeSyncData;
+    expect(serializeForPhone(data)).toBe(stringifyDataFile(data as unknown as Record<string, unknown>));
   });
 });
 

@@ -4,6 +4,8 @@ import { Sparkles, CheckCircle2, Star, Search, RotateCw } from 'lucide-react';
 import { RARITY_STYLES } from '../../constants/index.tsx';
 import RarityBadge from '../Shared/RarityBadge.tsx';
 import IpcImage from '../Shared/IpcImage.tsx';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { useSystemBarStyle } from '../../platform/systemBars.ts';
 import type { RewardHistoryRecord } from '../../types/data.ts';
 
 interface MultiRewardRevealProps {
@@ -21,6 +23,9 @@ const MultiRewardReveal = ({ results, onClaimAll, onCancel, setLightboxImage }: 
   const [revealedIndices, setRevealedIndices] = useState<number[]>([]);
   // 全部翻開與否直接由已翻開的數量算出來，不必另外存一份狀態再用 effect 同步
   const isAllRevealed = revealedIndices.length === results.length;
+  // Android 返回鍵：全部翻開後＝「稍後領取」；還沒翻完時和單抽的卡包一樣不做事
+  useBackHandler(true, isAllRevealed ? onCancel : null);
+  useSystemBarStyle('dark'); // 深色全螢幕：Android 系統列換成淺色圖示
 
   const revealOne = (index: number) => {
     if (revealedIndices.includes(index)) return;
@@ -32,7 +37,7 @@ const MultiRewardReveal = ({ results, onClaimAll, onCancel, setLightboxImage }: 
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex flex-col items-center bg-sky-950/95 backdrop-blur-3xl p-4 sm:p-6 overflow-y-auto custom-scrollbar">
+    <div className="fixed inset-0 z-[300] flex flex-col items-center bg-sky-950/95 backdrop-blur-3xl safe-p-4 sm:safe-p-6 overflow-y-auto custom-scrollbar">
       <div className="w-full max-w-6xl mx-auto flex flex-col items-center min-h-full justify-center py-8 sm:py-12 gap-8 sm:gap-12">
         <div className="text-center space-y-3 sm:space-y-4 flex-shrink-0">
           <motion.div

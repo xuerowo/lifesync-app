@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { Settings2, X, Zap, CheckCircle2, TrendingUp, Tag } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { INDICATORS, WEEK_DAYS } from '../../constants/index.tsx';
 import { firstGoalId, toggleWeekDay, toNonNegativeInt, validateSubTaskTimes } from '../../domain/inputs.ts';
 import { topSortOrder } from '../../shared/taskOrder.ts';
@@ -31,6 +32,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
   const isArchivedTask = !isMajor && !data.subTasks.some(t => t.id === item.id) && data.archivedSubTasks.some(t => t.id === item.id);
   // 原本就是優先任務才有順位；剛勾選的會排在最後（存檔時才編號）
   const existingPriorityOrder = editingTask.type === 'sub' && editingTask.item.isPriority ? editingTask.item.priorityOrder : 0;
+  useBackHandler(true, () => setEditingTask(null)); // Android 返回鍵＝按 X
 
   const handleSave = () => {
     if (!localItem.title?.trim()) {
@@ -89,7 +91,7 @@ const TaskEditor = ({ editingTask, setEditingTask }: TaskEditorProps) => {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
