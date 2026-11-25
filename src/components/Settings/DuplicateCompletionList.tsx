@@ -85,7 +85,8 @@ const DuplicateCompletionList = ({ sync, notices, disabled }: Props) => {
             const origin = recordOriginText(sync.recordOrigin(`taskHistory:${record.id}`));
             return (
               <div key={record.id} className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white/80">
-                <span className="flex-1 min-w-[10rem] text-xs md:text-sm font-bold text-amber-900">
+                {/* 手機上（768 以下）文字自己一行，「撤銷這一筆」在下一行整排寬 */}
+                <span className="flex-1 min-w-[10rem] max-md:basis-full max-md:break-words text-xs md:text-sm font-bold text-amber-900">
                   {title}・{formatSyncTime(timeOf(record))}
                   {origin && `・${origin}`}
                 </span>
@@ -93,7 +94,7 @@ const DuplicateCompletionList = ({ sync, notices, disabled }: Props) => {
                   type="button"
                   onClick={() => handleRevert(record, title, hasCompletionCount(task))}
                   disabled={disabled}
-                  className={buttonClass}
+                  className={`${buttonClass} max-md:flex-1`}
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Undo2 className="w-3.5 h-3.5" /> 撤銷這一筆

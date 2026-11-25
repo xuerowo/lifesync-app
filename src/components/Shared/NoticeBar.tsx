@@ -29,9 +29,11 @@ interface NoticeBarProps {
 const NoticeBar = ({ tone = 'warning', lines, action, onDismiss }: NoticeBarProps) => {
   const style = TONES[tone] || TONES.warning;
   return (
-    <div role="status" className={`mb-4 flex items-start gap-3 rounded-2xl border-2 px-4 py-3 shadow-sm ${style.box}`}>
+    // 手機上（768 以下）文字太窄：第一行是圖示、文字、關閉鈕，額外的按鈕換到下一行、對齊文字開頭
+    // （文字的寬度留出圖示 20px、關閉鈕 24px 和兩個間距；按鈕用 order-last 排到關閉鈕後面）
+    <div role="status" className={`mb-4 flex items-start gap-3 max-md:flex-wrap rounded-2xl border-2 px-4 py-3 shadow-sm ${style.box}`}>
       {style.icon}
-      <div className="flex-1 min-w-0 text-sm font-bold leading-relaxed break-words">
+      <div className="flex-1 min-w-0 max-md:basis-[calc(100%-4.5rem)] text-sm font-bold leading-relaxed break-words">
         {lines.map((line, i) => (
           <p key={i}>{line}</p>
         ))}
@@ -40,7 +42,7 @@ const NoticeBar = ({ tone = 'warning', lines, action, onDismiss }: NoticeBarProp
         <button
           type="button"
           onClick={action.onClick}
-          className="shrink-0 px-3 py-1.5 rounded-xl bg-white/80 border border-current text-xs font-black hover:bg-white transition-colors"
+          className="shrink-0 max-md:order-last max-md:ml-8 px-3 py-1.5 rounded-xl bg-white/80 border border-current text-xs font-black hover:bg-white transition-colors"
         >
           {action.label}
         </button>

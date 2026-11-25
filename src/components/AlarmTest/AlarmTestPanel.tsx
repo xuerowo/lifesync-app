@@ -12,7 +12,8 @@ import {
 } from '../../platform/alarmTest.ts';
 import type { AlarmTestKind } from '../../platform/alarmTest.ts';
 
-const card = 'bg-white/60 rounded-3xl p-5 border border-white shadow-sm space-y-3';
+// 手機上（768 以下）卡片留白小一點，「幾分鐘後響」四個按鈕比較不擠
+const card = 'bg-white/60 rounded-3xl p-5 max-md:p-4 border border-white shadow-sm space-y-3';
 const sectionTitle = 'text-base font-black text-sky-900';
 const note = 'text-xs text-sky-700 leading-relaxed';
 const button = 'px-4 py-3 rounded-2xl bg-white border-2 border-sky-400 text-sky-700 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 transition-transform';
@@ -229,7 +230,8 @@ const AlarmTestPanel: React.FC = () => {
               ))}
             </div>
             <div className="text-sm font-bold text-sky-900">2. 幾分鐘後響</div>
-            <div className="grid grid-cols-4 gap-2">
+            {/* 很窄的螢幕（380 寬以下）一排放不下四個「30 分鐘」，改成兩排 */}
+            <div className="grid grid-cols-4 max-[380px]:grid-cols-2 gap-2">
               {ALARM_TEST_DELAYS_MINUTES.map(m => (
                 <button
                   key={m}
