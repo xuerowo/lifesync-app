@@ -130,7 +130,8 @@ describe('互通用的 spec', () => {
       await fs.mkdir(ANDROID_RES, { recursive: true });
       await fs.writeFile(SPEC_FILE, specText(spec), 'utf8');
     }
-    expect(await fs.readFile(SPEC_FILE, 'utf8'), '規則改了：UPDATE_BACKUP_ZIP_FIXTURE=1 重新產生').toBe(specText(spec));
+    // 比內容不比文字（Git 在 Windows 上可能把換行改成 CRLF）
+    expect(JSON.parse(await fs.readFile(SPEC_FILE, 'utf8')), '規則改了：UPDATE_BACKUP_ZIP_FIXTURE=1 重新產生').toEqual(JSON.parse(specText(spec)));
   });
 });
 
