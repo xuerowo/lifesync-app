@@ -590,6 +590,13 @@ class Page {
     return this.eval<boolean>(`document.body.innerText.includes(${J(text)})`);
   }
 
+  /** 有沒有文字包含 text、看得到的按鈕（只看按鈕，說明文字裡剛好有同樣的字不算） */
+  hasButton(text: string) {
+    return this.eval<boolean>(
+      `[...document.querySelectorAll('button, a, [role="button"]')].some((e) => e.offsetParent !== null && e.textContent.includes(${J(text)}))`,
+    );
+  }
+
   /** 點第一個文字包含 text、看得到的按鈕；回傳有沒有點到 */
   clickText(text: string) {
     return this.eval<boolean>(
@@ -1212,8 +1219,8 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
     ev.push(`手機開 App 的同步：${st.lastOutcome?.status}/${st.lastOutcome?.reason}，conflict=${st.conflict}`);
     check(st.conflict, '手機應該要用戶選');
     await ctx.phone.clickMainTab(3);
-    await waitFor('設定頁的「用雲端的」', () => ctx.phone.hasText('用雲端的'), { timeoutMs: 15_000 });
-    const hasUseLocal = await ctx.phone.hasText('用這台的');
+    await waitFor('設定頁的「用雲端的」按鈕', () => ctx.phone.hasButton('用雲端的'), { timeoutMs: 15_000 });
+    const hasUseLocal = await ctx.phone.hasButton('用這台的');
     await ctx.app.screencap(path.join(ctx.workDir, 'S12-conflict.png'));
     ev.push(`手機設定頁：「用雲端的」有，「用這台的」${hasUseLocal ? '也有' : '沒有'}`);
     await ctx.phone.stubConfirm(true);
