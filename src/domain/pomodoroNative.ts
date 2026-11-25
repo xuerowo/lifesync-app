@@ -105,7 +105,7 @@ export interface StoredNativeRun {
   kind: string;
   triggerAtMs: number;
   stateKey?: string;
-  /** 有沒有用準時鬧鐘（沒有權限時手機會晚幾分鐘才響） */
+  /** 有沒有用準時鬧鐘（沒有權限時手機可能晚很久才響，最多晚到原本間隔的四分之三） */
   exact?: boolean;
 }
 

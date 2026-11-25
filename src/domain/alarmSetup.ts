@@ -96,7 +96,7 @@ export const appNameOf = (appId: string | null | undefined): string =>
 
 // ---- P13：不能排準時鬧鐘 ----
 
-export const INEXACT_ALARM_TEXT = '這支手機沒有讓 LifeSync 用準時鬧鐘，時間到可能晚幾分鐘才響。';
+export const INEXACT_ALARM_TEXT = '這支手機沒有讓 LifeSync 用準時鬧鐘，時間到可能會晚很久才響（例如 25 分鐘的專注，可能晚將近 20 分鐘）。App 開著時會照時間響。';
 
 /** 系統的「準時鬧鐘」開關頁只有 Android 12（API 31、32）有；13 以上 App 自己就有這個權限，沒有頁面可開 */
 export const exactAlarmPageAvailable = (sdkInt: number): boolean => sdkInt >= 31 && sdkInt <= 32;

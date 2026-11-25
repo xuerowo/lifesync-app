@@ -101,7 +101,7 @@ export interface ScheduleOptions {
    */
   mode?: 'ring' | 'guard';
   /**
-   * 響鈴的鬧鐘不能用準時鬧鐘時，要不要改用可能晚幾分鐘的鬧鐘（ScheduleResult.exact = false）；預設 true。
+   * 響鈴的鬧鐘不能用準時鬧鐘時，要不要改用可能晚很久的鬧鐘（Android 會延後到間隔的四分之三，最多 1 小時）（ScheduleResult.exact = false）；預設 true。
    * false 又不能用準時鬧鐘 → reject EXACT_ALARM_NOT_ALLOWED
    */
   allowInexact?: boolean;
@@ -125,7 +125,7 @@ export interface ScheduleResult {
   /** 排定時的開機次數 */
   bootCount?: number;
   /**
-   * 是不是準時鬧鐘。響鈴的鬧鐘沒有準時權限（或測試版假裝沒有）時是 false：時間到可能晚幾分鐘才響。
+   * 是不是準時鬧鐘。響鈴的鬧鐘沒有準時權限（或測試版假裝沒有）時是 false：時間到可能晚很久才響。
    * 保護鬧鐘一律 false（本來就不需要準時），不要拿來提醒用戶
    */
   exact: boolean;
