@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { SYNC_DEBUG_GLOBAL, createSyncDebugHook, installSyncDebugHook, shouldInstallSyncDebugHook } from '../src/platform/syncDebugHook.ts'
 import type { SyncController } from '../src/platform/desktopSync.ts'
+import type { LifeSyncData } from '../src/types/data.ts'
 
 /** 只放掛鉤會用到的方法 */
 function fakeController(overrides: Partial<Record<keyof SyncController, unknown>> = {}) {
@@ -60,7 +61,7 @@ describe('createSyncDebugHook：只是轉接控制器', () => {
     expect(await hook.syncNow()).toEqual({ status: 'synced', trigger: 'manual' })
     expect(await hook.syncNow('idle')).toEqual({ status: 'synced', trigger: 'idle' })
     expect(hook.currentData()).toEqual({ notes: [] })
-    const fn = (d: never) => d
+    const fn = (d: LifeSyncData) => d
     hook.apply(fn)
     expect(c.apply).toHaveBeenCalledWith(fn)
     expect(hook.deviceId()).toBe('aaaaaaaaaaaa')
