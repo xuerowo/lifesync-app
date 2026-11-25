@@ -19,6 +19,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import androidx.core.content.ContextCompat
+import com.lifesync.app.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -29,7 +30,7 @@ import java.util.UUID
  *
  * - 同一時間只有一個鬧鐘；排新的會取代舊的。
  * - App 每次打開（外掛載入）時檢查上次排的鬧鐘還在不在，判斷有沒有被重開機或強制停止（[AlarmFate]），
- *   結果記在 launches 裡，`getState()` 拿得到。
+ *   結果記在 launches 裡，`getState()` 拿得到。上次響到一半 App 的程序被關掉的話，最先記成 process_died。
  * - 失敗時 reject，`error.code` 是 [ErrorCode] 的代號。
  * - 方法都很快（只碰 SharedPreferences 和系統服務），直接在 Capacitor 的外掛執行緒跑，不另開執行緒。
  */
@@ -48,6 +49,9 @@ class PomodoroAlarmPlugin : Plugin() {
 
         /** 沒有準時鬧鐘權限（Android 12 要用戶到設定開；13 以上有 USE_EXACT_ALARM 不會發生） */
         const val EXACT_ALARM_NOT_ALLOWED = "EXACT_ALARM_NOT_ALLOWED"
+
+        /** 這個版本沒有這個功能（例如正式版呼叫測試版專用的 setDebug） */
+        const val NOT_AVAILABLE = "NOT_AVAILABLE"
         const val UNKNOWN = "UNKNOWN"
     }
 
@@ -93,26 +97,29 @@ class PomodoroAlarmPlugin : Plugin() {
 
     // ---- 排鬧鐘 ----
 
+    /**
+     * 排鬧鐘（取代前一個；還在響的鈴聲也停掉）。參數怎麼讀見 [AlarmRequest.parseSchedule]。
+     * 響鈴的鬧鐘能用準時鬧鐘就用；不能用時（沒有權限，或測試版假裝沒有）allowInexact 才改用可能晚幾分鐘的，回傳 exact = false。
+     * 保護鬧鐘（mode = guard）一律不準時（exact = false）：不響、狀態列沒有鬧鐘圖示。
+     */
     @PluginMethod
     fun schedule(call: PluginCall) {
-        val triggerAtMs = (call.data.opt("triggerAtMs") as? Number)?.toLong()
         val now = System.currentTimeMillis()
-        if (triggerAtMs == null || triggerAtMs <= now) {
-            call.reject("triggerAtMs must be a time in the future (ms since 1970)", ErrorCode.INVALID_ARGUMENT)
-            return
+        val request = when (val parsed = AlarmRequest.parseSchedule(call.data, now, AlarmScheduler.exactAlarmsAllowed(context))) {
+            is AlarmRequest.Parsed.Ok -> parsed.value
+            is AlarmRequest.Parsed.Error -> {
+                call.reject(parsed.message, parsed.code)
+                return
+            }
         }
-        if (!AlarmScheduler.canScheduleExactAlarms(context)) {
-            call.reject("Exact alarms are not allowed for this app", ErrorCode.EXACT_ALARM_NOT_ALLOWED)
-            return
-        }
-        val runId = optString(call, "runId") ?: UUID.randomUUID().toString()
+        val runId = request.runId ?: UUID.randomUUID().toString()
 
         // 前一個鬧鐘被取代；還在響的鈴聲也停掉
         store.active()?.optString("runId")?.let { old -> markCancelled(old, now, "replaced") }
         stopRingingInternal()
 
-        try {
-            AlarmScheduler.scheduleAlarm(context, runId, triggerAtMs)
+        val exact = try {
+            AlarmScheduler.scheduleAlarm(context, runId, request.triggerAtMs, request.mode, request.allowInexact)
         } catch (e: SecurityException) {
             call.reject("Exact alarms are not allowed for this app", ErrorCode.EXACT_ALARM_NOT_ALLOWED)
             return
@@ -125,35 +132,41 @@ class PomodoroAlarmPlugin : Plugin() {
         val run = JSONObject()
             .put("runId", runId)
             .put("scheduledAtMs", now)
-            .put("triggerAtMs", triggerAtMs)
+            .put("triggerAtMs", request.triggerAtMs)
             .put("bootWallMs", AlarmScheduler.bootWallMs())
+            .put("mode", request.mode.id)
+            .put("exact", exact)
         bootCount?.let { run.put("bootCount", it) }
-        for (key in listOf("kind", "alarmTitle", "alarmText")) optString(call, key)?.let { run.put(key, it) }
+        request.kind?.let { run.put("kind", it) }
+        request.alarmTitle?.let { run.put("alarmTitle", it) }
+        request.alarmText?.let { run.put("alarmText", it) }
+        request.stateKey?.let { run.put("stateKey", it) }
+        // 保護鬧鐘觸發時（AlarmReceiver.onGuard）照這個換常駐通知的文字
+        request.ongoing?.let { run.put("ongoing", it.toJson()) }
         store.addRun(run)
         store.setActive(run)
         store.lastSeenMs = now
 
-        if (call.data.opt("showCountdown") != false) {
-            AlarmScheduler.showCountdown(
-                context, triggerAtMs,
-                optString(call, "countdownTitle") ?: "計時中",
-                optString(call, "countdownText") ?: "時間到時會響鈴",
-            )
-        }
+        val ongoing = request.ongoing
+        if (ongoing != null) AlarmScheduler.showOngoing(context, ongoing) else AlarmScheduler.cancelOngoing(context)
+
         val result = JSObject()
         result.put("runId", runId)
         result.put("scheduledAtMs", now)
-        result.put("triggerAtMs", triggerAtMs)
+        result.put("triggerAtMs", request.triggerAtMs)
+        result.put("exact", exact)
+        result.put("mode", request.mode.id)
         if (bootCount != null) result.put("bootCount", bootCount)
         call.resolve(result)
     }
 
-    /** 取消排著的鬧鐘、倒數通知和正在響的鈴聲 */
+    /** 取消排著的鬧鐘和正在響的鈴聲；keepOngoing 是 true 時留著常駐通知（暫停時接著用 setOngoing 換內容） */
     @PluginMethod
     fun cancel(call: PluginCall) {
+        val keepOngoing = call.data.opt("keepOngoing") == true
         val active = store.active()?.optString("runId")
         AlarmScheduler.cancelAlarm(context)
-        AlarmScheduler.cancelOngoing(context)
+        if (!keepOngoing) AlarmScheduler.cancelOngoing(context)
         stopRingingInternal()
         if (active != null) markCancelled(active, System.currentTimeMillis(), "app")
         call.resolve(JSObject().put("cancelled", active != null))
@@ -164,19 +177,91 @@ class PomodoroAlarmPlugin : Plugin() {
         call.resolve(JSObject().put("wasRinging", stopRingingInternal()))
     }
 
+    /** 換掉計時中的常駐通知（spec 是 null 就收掉）；不影響排著的鬧鐘和鈴聲 */
+    @PluginMethod
+    fun setOngoing(call: PluginCall) {
+        if (!call.data.has("spec")) {
+            call.reject("spec is required (an object, or null to remove the notification)", ErrorCode.INVALID_ARGUMENT)
+            return
+        }
+        val spec = when (val parsed = AlarmRequest.parseOngoing(call.data.opt("spec"))) {
+            is AlarmRequest.Parsed.Ok -> parsed.value
+            is AlarmRequest.Parsed.Error -> {
+                call.reject(parsed.message, parsed.code)
+                return
+            }
+        }
+        if (spec != null) AlarmScheduler.showOngoing(context, spec) else AlarmScheduler.cancelOngoing(context)
+        call.resolve()
+    }
+
+    /**
+     * 馬上開始響（App 開著、時間到了手機卻沒在響時補響，plan P7、§3.3）。不排鬧鐘、不動排著的鬧鐘。
+     * runId 是紀錄裡的那一筆時，停的時候照樣記在那一筆上、照樣送 ringingStopped；沒給就自動產生一個。
+     */
+    @PluginMethod
+    fun ringNow(call: PluginCall) {
+        val request = when (val parsed = AlarmRequest.parseRingNow(call.data)) {
+            is AlarmRequest.Parsed.Ok -> parsed.value
+            is AlarmRequest.Parsed.Error -> {
+                call.reject(parsed.message, parsed.code)
+                return
+            }
+        }
+        val runId = request.runId ?: "ring-${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        store.updateRun(runId) { run ->
+            RingPolicy.markRingNow(run, now)
+            true
+        }
+        val mode = RingingService.start(context, runId, request.title, request.text)
+        store.updateRun(runId) { run ->
+            run.put("ringNowMode", mode)
+            true
+        }
+        call.resolve(JSObject().put("mode", mode).put("runId", runId))
+    }
+
+    /** 測試版專用的開關（forceInexact：假裝沒有準時鬧鐘權限）；正式版 reject NOT_AVAILABLE */
+    @PluginMethod
+    fun setDebug(call: PluginCall) {
+        if (!AlarmRequest.debugAllowed(BuildConfig.FLAVOR)) {
+            call.reject("setDebug is only available in the test build", ErrorCode.NOT_AVAILABLE)
+            return
+        }
+        when (val value = call.data.opt("forceInexact")) {
+            null, JSONObject.NULL -> Unit
+            is Boolean -> store.debugForceInexact = value
+            else -> {
+                call.reject("forceInexact must be true or false", ErrorCode.INVALID_ARGUMENT)
+                return
+            }
+        }
+        call.resolve(JSObject().put("debugForceInexact", store.debugForceInexact))
+    }
+
     // ---- 狀態 ----
 
     @PluginMethod
     fun getState(call: PluginCall) {
         // 畫面開著等的時候，時間過了卻沒送到的鬧鐘也要及時整理（不用等下次打開 App）
         reconcileActive(System.currentTimeMillis(), AlarmScheduler.recentExits(context, 1).firstOrNull())
+        val ringing = AlarmScheduler.isRinging(context)
+        val ringingState = if (ringing) store.ringing else null
         val result = JSObject()
         result.put("nowMs", System.currentTimeMillis())
         result.put("bootCount", AlarmScheduler.bootCount(context))
         result.put("active", store.active())
         result.put("alarmPending", AlarmScheduler.isAlarmPending(context))
         result.put("nextAlarmClockIsOurs", AlarmScheduler.nextAlarmClockIsOurs(context))
-        result.put("ringing", AlarmScheduler.isRinging(context))
+        result.put("ringing", ringing)
+        if (ringing) {
+            val mode = ringingState?.optString("mode")?.takeIf { it.isNotEmpty() }
+                ?: if (RingingService.isRingingInProcess) "service" else "notification"
+            result.put("ringingMode", mode)
+            ringingState?.optLong("sinceMs")?.takeIf { it > 0 }?.let { result.put("ringingSinceMs", it) }
+            ringingState?.optString("runId")?.takeIf { it.isNotEmpty() }?.let { result.put("ringingRunId", it) }
+        }
         result.put("countdownShowing", AlarmScheduler.isOngoingShowing(context))
         result.put("lastSeenMs", store.lastSeenMs)
         result.put("shutdown", store.shutdown)
@@ -212,76 +297,82 @@ class PomodoroAlarmPlugin : Plugin() {
     }
 
     /**
-     * 打開系統設定頁。page：notifications（App 的通知設定）、alarmChannel（鈴聲頻道的設定）、appDetails（App 資訊頁）、
-     * batteryOptimization（電池最佳化）、exactAlarm（準時鬧鐘權限，Android 12）、
-     * xiaomiAutostart、xiaomiBattery（小米的自動啟動、省電策略頁；打不開就改開 App 資訊頁）。
-     * 回傳 opened：實際打開的是哪一頁。
+     * 打開系統設定頁。page：
+     * - notifications（App 的通知設定）、ringChannel（「專注計時時間到」頻道）、alarmChannel（舊的備用鈴聲頻道）
+     * - fullScreenIntent（全螢幕通知的權限，Android 14 起）、exactAlarm（準時鬧鐘權限，Android 12）
+     * - batteryOptimization（先試系統的詢問視窗，再試電池最佳化清單）、appDetails（App 資訊頁）
+     * - xiaomiAutostart、xiaomiBattery、xiaomiOtherPermissions（小米的頁面，依序試的頁面見 [XiaomiSettings]）
+     * 打不開就換下一個，最後是 App 資訊頁。回傳 opened（實際打開的是哪一頁）和 candidatesTried（依序試過的頁面，含打開的那一頁）。
      */
     @PluginMethod
     fun openSettings(call: PluginCall) {
-        val page = optString(call, "page")
+        val page = (call.data.opt("page") as? String)?.takeIf { it.isNotEmpty() }
         val pkg = context.packageName
         val packageUri = Uri.parse("package:$pkg")
-        val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
-        val candidates: List<Pair<String, Intent>> = when (page) {
-            "appDetails" -> emptyList()
-            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                listOf("notifications" to Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg))
-            } else {
-                emptyList()
-            }
-            "alarmChannel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                AlarmScheduler.ensureChannels(context)
-                listOf(
-                    "alarmChannel" to Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
-                        .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmScheduler.ALARM_CHANNEL_ID),
-                    "notifications" to Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg),
-                )
-            } else {
-                emptyList()
-            }
-            "batteryOptimization" -> buildList {
-                // manifest 宣告了 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（階段 4 起正式版也有），可以直接跳出系統的詢問視窗
-                if (!ignoringBatteryOptimizations() && hasPermissionGranted(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
-                    add("batteryOptimizationRequest" to Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
+        val appDetails = "appDetails" to Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+        val notifications = "notifications" to Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+        fun channel(name: String, channelId: String): Pair<String, Intent> {
+            AlarmScheduler.ensureChannels(context)
+            return name to Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        }
+        val xiaomi = XiaomiSettings.candidates(page, pkg, appLabel())
+        val candidates: List<Pair<String, Intent>> = if (xiaomi != null) {
+            xiaomi.map { it.name to intentOf(it) }
+        } else {
+            val first: List<Pair<String, Intent>> = when (page) {
+                "appDetails" -> emptyList()
+                "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) listOf(notifications) else emptyList()
+                "ringChannel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    listOf(channel("ringChannel", AlarmScheduler.RING_CHANNEL_ID), notifications)
+                } else {
+                    emptyList()
                 }
-                add("batteryOptimization" to Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                "alarmChannel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    listOf(channel("alarmChannel", AlarmScheduler.ALARM_CHANNEL_ID), notifications)
+                } else {
+                    emptyList()
+                }
+                "fullScreenIntent" -> if (Build.VERSION.SDK_INT >= 34) {
+                    listOf("fullScreenIntent" to Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri))
+                } else {
+                    emptyList()
+                }
+                "batteryOptimization" -> buildList {
+                    // manifest 宣告了 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（階段 4 起正式版也有），可以直接跳出系統的詢問視窗
+                    if (!ignoringBatteryOptimizations() && hasPermissionGranted(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
+                        add("batteryOptimizationRequest" to Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
+                    }
+                    add("batteryOptimization" to Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+                "exactAlarm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    listOf("exactAlarm" to Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri))
+                } else {
+                    emptyList()
+                }
+                else -> {
+                    call.reject("Unknown settings page: $page", ErrorCode.INVALID_ARGUMENT)
+                    return
+                }
             }
-            "exactAlarm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                listOf("exactAlarm" to Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri))
-            } else {
-                emptyList()
-            }
-            // 小米的頁面不是公開的介面，新版系統可能改名或不讓別的 App 打開；打不開就改開 App 資訊頁
-            "xiaomiAutostart" -> listOf(
-                "xiaomiAutostart" to Intent().setComponent(
-                    ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-                ),
-            )
-            "xiaomiBattery" -> listOf(
-                "xiaomiBattery" to Intent().setComponent(
-                    ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"),
-                ).putExtra("package_name", pkg).putExtra("package_label", appLabel()),
-            )
-            else -> {
-                call.reject("Unknown settings page: $page", ErrorCode.INVALID_ARGUMENT)
-                return
-            }
+            first + appDetails
         }
         val activity = activity
-        for ((name, intent) in candidates + ("appDetails" to appDetails)) {
+        val tried = JSONArray()
+        for ((name, intent) in candidates) {
+            tried.put(name)
             try {
                 activity.startActivity(intent)
-                call.resolve(JSObject().put("opened", name))
+                call.resolve(JSObject().put("opened", name).put("candidatesTried", tried))
                 return
             } catch (e: ActivityNotFoundException) {
                 // 換下一個
             } catch (e: SecurityException) {
-                // 換下一個
+                // 換下一個（別的 App 的畫面沒開放給其他 App 打開）
             }
         }
-        call.reject("No settings page could be opened", ErrorCode.UNKNOWN)
+        call.reject("No settings page could be opened (tried ${tried.join(", ")})", ErrorCode.UNKNOWN)
     }
 
     // ---- 內部 ----
@@ -297,8 +388,20 @@ class PomodoroAlarmPlugin : Plugin() {
         result.put("alarmChannelEnabled", AlarmScheduler.channelEnabled(context, AlarmScheduler.ALARM_CHANNEL_ID))
         result.put("alarmChannelImportance", AlarmScheduler.channelImportance(context, AlarmScheduler.ALARM_CHANNEL_ID))
         result.put("countdownChannelEnabled", AlarmScheduler.channelEnabled(context, AlarmScheduler.COUNTDOWN_CHANNEL_ID))
-        result.put("canScheduleExactAlarms", AlarmScheduler.canScheduleExactAlarms(context))
+        // 測試版假裝沒有準時鬧鐘權限時也是 false（排鬧鐘的實際情形；原因看 debugForceInexact）
+        result.put("canScheduleExactAlarms", AlarmScheduler.exactAlarmsAllowed(context))
         result.put("ignoringBatteryOptimizations", ignoringBatteryOptimizations())
+        result.put("canUseFullScreenIntent", AlarmScheduler.canUseFullScreenIntent(context))
+        result.put("ringChannelEnabled", AlarmScheduler.channelEnabled(context, AlarmScheduler.RING_CHANNEL_ID))
+        AlarmScheduler.channelImportance(context, AlarmScheduler.RING_CHANNEL_ID)?.let { result.put("ringChannelImportance", it) }
+        AlarmScheduler.channelLockscreenVisibility(context, AlarmScheduler.RING_CHANNEL_ID)?.let {
+            result.put("ringChannelLockscreenVisibility", it)
+        }
+        AlarmScheduler.alarmVolume(context)?.let { (volume, max) ->
+            result.put("alarmVolume", volume)
+            result.put("alarmVolumeMax", max)
+        }
+        result.put("debugForceInexact", AlarmScheduler.debugForceInexact(context))
         return result
     }
 
@@ -316,9 +419,19 @@ class PomodoroAlarmPlugin : Plugin() {
     private fun hasPermissionGranted(permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
+    /** [XiaomiSettings.Candidate] → Intent */
+    private fun intentOf(candidate: XiaomiSettings.Candidate): Intent {
+        val intent = candidate.action?.let { Intent(it) } ?: Intent()
+        if (candidate.packageName != null && candidate.className != null) {
+            intent.component = ComponentName(candidate.packageName, candidate.className)
+        }
+        candidate.dataUri?.let { intent.data = Uri.parse(it) }
+        for ((key, value) in candidate.extras) intent.putExtra(key, value)
+        return intent
+    }
+
     private fun appLabel(): String = context.applicationInfo.loadLabel(context.packageManager).toString()
 
-    private fun optString(call: PluginCall, key: String): String? = (call.data.opt(key) as? String)?.takeIf { it.isNotEmpty() }
 
     /**
      * 停掉鈴聲（響鈴服務或備用通知）；回傳原本是不是在響。真的在響時才記到正在響的那一筆上（stoppedBy = app）：
@@ -353,11 +466,14 @@ class PomodoroAlarmPlugin : Plugin() {
         val now = System.currentTimeMillis()
         val bootCount = AlarmScheduler.bootCount(context)
         val newestExit = AlarmScheduler.recentExits(context, EXIT_RECORDS).firstOrNull()
+        // 一定要最先做：之後任何 stop()（排鬧鐘、取消、點通知打開）都會清掉留下來的響鈴狀態
+        val diedRunId = RingingService.recordIfDied(context, newestExit?.optLong("timestamp")?.takeIf { it > 0 })
         val lastSeen = store.lastSeenMs
         val previousBoot = store.lastLaunchBootCount
         val pending = AlarmScheduler.isAlarmPending(context)
 
         val launch = JSONObject().put("atMs", now).put("alarmPending", pending)
+        diedRunId?.let { launch.put("ringingDiedRunId", it) }
         bootCount?.let { launch.put("bootCount", it) }
         previousBoot?.let { launch.put("previousBootCount", it) }
         lastSeen?.let { launch.put("lastSeenMs", it) }
@@ -370,6 +486,7 @@ class PomodoroAlarmPlugin : Plugin() {
             result.stoppedAtMs?.let { launch.put("stoppedAtMs", it) }
             result.stoppedAtSource?.let { launch.put("stoppedAtSource", it.name) }
             if (result.fate == AlarmFate.Fate.LOST_FORCE_STOP) launch.put("confirmedByExitReason", result.confirmedByExitReason)
+            result.cause?.let { launch.put("lostCause", it.name) }
         }
 
         store.addLaunch(launch)
@@ -408,6 +525,8 @@ class PomodoroAlarmPlugin : Plugin() {
                 lastExit = newestExit?.let {
                     AlarmFate.Exit(it.optInt("reason"), it.optLong("timestamp"), it.optString("description").takeIf { d -> d.isNotEmpty() && d != "null" })
                 },
+                // 不準時的鬧鐘（保護鬧鐘、沒有準時權限時的響鈴鬧鐘）可能晚幾分鐘才送到；階段 0 的紀錄沒有 exact，當成準時
+                deliveryGraceMs = AlarmFate.deliveryGraceMs(active.optBoolean("exact", true), scheduledAt, active.optLong("triggerAtMs")),
             ),
         )
         when (result.fate) {
@@ -420,6 +539,7 @@ class PomodoroAlarmPlugin : Plugin() {
                     result.stoppedAtMs?.let { r.put("lostStoppedAtMs", it) }
                     result.stoppedAtSource?.let { r.put("lostStoppedAtSource", it.name) }
                     r.put("lostConfirmedByExitReason", result.confirmedByExitReason)
+                    result.cause?.let { r.put("lostCause", it.name) }
                     // 只有停止時間就是用這筆結束紀錄算的時候才記（滑掉、更早的紀錄和這次無關）
                     if (result.usedExit) newestExit?.let { r.put("lostExit", it) }
                     true

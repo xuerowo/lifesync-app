@@ -1,5 +1,7 @@
 package com.lifesync.app.alarm
 
+import org.json.JSONObject
+
 /**
  * 響鈴的規則（純函式，不碰 Android，方便在電腦上測試：RingPolicyTest）。
  * 做法見第 4 階段計畫的 P1、P2、P8、P18。
@@ -76,4 +78,37 @@ object RingPolicy {
 
     /** 自動停之後留在通知列的說明 */
     fun safetyLimitText(limitMs: Long = SAFETY_LIMIT_MS): String = "鈴聲響了 ${limitMs / 60_000} 分鐘，已自動停了"
+
+    // ---- 鈴聲停了的紀錄（一筆 run 上的 ringStoppedAtMs、ringStoppedBy） ----
+
+    /**
+     * 記下的「正在響」是響鈴服務（mode = service），這個程序裡卻沒有在響：App 的程序在響的途中被系統關掉了
+     * （記成 ringStoppedBy = process_died）。備用的鈴聲通知（mode = notification）是系統的通知，程序死了也照響，不算。
+     */
+    fun diedWhileRinging(storedMode: String?, ringingInProcess: Boolean): Boolean = storedMode == "service" && !ringingInProcess
+
+    /**
+     * 在這筆 run 上記「鈴聲停了」：只有真的響過（鬧鐘觸發，或 App 叫它補響 ringNow）、還沒記過的才記。
+     * @return 有沒有記（false = 已經記過或沒響過，不要再發事件）
+     */
+    fun recordRingStopped(run: JSONObject, atMs: Long, by: String): Boolean {
+        if (!(run.has("firedAtMs") || run.has("ringNowAtMs")) || run.has("ringStoppedAtMs")) return false
+        run.put("ringStoppedAtMs", atMs)
+        run.put("ringStoppedBy", by)
+        return true
+    }
+
+    /**
+     * App 叫這一筆補響（ringNow）：記下時間；之前記過的「鈴聲停了」（例如 process_died）搬到 earlierRingStopped*，
+     * 這次補響停的時候才記得下來、才會通知畫面。
+     */
+    fun markRingNow(run: JSONObject, atMs: Long) {
+        run.put("ringNowAtMs", atMs)
+        if (run.has("ringStoppedAtMs")) {
+            run.put("earlierRingStoppedAtMs", run.opt("ringStoppedAtMs"))
+            run.put("earlierRingStoppedBy", run.opt("ringStoppedBy") ?: JSONObject.NULL)
+            run.remove("ringStoppedAtMs")
+            run.remove("ringStoppedBy")
+        }
+    }
 }

@@ -616,6 +616,7 @@ const OPENED_PAGE_NAMES: Readonly<Record<string, string>> = {
   xiaomiAutostart: '小米的「自動啟動」頁',
   xiaomiBattery: '小米的「省電策略」頁',
   xiaomiOtherPermissions: '小米的「其他權限」頁',
+  xiaomiAppDetails: '小米設定裡 LifeSync 的「應用程式資訊」頁',
 };
 
 /**

@@ -192,6 +192,95 @@ class AlarmFateTest {
     }
 
     @Test
+    fun guardLostViaForceStop() {
+        // 心流的保護鬧鐘排在 300 分鐘後：還沒到就不見了＝強制停止（App 打開時照樣判斷得出來）
+        val guardTrigger = scheduledAt + 300 * 60_000L
+        val base = input(pendingAlive = false, lastExit = AlarmFate.Exit(10, scheduledAt + 45 * 60_000L, "[FORCE STOP] stop com.lifesync.app.test due to from pid 1"))
+        val grace = AlarmFate.deliveryGraceMs(false, scheduledAt, guardTrigger)
+        val result = AlarmFate.decide(base.copy(triggerAtMs = guardTrigger, nowMs = scheduledAt + 50 * 60_000L, deliveryGraceMs = grace))
+        assertEquals(Fate.LOST_FORCE_STOP, result.fate)
+        assertEquals(scheduledAt + 45 * 60_000L, result.stoppedAtMs)
+        assertTrue(result.confirmedByExitReason)
+        assertEquals(AlarmFate.Cause.FORCE_STOP, result.cause)
+        // 保護鬧鐘還在：照樣計時
+        assertEquals(
+            Fate.STILL_SCHEDULED,
+            AlarmFate.decide(input(pendingAlive = true).copy(triggerAtMs = guardTrigger, nowMs = scheduledAt + 50 * 60_000L)).fate,
+        )
+    }
+
+    @Test
+    fun inexactAlarmsGetALongerDeliveryGrace() {
+        // 不準時的鬧鐘晚送到是正常的：準時的一分鐘就當成沒送到；不準時的等系統的時間範圍（排定到該響的 3/4，最多 1 小時）再加 15 分鐘
+        assertEquals(AlarmFate.DELIVERY_GRACE_MS, AlarmFate.deliveryGraceMs(true, scheduledAt, triggerAt))
+        val focus = 25 * 60_000L
+        assertEquals(focus * 3 / 4 + 15 * 60_000L, AlarmFate.deliveryGraceMs(false, scheduledAt, scheduledAt + focus))
+        assertEquals(75 * 60_000L, AlarmFate.deliveryGraceMs(false, scheduledAt, scheduledAt + 300 * 60_000L))
+        // 時間不合理（該響的時間比排定早）時只留額外的 15 分鐘
+        assertEquals(15 * 60_000L, AlarmFate.deliveryGraceMs(false, scheduledAt, scheduledAt - 1))
+
+        val grace = AlarmFate.deliveryGraceMs(false, scheduledAt, triggerAt)
+        val late = input(nowMs = triggerAt + 5 * 60_000L)
+        assertEquals(Fate.NOT_DELIVERED, AlarmFate.decide(late).fate)
+        assertEquals(Fate.STILL_SCHEDULED, AlarmFate.decide(late.copy(deliveryGraceMs = grace)).fate)
+        val veryLate = input(nowMs = triggerAt + grace + 1)
+        assertEquals(Fate.NOT_DELIVERED, AlarmFate.decide(veryLate.copy(deliveryGraceMs = grace)).fate)
+    }
+
+    @Test
+    fun packageUpdateIsReportedAsUpdate() {
+        // 結束原因 16（REASON_PACKAGE_UPDATED）：App 更新時被關掉
+        val result = AlarmFate.decide(input(pendingAlive = false, lastExit = AlarmFate.Exit(16, scheduledAt + 45_000, "package updated")))
+        assertEquals(Fate.LOST_FORCE_STOP, result.fate)
+        assertEquals(AlarmFate.Cause.PACKAGE_UPDATED, result.cause)
+        assertEquals(scheduledAt + 45_000, result.stoppedAtMs)
+        assertEquals(StopTimeSource.EXIT_INFO, result.stoppedAtSource)
+        assertFalse(result.confirmedByExitReason)
+        assertTrue(result.usedExit)
+    }
+
+    @Test
+    fun unknownXiaomiDescriptionWithReason10IsAConfirmedForceStop() {
+        // 小米的說明文字和原生 Android 不同：看不懂的說明只要不是滑掉、背景關掉，就照原因代號判斷
+        val result = AlarmFate.decide(
+            input(pendingAlive = false, lastExit = AlarmFate.Exit(10, scheduledAt + 45_000, "com.miui.securitycenter: OneKeyClean")),
+        )
+        assertEquals(Fate.LOST_FORCE_STOP, result.fate)
+        assertTrue(result.confirmedByExitReason)
+        assertEquals(AlarmFate.Cause.FORCE_STOP, result.cause)
+        assertEquals(StopTimeSource.EXIT_INFO, result.stoppedAtSource)
+    }
+
+    @Test
+    fun otherExitReasonsAreUnknown() {
+        val result = AlarmFate.decide(input(pendingAlive = false, lastExit = AlarmFate.Exit(13, scheduledAt + 45_000)))
+        assertEquals(AlarmFate.Cause.UNKNOWN, result.cause)
+        assertEquals(AlarmFate.Cause.FORCE_STOP, AlarmFate.causeOf(AlarmFate.Exit(11, 0)))
+        assertEquals(AlarmFate.Cause.UNKNOWN, AlarmFate.causeOf(AlarmFate.Exit(4, 0)))
+    }
+
+    @Test
+    fun removeTaskIsExcludedFromTheCause() {
+        // 滑掉的紀錄（也是原因 10）不拿來說明原因：沒有可用的結束紀錄 → 強制停止，但沒有確認
+        val swiped = AlarmFate.decide(input(pendingAlive = false, lastExit = AlarmFate.Exit(10, scheduledAt + 45_000, "[REMOVE TASK] remove task")))
+        assertEquals(AlarmFate.Cause.FORCE_STOP, swiped.cause)
+        assertFalse(swiped.confirmedByExitReason)
+        assertFalse(swiped.usedExit)
+        // 完全沒有結束紀錄時也一樣
+        val noExit = AlarmFate.decide(input(pendingAlive = false))
+        assertEquals(AlarmFate.Cause.FORCE_STOP, noExit.cause)
+        assertEquals(AlarmFate.Cause.FORCE_STOP, AlarmFate.causeOf(null))
+    }
+
+    @Test
+    fun causeIsOnlySetForForceStop() {
+        assertNull(AlarmFate.decide(input(pendingAlive = false, bootCountNow = 8)).cause)
+        assertNull(AlarmFate.decide(input(nowMs = triggerAt + 3_600_000)).cause)
+        assertNull(AlarmFate.decide(input()).cause)
+        assertNull(AlarmFate.decide(input(fired = true)).cause)
+    }
+
+    @Test
     fun lastSeenFromBeforeSchedulingIsNotUsed() {
         val result = AlarmFate.decide(input(pendingAlive = false, lastSeenMs = scheduledAt - 10))
         assertEquals(StopTimeSource.SCHEDULED_AT, result.stoppedAtSource)

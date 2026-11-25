@@ -38,29 +38,26 @@ object AlarmEvents {
     /** 響滿 [RingPolicy.SAFETY_LIMIT_MS] 自動停 */
     const val BY_SAFETY_LIMIT = "safety_limit"
 
+    /** 響的途中 App 的程序被系統關掉（下次打開 App 時才發現；不是用戶按停） */
+    const val BY_PROCESS_DIED = "process_died"
+
     /**
-     * 鈴聲停了：記下第一次停的時間和方式（上面的 BY_*）。
+     * 鈴聲停了：記下第一次停的時間和方式（上面的 BY_*；規則見 [RingPolicy.recordRingStopped]）。
      * 已經記過就不再改（例如按了「停止鈴聲」之後，App 又呼叫一次 stopRinging）。
+     * 紀錄裡找不到這一筆（例如 ringNow 給了自己的 runId）時不記，但照樣通知畫面。
      * 一般由 [RingingService.stop] 呼叫（它同時停掉聲音、震動和通知）。
+     * @param atMs 停的時間（預設現在）
      */
-    fun ringingStopped(context: Context, runId: String?, by: String) {
+    fun ringingStopped(context: Context, runId: String?, by: String, atMs: Long = System.currentTimeMillis()) {
         if (runId.isNullOrEmpty()) return
-        val now = System.currentTimeMillis()
         var changed = false
-        AlarmStore.get(context).updateRun(runId) { run ->
-            if (!run.has("firedAtMs") || run.has("ringStoppedAtMs")) {
-                false
-            } else {
-                run.put("ringStoppedAtMs", now)
-                run.put("ringStoppedBy", by)
-                changed = true
-                true
-            }
+        val run = AlarmStore.get(context).updateRun(runId) { run ->
+            RingPolicy.recordRingStopped(run, atMs, by).also { changed = it }
         }
-        if (!changed) return
+        if (run != null && !changed) return
         val data = JSObject()
         data.put("runId", runId)
-        data.put("stoppedAtMs", now)
+        data.put("stoppedAtMs", atMs)
         data.put("by", by)
         listener?.invoke("ringingStopped", data)
     }
