@@ -4,9 +4,7 @@ import type { GallerySyncInstanceDeps } from '../src/platform/gallerySyncInstanc
 import type { GalleryLocalPort, GallerySync } from '../src/platform/galleryTypes.ts';
 import type { SyncController } from '../src/platform/desktopSync.ts';
 import { createDesktopGalleryPort } from '../src/platform/desktopGalleryPort.ts';
-import { createPhoneGalleryPort } from '../src/platform/phoneGalleryPort.ts';
 import { createDesktopFullBackup } from '../src/platform/desktopFullBackup.ts';
-import { createPhoneFullBackup } from '../src/platform/phoneFullBackup.ts';
 
 const fakeController = {} as SyncController;
 const fakePort = { platform: 'desktop' } as GalleryLocalPort;
@@ -59,10 +57,9 @@ describe('圖庫同步只有一個（gallerySyncInstance）', () => {
     error.mockRestore();
   });
 
-  it('還沒做好的平台實作都回 null（第 5 階段 WP8、WP9 才接上）', () => {
+  // 手機版的實作見 tests/phoneWiring.test.ts
+  it('電腦的實作在沒有 electronAPI（不在 Electron 裡）時回 null', () => {
     expect(createDesktopGalleryPort()).toBeNull();
-    expect(createPhoneGalleryPort()).toBeNull();
     expect(createDesktopFullBackup()).toBeNull();
-    expect(createPhoneFullBackup()).toBeNull();
   });
 });

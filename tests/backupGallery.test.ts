@@ -89,4 +89,53 @@ describe('restoreBackupGallery', () => {
     expect(progress[0]).toMatchObject({ current: 1, total: 3 });
     expect(progress[0].message).toMatch(/^正在還原圖庫：/);
   });
+
+  it('預設（overwrite true）的回傳值沒有 skippedSame、conflicts', async () => {
+    await writeSrc('a.png', 'A');
+    const result = await restoreBackupGallery(srcDir, destDir, { overwrite: true });
+    expect(result).toEqual({ found: true, total: 1, copied: 1, failed: 0, errors: [], listError: null, aborted: false });
+  });
+});
+
+describe('restoreBackupGallery overwrite: false（新同步打開時，D17）', () => {
+  it('絕不蓋掉：沒有的補上、內容相同略過、不同保留本機的並列出', async () => {
+    await writeSrc('new.png', 'NEW');
+    await writeSrc('same.png', 'SAME');
+    await writeSrc('differs.png', 'FROM-BACKUP');
+    await writeSrc('size.png', 'SAME-SIZE-1');
+    await fs.writeFile(path.join(destDir, 'same.png'), 'SAME');
+    await fs.writeFile(path.join(destDir, 'differs.png'), 'LOCAL');
+    await fs.writeFile(path.join(destDir, 'size.png'), 'SAME-SIZE-2');
+    const result = await restoreBackupGallery(srcDir, destDir, { overwrite: false });
+    expect(result).toMatchObject({ found: true, total: 4, copied: 1, failed: 0, skippedSame: 1, aborted: false });
+    expect([...(result.conflicts ?? [])].sort()).toEqual(['differs.png', 'size.png']);
+    expect(await fs.readFile(path.join(destDir, 'new.png'), 'utf-8')).toBe('NEW');
+    expect(await fs.readFile(path.join(destDir, 'differs.png'), 'utf-8')).toBe('LOCAL');
+    expect(await fs.readFile(path.join(destDir, 'size.png'), 'utf-8')).toBe('SAME-SIZE-2');
+    // 沒有留下暫存檔
+    expect((await fs.readdir(destDir)).sort()).toEqual(['differs.png', 'new.png', 'same.png', 'size.png']);
+  });
+
+  it('圖庫裡同名的是資料夾：算衝突，不動它', async () => {
+    await writeSrc('b.png', 'B');
+    await fs.mkdir(path.join(destDir, 'b.png'));
+    const result = await restoreBackupGallery(srcDir, destDir, { overwrite: false });
+    expect(result).toMatchObject({ copied: 0, failed: 0, skippedSame: 0, conflicts: ['b.png'] });
+    expect((await fs.stat(path.join(destDir, 'b.png'))).isDirectory()).toBe(true);
+  });
+
+  it('沒有 gallery 資料夾：一樣不算錯，也帶 skippedSame、conflicts', async () => {
+    const result = await restoreBackupGallery(srcDir, destDir, { overwrite: false });
+    expect(result).toEqual({
+      found: false, total: 0, copied: 0, failed: 0, errors: [], listError: null, aborted: false, skippedSame: 0, conflicts: [],
+    });
+  });
+
+  it('取消時停在下一張之前', async () => {
+    await writeSrc('a.png', 'A');
+    await writeSrc('b.png', 'B');
+    let calls = 0;
+    const result = await restoreBackupGallery(srcDir, destDir, { overwrite: false, shouldAbort: () => calls++ >= 1 });
+    expect(result).toMatchObject({ aborted: true, total: 2, copied: 1 });
+  });
 });

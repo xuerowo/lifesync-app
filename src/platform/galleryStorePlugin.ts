@@ -130,7 +130,7 @@ export interface LifeSyncGalleryPlugin {
   addListener(eventName: 'importProgress', listener: (event: { done: number; total: number }) => void): Promise<PluginListenerHandle>;
 }
 
-/** 只在 Android App 裡能用；電腦版和瀏覽器呼叫會失敗（沒有網頁版實作）。WP9 才在 MainActivity.java 登記。 */
+/** 只在 Android App 裡能用（MainActivity.java 登記）；電腦版和瀏覽器呼叫會失敗（沒有網頁版實作） */
 export const LifeSyncGallery = registerPlugin<LifeSyncGalleryPlugin>('LifeSyncGallery');
 
 const GALLERY_STORE_ERROR_CODES: ReadonlySet<string> = new Set<GalleryStoreErrorCode>([

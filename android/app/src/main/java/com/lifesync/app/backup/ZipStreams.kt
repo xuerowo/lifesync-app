@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.Deflater
 
 /**
- * 外掛回給畫面的錯誤代號（畫面用 error.code 判斷）。前九個和 src/platform/fullBackupTypes.ts 的 FullBackupErrorCode 相同，
- * 後三個只有外掛會用（src/platform/backupZipPlugin.ts 的 BackupZipErrorCode）。
+ * 外掛回給畫面的錯誤代號（畫面用 error.code 判斷）。全部都在 src/platform/fullBackupTypes.ts 的 FullBackupErrorCode 裡
+ * （BUSY、NOT_OPEN 是手機接線時加進去的）；INVALID_ARGUMENT 在 src/platform/phoneFullBackup.ts 會換成 UNKNOWN。
  */
 object BackupErrorCode {
     /** 用戶取消（選檔時按返回、或做到一半按取消） */

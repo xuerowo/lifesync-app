@@ -14,6 +14,7 @@
 // - App 進背景（'pause'）接到控制器的「關窗前同步」：存好、同步（最多等 3.5 秒，之後在背景繼續跑完），App 不會被關掉
 //
 // createPhoneSync() 絕不丟錯：建不起來時回 null（手機照第 0 階段的方式讀檔、存檔），原因記在 getPhoneSyncStartupError()。
+// 它同時（不管控制器建不建得起來）接上畫面顯示本機圖庫圖片的來源（phoneGalleryPort.ts 的 connectPhoneGallerySource）。
 //
 // 另外給設定頁（WP10，src/components/Settings/PhoneCloudSettings.tsx）用的 phoneCloud：看目前是測試版還是正式版、
 // 讀測試版內建的設定和用戶填的設定（都不含密碼）、存設定後重新連線並同步、測試連線。
@@ -136,6 +137,11 @@ export const getPhoneSyncStartupError = (): string | null => startupError;
  * 和畫面共用同一個手機存檔層（同一個佇列）、同一個身分檔。絕不丟錯：建不起來時回 null，原因見 getPhoneSyncStartupError()
  */
 export async function createPhoneSync(): Promise<SyncController | null> {
+  // 畫面顯示本機圖庫的圖（第 5 階段 D12）：和控制器建不建得起來無關，一開機就接上。
+  // 動態載入，電腦版和瀏覽器不會載入 phoneGalleryPort.ts
+  void import('./phoneGalleryPort.ts')
+    .then((m) => m.connectPhoneGallerySource())
+    .catch((e: unknown) => console.error('[phoneSync] 接不上手機圖庫的顯示:', messageOf(e)));
   try {
     const [storage, identity] = await Promise.all([getPhoneStorage(), getPhoneIdentityStore()]);
     const controller = createPhoneSyncController({

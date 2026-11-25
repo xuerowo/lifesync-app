@@ -1,15 +1,20 @@
-// 「鬧鐘小測試」：只在 Android 測試版的設定頁最下面出現（SettingsView 用 isTestBuild 判斷）。
-// 讓用戶在自己的手機（小米 HyperOS）上確認：關螢幕、滑掉 App、按「清除全部」之後，專注計時的鈴聲還會不會準時響。
+// 「鬧鐘紀錄與小測試」：只在 Android 測試版的設定頁最下面出現（SettingsView 用 isTestBuild 判斷，正式版永遠不顯示）。
+// 讓用戶在自己的手機（小米 HyperOS）上確認：關螢幕、滑掉 App、按「清除全部」之後，專注計時的鈴聲還會不會準時響；
+// 也列出真正的專注計時、鬧鐘設定時試響的紀錄，和鬧鐘設定時的回答，方便回報。
 // 鬧鐘、通知、紀錄都在原生外掛（src/platform/pomodoroAlarmPlugin.ts），這裡只負責顯示和按鈕；文字和判斷在 src/platform/alarmTest.ts。
-// 和真正的專注計時無關，不會動到它的狀態。
+// 手機同時只能排一個鬧鐘：專注計時在進行時不能開始測試（不然會把專注計時的鬧鐘換掉），也不提供取消專注計時鬧鐘的按鈕。
 import React, { useCallback, useEffect, useState } from 'react';
 import { App } from '@capacitor/app';
 import { AlarmClock, BellOff, BellRing, CheckCircle2, AlertTriangle, Trash2, Settings2, Play, X, RefreshCw } from 'lucide-react';
 import { PomodoroAlarm } from '../../platform/pomodoroAlarmPlugin.ts';
 import type { AlarmSettingsPage, PomodoroAlarmState, PomodoroAlarmStatus } from '../../platform/pomodoroAlarmPlugin.ts';
 import {
-  ALARM_TEST_DELAYS_MINUTES, ALARM_TEST_KINDS, buildLog, formatClock, formatRemaining, kindInfo, notificationPermissionView,
+  ALARM_TEST_DELAYS_MINUTES, ALARM_TEST_KINDS, POMODORO_BUSY_TEXT, buildLog, describeAlarmSetupRecord, formatClock,
+  formatRemaining, kindInfo, notificationPermissionView, pomodoroUsesAlarm, ringChannelView, runSourceOf, runTitleOf,
 } from '../../platform/alarmTest.ts';
+import { loadPomodoroState } from '../../domain/pomodoroClock.ts';
+import { loadAlarmSetupRecord } from '../../domain/alarmSetup.ts';
+import type { AlarmSetupRecord } from '../../domain/alarmSetup.ts';
 import type { AlarmTestKind } from '../../platform/alarmTest.ts';
 
 // 手機上（768 以下）卡片留白小一點，「幾分鐘後響」四個按鈕比較不擠
@@ -27,9 +32,30 @@ const StatusLine: React.FC<{ ok: boolean; label: string; value: string }> = ({ o
   </div>
 );
 
+/** 專注計時存在這支手機上的狀態（Pomodoro 畫面寫的）；只讀不寫，讀不到當成待機 */
+const readPomodoroLocal = (): { status: string; showSummary: boolean; showSettlement: boolean } => {
+  try {
+    const loaded = loadPomodoroState(window.localStorage, Date.now(), { closeRule: 'native' });
+    return { status: loaded.status, showSummary: loaded.showSummary, showSettlement: loaded.showSettlement };
+  } catch {
+    return { status: 'idle', showSummary: false, showSettlement: false };
+  }
+};
+
+/** 鬧鐘設定記下的回答（lifesyncAlarmSetup）；讀不到是 null */
+const readSetupRecord = (): AlarmSetupRecord | null => {
+  try {
+    return loadAlarmSetupRecord(window.localStorage);
+  } catch {
+    return null;
+  }
+};
+
 const AlarmTestPanel: React.FC = () => {
   const [status, setStatus] = useState<PomodoroAlarmStatus | null>(null);
   const [state, setState] = useState<PomodoroAlarmState | null>(null);
+  const [pomodoroLocal, setPomodoroLocal] = useState(readPomodoroLocal);
+  const [setupRecord, setSetupRecord] = useState(readSetupRecord);
   const [kind, setKind] = useState<AlarmTestKind>('screenOff');
   const [delayMinutes, setDelayMinutes] = useState(1);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -38,6 +64,8 @@ const AlarmTestPanel: React.FC = () => {
   const [confirmClear, setConfirmClear] = useState(false);
 
   const refresh = useCallback(async () => {
+    setPomodoroLocal(readPomodoroLocal());
+    setSetupRecord(readSetupRecord());
     try {
       const [nextStatus, nextState] = await Promise.all([PomodoroAlarm.getStatus(), PomodoroAlarm.getState()]);
       setStatus(nextStatus);
@@ -95,6 +123,12 @@ const AlarmTestPanel: React.FC = () => {
   });
 
   const startTest = () => run(async () => {
+    // 按下去的這一刻再確認一次：專注計時剛開始的話，排測試會把它的鬧鐘換掉
+    const latest = await PomodoroAlarm.getState();
+    if (pomodoroUsesAlarm({ ...readPomodoroLocal(), activeKind: latest.active?.kind })) {
+      setMessage(POMODORO_BUSY_TEXT);
+      return;
+    }
     if (status && status.notificationPermission !== 'granted' && status.notificationPermission !== 'denied') {
       await PomodoroAlarm.requestNotificationPermission();
     }
@@ -119,6 +153,11 @@ const AlarmTestPanel: React.FC = () => {
     await PomodoroAlarm.stopRinging();
   });
 
+  // 測試版專用：假裝沒有準時鬧鐘權限（之後排的鬧鐘都不準時），用來試沒有權限時會怎樣
+  const toggleForceInexact = () => run(async () => {
+    await PomodoroAlarm.setDebug({ forceInexact: !status?.debugForceInexact });
+  });
+
   const clearLog = () => {
     if (!confirmClear) {
       setConfirmClear(true);
@@ -132,13 +171,17 @@ const AlarmTestPanel: React.FC = () => {
 
   const active = state?.active;
   const activeKind = kindInfo(active?.kind);
+  const activeSource = runSourceOf(active?.kind);
   const log = state ? buildLog(state.runs, state.launches, nowMs) : [];
   const selectedKind = kindInfo(kind);
+  const pomodoroBusy = pomodoroUsesAlarm({ ...pomodoroLocal, activeKind: active?.kind });
+  const ringChannel = status ? ringChannelView(status) : null;
 
   return (
     <div className="space-y-4 text-left text-sky-950">
       <p className={note}>
-        確認專注計時的鈴聲，在關螢幕、滑掉 App、按「清除全部」之後還會不會準時響。每次選一種試法，試完看下面的紀錄。只有測試版有這個畫面。
+        這裡記下手機上每一次鬧鐘的結果：專注計時、鬧鐘設定時的試響，還有在這裡做的小測試。
+        小測試用來確認鈴聲在關螢幕、滑掉 App、按「清除全部」之後還會不會準時響：每次選一種試法，試完看下面的紀錄。只有測試版有這個畫面。
       </p>
 
       {/* 權限 */}
@@ -147,19 +190,27 @@ const AlarmTestPanel: React.FC = () => {
         {status ? (
           <>
             <StatusLine ok={permission!.ok} label="通知" value={permission!.text} />
-            <p className={note}>倒數和時間到的鈴聲都是用「通知」顯示的，沒有允許就聽不到鈴聲。</p>
+            <p className={note}>沒有允許通知，時間到通常還是會響，但看不到倒數，也看不到「停止鈴聲」的按鈕，要打開 LifeSync 才能停。</p>
             {!permission!.ok && (
               <button className={button} disabled={busy} onClick={askNotificationPermission}>
                 {status.notificationPermission === 'denied' || status.notificationPermission === 'granted' ? '到設定裡打開' : '允許通知'}
               </button>
             )}
-            {status.notificationsEnabled && !status.alarmChannelEnabled && (
+            {status.notificationsEnabled && ringChannel && (
               <>
-                <StatusLine ok={false} label="鈴聲" value="「專注計時鈴聲」這類通知被關掉了" />
-                <button className={button} disabled={busy} onClick={() => openSettings('alarmChannel')}>打開鈴聲的設定</button>
+                <StatusLine ok={ringChannel.ok} label="時間到的通知" value={ringChannel.text} />
+                {!ringChannel.ok && (
+                  <>
+                    <p className={note}>鈴聲不靠這項通知，但要設成會跳出來，螢幕關著時才會亮起來、顯示「停止鈴聲」。</p>
+                    <button className={button} disabled={busy} onClick={() => openSettings('ringChannel')}>打開這項通知的設定</button>
+                  </>
+                )}
               </>
             )}
-            {!status.canScheduleExactAlarms && (
+            {status.debugForceInexact && (
+              <StatusLine ok={false} label="準時鬧鐘" value="現在假裝沒有（下面「測試用的開關」打開了）" />
+            )}
+            {!status.canScheduleExactAlarms && !status.debugForceInexact && (
               <>
                 <StatusLine ok={false} label="準時鬧鐘" value="沒有允許，鬧鐘可能不準時" />
                 <button className={button} disabled={busy} onClick={() => openSettings('exactAlarm')}>到設定裡允許</button>
@@ -194,7 +245,24 @@ const AlarmTestPanel: React.FC = () => {
       {/* 開始測試 */}
       <div className={card}>
         <h4 className={sectionTitle}>開始一次測試</h4>
-        {active ? (
+        {active && activeSource === 'pomodoro' ? (
+          // 專注計時排的鬧鐘：只顯示，不給取消（取消會讓專注計時時間到不響）
+          <>
+            <div className="flex items-center gap-2 text-sky-900">
+              <AlarmClock className="w-6 h-6 text-sky-500 shrink-0" />
+              <div>
+                <div className="font-black text-lg">
+                  {active.mode === 'guard' ? '心流的保護鬧鐘排著（不會響）' : `${formatClock(active.triggerAtMs)} 會響`}
+                </div>
+                <div className="text-sm">
+                  {runTitleOf(active.kind)}
+                  {active.mode !== 'guard' && active.triggerAtMs > nowMs ? `，還有 ${formatRemaining(active.triggerAtMs - nowMs)}` : ''}
+                </div>
+              </div>
+            </div>
+            <p className={note}>{POMODORO_BUSY_TEXT}</p>
+          </>
+        ) : active ? (
           <>
             <div className="flex items-center gap-2 text-sky-900">
               <AlarmClock className="w-6 h-6 text-sky-500 shrink-0" />
@@ -202,7 +270,7 @@ const AlarmTestPanel: React.FC = () => {
                 <div className="font-black text-lg">{formatClock(active.triggerAtMs)} 會響</div>
                 <div className="text-sm">
                   {active.triggerAtMs > nowMs ? `還有 ${formatRemaining(active.triggerAtMs - nowMs)}` : '時間到了，正在等鈴聲（過一分鐘還沒響，下面的紀錄會寫出來）'}
-                  {activeKind ? `（測試「${activeKind.label}」）` : ''}
+                  {activeSource !== 'other' ? `（${runTitleOf(active.kind)}）` : ''}
                 </div>
               </div>
             </div>
@@ -213,7 +281,9 @@ const AlarmTestPanel: React.FC = () => {
             )}
             <p className={note}>時間到了沒響？等 1 分鐘後打開 LifeSync，回到這一頁，紀錄會寫出鬧鐘是不是被系統取消了。</p>
             <p className={note}>響的時候也請留意：鈴聲會不會一直響到你按「停止鈴聲」？把通知列拉下來時，鈴聲有沒有自己停掉？可以記下來，回報給開發者。</p>
-            <button className={button} disabled={busy} onClick={cancelTest}><X className="w-4 h-4" /> 取消這次測試</button>
+            <button className={button} disabled={busy} onClick={cancelTest}>
+              <X className="w-4 h-4" /> {activeSource === 'setup' ? '取消這次試響' : '取消這次測試'}
+            </button>
           </>
         ) : (
           <>
@@ -252,20 +322,43 @@ const AlarmTestPanel: React.FC = () => {
             )}
             <button
               className="w-full px-4 py-4 rounded-2xl bg-sky-500 text-white font-black text-base flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 active:scale-95 transition-transform"
-              disabled={busy || !status}
+              disabled={busy || !status || pomodoroBusy}
               onClick={startTest}
             >
               <Play className="w-5 h-5" /> 開始測試
             </button>
+            {pomodoroBusy && <p className={note}>{POMODORO_BUSY_TEXT}</p>}
           </>
         )}
         {message && <p className="text-sm font-bold text-rose-600">{message}</p>}
       </div>
 
+      {/* 測試用的開關（只有測試版有這整個畫面；正式版的外掛也會拒絕） */}
+      {status && (
+        <div className={card}>
+          <h4 className={sectionTitle}>測試用的開關</h4>
+          <button
+            role="switch"
+            aria-checked={status.debugForceInexact}
+            className="w-full px-4 py-3 rounded-2xl bg-white border-2 border-sky-400 text-sky-700 font-bold text-sm text-left flex items-center justify-between gap-2 disabled:opacity-50 active:scale-95 transition-transform"
+            disabled={busy}
+            onClick={toggleForceInexact}
+          >
+            <span>假裝沒有準時鬧鐘權限（測試用）</span>
+            <span className={`shrink-0 px-2 py-0.5 rounded-full text-xs ${status.debugForceInexact ? 'bg-amber-400 text-white' : 'bg-sky-100 text-sky-700'}`}>
+              {status.debugForceInexact ? '開' : '關'}
+            </span>
+          </button>
+          <p className={note}>
+            打開後，之後排的鬧鐘（小測試和專注計時都是）會改用不準時的鬧鐘，用來試「手機沒給準時鬧鐘權限」時會怎樣：時間到可能晚很久才響。已經排好的不會變。試完記得關掉。
+          </p>
+        </div>
+      )}
+
       {/* 紀錄 */}
       <div className={card}>
         <div className="flex items-center justify-between gap-2">
-          <h4 className={sectionTitle}>測試紀錄</h4>
+          <h4 className={sectionTitle}>鬧鐘紀錄</h4>
           <button className="p-2 rounded-xl text-sky-500" onClick={() => void refresh()} aria-label="重新整理">
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -279,17 +372,18 @@ const AlarmTestPanel: React.FC = () => {
                 {(entry.run.outcome === 'late' || entry.run.outcome === 'silent' || entry.run.outcome === 'missed' || entry.run.outcome === 'overdue')
                   && <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />}
                 {(entry.run.outcome === 'waiting' || entry.run.outcome === 'cancelled') && <AlarmClock className="w-4 h-4 text-sky-400 shrink-0" />}
-                測試「{entry.run.kindLabel}」
+                {entry.run.title}
               </div>
               <div className={`text-sm mt-1 ${entry.run.outcome === 'missed' || entry.run.outcome === 'late' || entry.run.outcome === 'silent' || entry.run.outcome === 'overdue' ? 'text-rose-600 font-bold' : 'text-sky-900'}`}>
                 {entry.run.headline}
               </div>
-              {entry.run.details.map(d => <div key={d} className="text-xs text-sky-700 mt-0.5">{d}</div>)}
+              {/* 系統的原文是一長串英文，要能換行，手機上才不會撐出橫向捲動 */}
+              {entry.run.details.map(d => <div key={d} className="text-xs text-sky-700 mt-0.5 break-words">{d}</div>)}
             </li>
           ) : (
             <li key={`launch-${entry.atMs}`} className={`rounded-2xl p-3 border ${entry.launch.warning ? 'bg-amber-50 border-amber-200' : 'bg-sky-50/60 border-sky-100'}`}>
               <div className="text-xs font-bold text-sky-800">{entry.launch.headline}</div>
-              {entry.launch.details.map(d => <div key={d} className="text-xs text-sky-700 mt-0.5">{d}</div>)}
+              {entry.launch.details.map(d => <div key={d} className="text-xs text-sky-700 mt-0.5 break-words">{d}</div>)}
             </li>
           ))}
         </ul>
@@ -328,6 +422,15 @@ const AlarmTestPanel: React.FC = () => {
         <button className={`${button} w-full`} disabled={busy} onClick={() => openSettings('appDetails')}>
           打開 LifeSync 的應用程式資訊
         </button>
+        {/* 專注計時第一次開始時的「鬧鐘設定」記下的回答（存在 lifesyncAlarmSetup），回報問題時一起截圖 */}
+        {setupRecord && (
+          <div className="space-y-1 pt-1">
+            <div className="text-sm font-bold text-sky-900">鬧鐘設定時的回答</div>
+            {describeAlarmSetupRecord(setupRecord, nowMs).map(line => (
+              <div key={line} className="text-xs text-sky-700 break-words">{line}</div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

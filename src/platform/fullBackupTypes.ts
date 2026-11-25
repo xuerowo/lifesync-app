@@ -34,6 +34,10 @@ export type FullBackupErrorCode =
   | 'NO_SPACE'
   /** 讀寫失敗 */
   | 'FILE_ERROR'
+  /** 已經有一件匯出／讀取／解圖庫在做（手機的 LifeSyncBackup 一次只做一件） */
+  | 'BUSY'
+  /** openZip 給的 token 已經不能用（App 被系統關掉重開、或已經 discard）：請用戶重新選一次備份檔 */
+  | 'NOT_OPEN'
   | 'UNKNOWN';
 
 export interface FullBackupFailure {
@@ -61,6 +65,8 @@ export type FullBackupExportResult =
       totalBytes: number;
       /** 資料用到、但沒放進去的圖片張數（manifest 的 missingReferencedImages） */
       missingReferencedImages: number;
+      /** 圖庫裡有、但沒放進去的檔案（名稱不安全、結尾是點或空白、超過 256 MB）；平台沒回報時不給 */
+      skippedImages?: number;
     }
   | FullBackupFailure;
 
