@@ -14,6 +14,7 @@ import { AppDataContext } from './useAppData.ts';
 import { canRestoreLatestBackup, fetchAppData, messageOf, persistData, restoreLatestBackupOnPlatform, toLoadResult } from '../platform/appData.ts';
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import { getDesktopSync } from '../platform/desktopSync.ts';
+import { subscribeCloudProgress } from '../platform/cloudProgress.ts';
 import { getGallerySync } from '../platform/gallerySyncInstance.ts';
 import { oldBackupWholeRestoreConfirm } from '../domain/newSyncText.ts';
 import { detectPlatform } from '../platform/detect.ts';
@@ -43,17 +44,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<CloudProgress | null>(null); // { current, total, message }
 
-  // 監聽全局同步進度
-  useEffect(() => {
-    if (!window.electronAPI?.onCloudProgress) return;
-    const unsubscribe = window.electronAPI.onCloudProgress((progress) => {
-      setSyncProgress(progress);
-      setIsSyncing(true);
-    });
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-    };
-  }, []);
+  // 監聽全局同步進度：只更新進度文字，「處理中」由發起的程式自己開關（原因見 cloudProgress.ts）
+  useEffect(() => subscribeCloudProgress(window.electronAPI, setSyncProgress), []);
 
   // 通知自動關閉處理
   useEffect(() => {
