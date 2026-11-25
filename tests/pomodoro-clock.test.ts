@@ -13,6 +13,7 @@ import { calculatePomodoroStats, pomodoroWorkSeconds } from '../src/utils/index.
 import { focusTicketsFor, nextBreakInfo, shouldHandleTimeout } from '../src/domain/pomodoro.ts'
 import type { PomodoroStatus } from '../src/domain/pomodoro.ts'
 import type { PomodoroEvent, PomodoroEventType } from '../src/types/data.ts'
+import { pomodoroStorageCases, storageOf } from './pomodoroStorageCases.ts'
 
 const BASE = Date.UTC(2026, 10, 20, 9, 0, 0)
 const MIN = 60 * 1000
@@ -407,5 +408,15 @@ describe('loadPomodoroState：升級前存的這一輪任務換成新的維度�
     const tasks = [{ id: 'a', title: 'A', indicatorId: 'learning' }, { id: 'b', indicatorId: 'health' }]
     const s = loadPomodoroState(fakeStorage({ pomodoroSessionTasks: JSON.stringify(tasks) }), 0)
     expect(s.sessionTasks).toEqual([{ id: 'a', title: 'A', indicatorId: 'growth' }, { id: 'b', indicatorId: 'health' }])
+  })
+})
+
+describe('loadPomodoroState：電腦版的結果和改寫前錄下來的一模一樣', () => {
+  // 改寫 loadPomodoroState（加上 closeRule 選項、把補暫停的程式移到 applyAppStopPause）之前，
+  // 先用這 400 筆亂數產生的存檔錄下結果；之後不管怎麼改，電腦版的結果都要和錄下來的一樣
+  it('400 筆存檔（含壞掉的值、舊版欄位、關閉很久、重新整理）', async () => {
+    const outputs = pomodoroStorageCases(400).map(({ values, nowMs }) => loadPomodoroState(storageOf(values), nowMs))
+    // 一行一筆，改壞時看得出是哪幾筆不一樣
+    await expect(outputs.map(o => JSON.stringify(o)).join('\n') + '\n').toMatchFileSnapshot('./__snapshots__/loadPomodoroState-lastTick.jsonl')
   })
 })
