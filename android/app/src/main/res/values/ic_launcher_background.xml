@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 由 scripts/make-android-icons.ps1 產生，不要手改。
+     正式版的圖示背景色和開啟畫面底色：取原圖白色圖塊本身的顏色，和前景淡出的邊接起來看不出接縫。 -->
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="ic_launcher_background">#ECF2F3</color>
 </resources>

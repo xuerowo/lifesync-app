@@ -6,8 +6,17 @@
 //
 // phoneSync.ts 只用動態載入（只有手機會走到這裡；電腦版絕不能載入它，tests/desktopSync.test.ts）。
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CloudCog, KeyRound } from 'lucide-react';
+import { AlertTriangle, ChevronDown, CloudCog, ExternalLink, HelpCircle, KeyRound } from 'lucide-react';
 import { INSECURE_URL_WARNING, isInsecureWebdavUrl } from '../../domain/masterPassword.ts';
+import {
+  APP_PASSWORD_HELP_INTRO,
+  APP_PASSWORD_HELP_SAME_AS_DESKTOP,
+  APP_PASSWORD_HELP_SEPARATE,
+  APP_PASSWORD_HELP_STEPS,
+  APP_PASSWORD_HELP_TITLE,
+  KOOFR_WEBSITE_LINK_TEXT,
+  KOOFR_WEBSITE_URL,
+} from '../../domain/phoneCloudHelpText.ts';
 import {
   PHONE_CLOUD_SETTINGS_HEADING,
   PHONE_MASTER_HINT,
@@ -63,6 +72,48 @@ export interface PhoneCloudSettingsViewProps {
   onTest: () => void;
   onSave: () => void;
 }
+
+/**
+ * 「怎麼建立應用程式密碼？」：點了才展開的說明（S13）。按鈕和連結都至少 44 px 高，手機上的字至少 12 px。
+ * 展開與否只是畫面狀態，不存。
+ */
+export const AppPasswordHelp = ({ defaultOpen = false }: { defaultOpen?: boolean }) => {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="mt-2 rounded-2xl border border-sky-100 bg-sky-50/60">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="phone-app-password-help"
+        onClick={() => setOpen((v) => !v)}
+        className="w-full min-h-[44px] px-3 py-2 flex items-center gap-2 text-left text-xs md:text-sm font-black text-sky-700"
+      >
+        <HelpCircle className="w-4 h-4 shrink-0 text-sky-500" />
+        <span className="flex-1">{APP_PASSWORD_HELP_TITLE}</span>
+        <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div id="phone-app-password-help" className="px-3 pb-3 space-y-2 text-xs md:text-sm font-bold text-sky-800 leading-relaxed">
+          <p>{APP_PASSWORD_HELP_INTRO}</p>
+          <ol className="list-decimal pl-5 space-y-1">
+            {APP_PASSWORD_HELP_STEPS.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p>{APP_PASSWORD_HELP_SEPARATE}</p>
+          <p>{APP_PASSWORD_HELP_SAME_AS_DESKTOP}</p>
+          <a
+            href={KOOFR_WEBSITE_URL}
+            target="_blank"
+            className="min-h-[44px] px-4 inline-flex items-center gap-2 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 font-black hover:bg-sky-50 transition-colors"
+          >
+            {KOOFR_WEBSITE_LINK_TEXT} <ExternalLink className="w-4 h-4 shrink-0" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const MessageBox = ({ message }: { message: PhoneCloudMessage | null }) =>
   message ? (
@@ -215,6 +266,7 @@ export const PhoneCloudSettingsView = ({
             {...plainInputProps}
           />
           <p className={hintClass}>{PHONE_PASSWORD_HINT}</p>
+          <AppPasswordHelp />
         </div>
         <div>
           <label htmlFor="phone-cloud-master" className={labelClass}>

@@ -391,6 +391,49 @@ describe('手機版', () => {
     expect(sync.ensureLocal).not.toHaveBeenCalled();
   });
 
+  // 字體放大（1.3 倍）時，48 px 的縮圖裡整句話擠成一行兩個字（第 3 階段計畫修訂 E9 ②）
+  it("tinyPlaceholder 'always'（抽卡紀錄的縮圖）：只顯示圖示，整句話在 title 和 aria-label", async () => {
+    phone(new Set(), fakeSync(() => ({ ok: true, name: 'x' })));
+    const m = mount(<IpcImage src={'C:\\Users\\me\\Pictures\\a.png'} className={CLS} tinyPlaceholder="always" />);
+    await flush();
+    const html = m.html();
+    expect(html).toMatch(/^<div role="img" title="這張圖片只在電腦上" aria-label="這張圖片只在電腦上" class="bg-slate-100 [^"]*"><svg [^>]*class="lucide lucide-monitor w-5 h-5 shrink-0"[^>]*aria-hidden="true">/);
+    // 畫面上看得到的字只有圖示（沒有文字）
+    expect(html.replace(/<[^>]*>/g, '')).toBe('');
+  });
+
+  it("tinyPlaceholder 'narrow'（卡池預覽）：窄畫面顯示圖示、寬畫面照舊整句；「點一下下載」照樣按得下去", async () => {
+    const files = new Set<string>();
+    const sync = fakeSync((name, mode) => {
+      if (mode === 'unmetered') return fail('metered');
+      files.add(name);
+      return { ok: true, name };
+    });
+    phone(files, sync);
+    const m = mount(<><IpcImage src={'C:\\a.png'} className="x" tinyPlaceholder="narrow" /><IpcImage src={REF} className="grid" autoDownload="unmetered" tinyPlaceholder="narrow" /></>);
+    await flush();
+    const html = m.html();
+    expect(html).toContain('<div role="img" title="這張圖片只在電腦上" aria-label="這張圖片只在電腦上"');
+    expect(html).toMatch(/lucide-monitor w-5 h-5 shrink-0 md:hidden/);
+    expect(html).toContain('<span class="max-md:hidden">這張圖片只在電腦上</span>');
+    expect(html).toContain('<button type="button" title="點一下下載" aria-label="點一下下載"');
+    expect(html).toMatch(/lucide-download w-5 h-5 shrink-0 md:hidden/);
+    expect(html).toContain('<span class="max-md:hidden">點一下下載</span>');
+    click(findElement(m.container, (el) => el.localName === 'button')!);
+    await flush();
+    expect(sync.ensureLocal).toHaveBeenLastCalledWith('cat.png', { autoDownload: 'always' });
+  });
+
+  it('沒有 tinyPlaceholder：和原本一樣是整句話；「載入失敗」在小格子也照舊', async () => {
+    phone(new Set(), null);
+    const m = mount(<><IpcImage src={'C:\\a.png'} className="x" /><IpcImage src={REF} className={CLS} tinyPlaceholder="always" /></>);
+    await flush();
+    expect(m.html()).toBe(
+      '<div class="bg-slate-100 flex items-center justify-center text-center p-1 leading-tight break-words text-slate-400 text-[10px] font-bold x">這張圖片只在電腦上</div>' +
+        FAILED_HTML(CLS),
+    );
+  });
+
   it("autoDownload 'unmetered'：用行動數據時「點一下下載」，點了才下載", async () => {
     const files = new Set<string>();
     const sync = fakeSync((name, mode) => {

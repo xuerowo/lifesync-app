@@ -11,6 +11,21 @@ const noElectronEnv = process.env.LIFESYNC_NO_ELECTRON === '1'
 const ANDROID_MODE = 'android'
 const ANDROID_OUT_DIR = 'dist-android'
 
+// 手機畫面給測試版還是正式版（第 6 階段計畫 S12）。兩個 App 共用同一份 dist-android，所以要在建置時決定：
+// - 沒設定或 'dev'（npm run build:android、npm run android:apk）：測試版，包含「鬧鐘紀錄與小測試」
+// - 'prod'（npm run android:release 會自動設）：正式版，不包含那個畫面（連檔案都不產生）
+// 要自己做正式版的 debug 版來檢查時：PowerShell 先 $env:LIFESYNC_ANDROID_CHANNEL='prod'，再 npm run build:android
+const ANDROID_CHANNEL_ENV = 'LIFESYNC_ANDROID_CHANNEL'
+
+/** 這次建置要不要包含「鬧鐘紀錄與小測試」：只有手機測試版要 */
+export function includesAlarmTestPanel(mode: string, env: NodeJS.ProcessEnv): boolean {
+  const channel = env[ANDROID_CHANNEL_ENV]
+  if (channel !== undefined && channel !== '' && channel !== 'dev' && channel !== 'prod') {
+    throw new Error(`${ANDROID_CHANNEL_ENV} 只能是 dev 或 prod，現在是：${channel}`)
+  }
+  return mode === ANDROID_MODE && channel !== 'prod'
+}
+
 // 內容安全政策（CSP）：規定頁面只能載入程式自己的東西，不能連到外部網站。
 // 只在打包（vite build）時加入；開發模式的 Vite 熱更新需要內嵌腳本，加了會壞。
 // - style-src 要允許 'unsafe-inline'：App.tsx、MultiRewardReveal.tsx 有 <style> 標籤，framer-motion 也會動態插入 <style>
@@ -52,6 +67,11 @@ export default defineConfig(({ mode }) => {
   return {
     // 打包版用 file:// 載入 dist/index.html，資源必須用相對路徑
     base: './',
+    // 只換這一個名稱，程式裡讀 import.meta.env.LIFESYNC_ALARM_TEST_PANEL 的地方建置後變成固定的 'true' 或 'false'
+    //（src/platform/buildInfo.ts 的 ALARM_TEST_PANEL_IN_BUILD）
+    define: {
+      'import.meta.env.LIFESYNC_ALARM_TEST_PANEL': JSON.stringify(String(includesAlarmTestPanel(mode, process.env))),
+    },
     ...(isAndroid ? { build: { outDir: ANDROID_OUT_DIR } } : {}),
     plugins: [
       react(),

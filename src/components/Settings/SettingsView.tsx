@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
-import { isTestBuild } from '../../platform/buildInfo.ts';
+import { ALARM_TEST_PANEL_IN_BUILD, isTestBuild } from '../../platform/buildInfo.ts';
 import { detectPlatform } from '../../platform/detect.ts';
 import { encryptData, decryptData } from '../../utils/crypto.ts';
 import { mergeIncomingData, toOutgoingData, isImportableData } from '../../shared/cloudSecrets.ts';
@@ -41,8 +41,9 @@ const errMessage = (err: unknown): string | undefined => (err as { message?: str
 const COMPUTER_GALLERY_NOTE =
   '上傳只補傳雲端還沒有的圖片，下載只補這台電腦還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
 
-// 「鬧鐘紀錄與小測試」只有 Android 測試版用得到，要打開時才載入
-const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
+// 「鬧鐘紀錄與小測試」只有 Android 測試版用得到，要打開時才載入。
+// 正式版、電腦版建置時 ALARM_TEST_PANEL_IN_BUILD 是固定的 false：這裡是 null，打包時不會產生那個畫面的檔案（S12）
+const AlarmTestPanel = ALARM_TEST_PANEL_IN_BUILD ? lazy(() => import('../AlarmTest/AlarmTestPanel.tsx')) : null;
 
 const SettingsView = () => {
   const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered, newSync, newSyncStatus, flushPendingSave } = useAppData();
@@ -881,7 +882,7 @@ const SettingsView = () => {
       {newBackup && <GalleryCard platform={onPhone ? 'phone' : 'desktop'} disabled={isSyncing} />}
 
       {/* 鬧鐘紀錄與小測試（只有 Android 測試版有，正式版永遠不顯示） */}
-      {testBuild && (
+      {AlarmTestPanel && testBuild && (
         <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">

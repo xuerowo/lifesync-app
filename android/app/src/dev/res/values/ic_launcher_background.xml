@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 scripts/make-android-icons.ps1 產生，不要手改。
+     測試版的圖示背景色和開啟畫面底色：琥珀色（第 6 階段計畫 S11），和正式版一眼分得出來。圖案和正式版相同。 -->
+<resources>
+    <color name="ic_launcher_background">#FFE7B3</color>
+</resources>
