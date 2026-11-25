@@ -56,7 +56,7 @@ describe('src/styles/phone.css', () => {
       const chain = mediaChain(rule);
       if (chain.length === 0) {
         expect(['.safe-pt', '.safe-pb']).toContain(rule.selector);
-        rule.walkDecls((d: Declaration) => expect(d.value).toMatch(/env\(safe-area-inset-(top|bottom), 0px\)/));
+        rule.walkDecls((d: Declaration) => expect(d.value).toMatch(/^var\(--app-safe-(top|bottom)\)$/));
       } else {
         expect([PHONE_WIDTH, NO_HOVER]).toContain(chain[0]);
       }

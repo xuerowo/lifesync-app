@@ -49,10 +49,10 @@
   }
 }
 
-/* 讓開手機上方的狀態列、下方的手勢列（Capacitor 注入 --safe-area-inset-*，沒有時用 env()；電腦版都是 0） */
+/* 讓開手機上方的狀態列、下方的手勢列（--app-safe-* 定義在 src/index.css 的 :root；電腦版都是 0） */
 .safe-pt {
-  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  padding-top: var(--app-safe-top);
 }
 .safe-pb {
-  padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--app-safe-bottom);
 }

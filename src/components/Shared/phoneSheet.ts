@@ -13,10 +13,10 @@ export const SHEET_BACKDROP = 'max-md:items-end max-md:p-0';
 
 /** 面板本身：滿版寬、只有上面兩個角是圓的、最高到狀態列下方一點、內容自己捲動 */
 export const SHEET_PANEL =
-  'max-md:max-w-none max-md:rounded-b-none max-md:rounded-t-[28px] max-md:max-h-[calc(100dvh-var(--safe-area-inset-top,env(safe-area-inset-top,0px))-0.75rem)] max-md:flex max-md:flex-col';
+  'max-md:max-w-none max-md:rounded-b-none max-md:rounded-t-[28px] max-md:max-h-[calc(100dvh-var(--app-safe-top)-0.75rem)] max-md:flex max-md:flex-col';
 
 /** 面板的標題列：留白小一點 */
 export const SHEET_HEADER = 'max-md:p-5';
 
 /** 面板的內容：留白小一點、可以捲動、底部讓開手勢列 */
-export const SHEET_BODY = 'max-md:p-5 max-md:overflow-y-auto max-md:pb-[max(1.25rem,env(safe-area-inset-bottom,0px))]';
+export const SHEET_BODY = 'max-md:p-5 max-md:overflow-y-auto max-md:pb-[max(1.25rem,var(--app-safe-bottom))]';
