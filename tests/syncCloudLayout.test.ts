@@ -9,11 +9,14 @@ import {
   VERSIONS_DIR,
   deviceFileName,
   deviceFilePath,
+  galleryFilePath,
+  galleryTempPath,
   latestVersionOf,
   listSavepoints,
   manualSavepointsLeft,
   nextSavepointFileName,
   nextVersionFileName,
+  parseGalleryDirName,
   parseSavepointFileName,
   parseSyncDirName,
   parseVersionFileName,
@@ -29,6 +32,7 @@ import {
 } from '../src/sync/cloudLayout.ts';
 import type { SavepointKind } from '../src/sync/cloudLayout.ts';
 import { PROTECTED_SYNC_DAV_FOLDERS, SYNC_DAV_ROOT, isProtectedSyncDavFolder, normalizeSyncDavPath } from '../src/shared/syncDav.ts';
+import { galleryCloudName } from '../src/shared/galleryNames.ts';
 import { createRng } from './syncRandom.ts';
 
 const A = 'a1b2c3d4e5f6';
@@ -322,6 +326,64 @@ describe('存檔點（/LifeSync/savepoints/）', () => {
       expect(autoLeft.map((s) => s.name)).toEqual(autoAll.slice(0, MAX_AUTO_SAVEPOINTS).map((s) => s.name));
       expect(prune.every((n) => parseSavepointFileName(n)?.kind === 'auto')).toBe(true);
       expect(selectAutoSavepointsToPrune(left)).toEqual([]);
+    }
+  });
+});
+describe('圖庫的雲端路徑（/LifeSync/gallery/）', () => {
+  it('正式檔、暫存檔', () => {
+    expect(GALLERY_DIR).toBe('/LifeSync/gallery/');
+    expect(galleryFilePath('cat.jpg')).toBe('/LifeSync/gallery/cat.jpg.e2ee');
+    expect(galleryTempPath('cat.jpg', A)).toBe(`/LifeSync/gallery/cat.jpg.e2ee.${A}.tmp`);
+    expect(galleryFilePath(galleryCloudName('50% #1 ~.png'))).toBe('/LifeSync/gallery/50~25 ~231 ~7E.png.e2ee');
+  });
+
+  it('不是 galleryCloudName 寫法的名稱、不對的裝置代號一律丟錯（路徑只會有一層）', () => {
+    for (const bad of ['', 'a/b.png', '..', 'a%20b.png', 'a#b.png', 'x~41.png', ' lead.png', 'CON.png', 'a\\b.png']) {
+      expect(() => galleryFilePath(bad), bad).toThrow(RangeError);
+      expect(() => galleryTempPath(bad, A), bad).toThrow(RangeError);
+    }
+    expect(() => galleryTempPath('cat.jpg', 'ABCDEF012345')).toThrow(RangeError);
+    expect(() => galleryTempPath('cat.jpg', '../x')).toThrow(RangeError);
+  });
+
+  it('產生的路徑都過得了新同步的路徑檢查', () => {
+    for (const name of ['cat.jpg', '我的 圖片 (1).jpg', ' 前後空白 .png', '　全形.png', '100%.png', '#tag.png', '~.png', '~~', 'wow...png', 'end.', '   ']) {
+      const cloud = galleryCloudName(name);
+      expect(normalizeSyncDavPath(galleryFilePath(cloud)), name).toBe(galleryFilePath(cloud));
+      expect(normalizeSyncDavPath(galleryTempPath(cloud, B)), name).toBe(galleryTempPath(cloud, B));
+    }
+  });
+
+  it('parseGalleryDirName：final、temp、ignored', () => {
+    expect(parseGalleryDirName('cat.jpg.e2ee')).toEqual({ kind: 'final', cloudName: 'cat.jpg', name: 'cat.jpg' });
+    expect(parseGalleryDirName('50~25.png.e2ee')).toEqual({ kind: 'final', cloudName: '50~25.png', name: '50%.png' });
+    expect(parseGalleryDirName('a.e2ee.e2ee')).toEqual({ kind: 'final', cloudName: 'a.e2ee', name: 'a.e2ee' });
+    expect(parseGalleryDirName(`cat.jpg.e2ee.${A}.tmp`)).toEqual({ kind: 'temp', cloudName: 'cat.jpg', name: 'cat.jpg', deviceId: A });
+    for (const ignored of [
+      'cat.jpg', // 沒加密的
+      '.e2ee', // 空名稱
+      'x~41.png.e2ee', // 不是我們的跳脫寫法
+      'a%b.png.e2ee',
+      'CON.e2ee',
+      'a.png.download.tmp.e2ee',
+      `cat.jpg.e2ee.${A.toUpperCase()}.tmp`, // 裝置代號大小寫不對
+      'cat.jpg.e2ee.123.tmp',
+      'cat.jpg.tmp',
+      `cat.jpg.${A}.tmp`,
+      'cat.jpg.E2EE',
+      'probe.probe.tmp',
+    ]) {
+      expect(parseGalleryDirName(ignored), ignored).toEqual({ kind: 'ignored' });
+    }
+  });
+
+  it('路徑和解析互相對得上', () => {
+    for (const name of ['cat.jpg', '50% #1 ~.png', ' x ', 'IMG_1-0123456789abcdef.jpg']) {
+      const cloud = galleryCloudName(name);
+      const file = galleryFilePath(cloud).slice(GALLERY_DIR.length);
+      const temp = galleryTempPath(cloud, B).slice(GALLERY_DIR.length);
+      expect(parseGalleryDirName(file)).toEqual({ kind: 'final', cloudName: cloud, name });
+      expect(parseGalleryDirName(temp)).toEqual({ kind: 'temp', cloudName: cloud, name, deviceId: B });
     }
   });
 });

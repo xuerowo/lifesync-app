@@ -6,6 +6,7 @@
  * 先抽稀有度，再抽獎品，圖庫獎品再抽一張圖。
  */
 
+import { lastPathSegment } from '../shared/galleryNames.ts';
 import type { DrawnPrize, LotteryPrize, Rarity } from '../types/data.ts';
 
 /** 稀有度由高到低 */
@@ -222,14 +223,13 @@ export function drawPrize(
 }
 
 /**
- * 待領取頁排序用的名稱：圖片取檔名，文字取內容。
+ * 待領取頁排序用的名稱：圖片取檔名（路徑最後一段，'/' 和 '\' 都算分隔符號），文字取內容。
  * 內容不是字串（例如舊版錯誤存進去的陣列）時轉成字串，不會丟錯。
  */
 export function getPrizeSortName(prize: { type?: string; content?: unknown } | null | undefined): string {
   const content = prize?.content;
   if (typeof content !== 'string') return content == null ? '' : String(content);
-  // split 至少回傳一個元素，pop() 一定拿得到字串
-  return prize?.type === 'image' ? (content.split('\\').pop() as string) : content;
+  return prize?.type === 'image' ? lastPathSegment(content) : content;
 }
 
 // ---------------------------------------------------------------------------

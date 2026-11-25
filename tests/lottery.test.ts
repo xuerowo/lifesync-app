@@ -430,6 +430,17 @@ describe('其他輔助函式', () => {
       .map(getPrizeSortName);
     expect(() => names.sort((a, b) => a.localeCompare(b))).not.toThrow();
   });
+
+  it('getPrizeSortName：圖片取路徑最後一段，兩種斜線都認得、結尾的斜線不算（D20）', () => {
+    expect(getPrizeSortName({ type: 'image', content: 'gallery/x.png' })).toBe('x.png');
+    expect(getPrizeSortName({ type: 'image', content: 'D:\\圖片/貓\\a b.jpg' })).toBe('a b.jpg');
+    expect(getPrizeSortName({ type: 'image', content: 'C:/Users/me/pics/' })).toBe('pics');
+    expect(getPrizeSortName({ type: 'image', content: 'gallery\\x.png\\\\' })).toBe('x.png');
+    expect(getPrizeSortName({ type: 'image', content: 'x.png' })).toBe('x.png');
+    expect(getPrizeSortName({ type: 'image', content: '' })).toBe('');
+    // 文字獎品不切
+    expect(getPrizeSortName({ type: 'text', content: 'a/b\\c' })).toBe('a/b\\c');
+  });
 });
 
 describe('卡池設定：編輯、刪除、移動獎品只動到點的那一個', () => {
