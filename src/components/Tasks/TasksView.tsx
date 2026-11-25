@@ -1,12 +1,16 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import {
   LayoutDashboard, Zap, CheckCircle2, CalendarDays, Lock, Edit3, Archive, Trash2, Plus, ChevronUp, ChevronDown, Settings2, RotateCcw, GripVertical, Tag, CircleStop
 } from 'lucide-react';
-import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { DndContext, closestCenter, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, rectSortingStrategy, verticalListSortingStrategy, sortableKeyboardCoordinates, defaultAnimateLayoutChanges } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useAppData } from '../../contexts/useAppData.ts';
+import { useOutsideTap } from '../../hooks/useOutsideTap.ts';
+import { useCanHover } from '../../hooks/useMediaQuery.ts';
+import TouchHint from '../Shared/TouchHint.tsx';
+import MoreActionsButton from '../Shared/MoreActionsButton.tsx';
 import { INDICATORS } from '../../constants/index.tsx';
 import { getTodayStr, formatTaskTime, formatDateOnly } from '../../utils/index.ts';
 import { RANGE_SEP } from '../../utils/displayFormat.ts';
@@ -37,7 +41,10 @@ interface SortableItemProps {
 
 interface DragHandleComponentProps {
   handleProps: DragHandleProps;
+  /** 滑鼠停上去看到的說明，也是讀螢幕軟體念的名稱 */
   label: string;
+  /** 手指點一下把手時跳出的說明（手指要長按才會拖，和滑鼠不同） */
+  hint: string;
   className?: string;
 }
 
@@ -67,18 +74,66 @@ function SortableItem({ id, className, children }: SortableItemProps) {
   );
 }
 
-// 拖曳把手：手機上一直看得到；滑鼠移上去會變成可以抓的手勢
-function DragHandle({ handleProps, label, className = '' }: DragHandleComponentProps) {
+// 拖曳把手：手機上一直看得到；滑鼠移上去會變成可以抓的手勢。
+// 手指點按時：從把手快速滑過去是捲動畫面（touch-manipulation 讓瀏覽器照常捲動），按住不放才拖曳；
+// 只點一下會跳出提示，告訴使用者要長按。
+function DragHandle({ handleProps, label, hint, className = '' }: DragHandleComponentProps) {
   return (
-    <button
-      type="button"
-      {...handleProps}
-      title={label}
-      aria-label={label}
-      className={`touch-none cursor-grab active:cursor-grabbing rounded-lg text-sky-400 hover:text-sky-600 hover:bg-white/60 transition-colors ${className}`}
-    >
-      <GripVertical className="w-4 h-4" />
-    </button>
+    <TouchHint text={hint}>
+      <button
+        type="button"
+        {...handleProps}
+        title={label}
+        aria-label={label}
+        className={`touch-none no-hover:touch-manipulation touch-target cursor-grab active:cursor-grabbing rounded-lg text-sky-400 hover:text-sky-600 hover:bg-white/60 transition-colors ${className}`}
+      >
+        <GripVertical className="w-4 h-4" />
+      </button>
+    </TouchHint>
+  );
+}
+
+interface SubTaskActionsProps {
+  /** 「⋯」打開的工具列是不是這一個 */
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onEdit: () => void;
+  /** 沒傳表示這個任務不能停止（不顯示停止按鈕） */
+  onStop?: () => void;
+  onDelete: () => void;
+}
+
+// 任務的編輯、停止、刪除按鈕。
+// 有滑鼠：移到任務上才浮出來，掛在任務框右上角的邊線上（不佔寬度，也不會蓋到框裡的文字和「撤銷」按鈕）；
+//         用鍵盤移過來時也會出現；沒出現時不能被誤點。
+// 手指點按：任務右邊多一顆「⋯」，點了才在它左邊打開工具列（按鈕附文字）；點別的地方就收起來。
+// 外層用 contents（不產生方框），電腦版的排版和原本一模一樣。
+function SubTaskActions({ open, onToggle, onClose, onEdit, onStop, onDelete }: SubTaskActionsProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useOutsideTap(ref, open, onClose);
+  const buttonClass = 'p-1.5 no-hover:px-2.5 no-hover:py-2 inline-flex items-center gap-1 rounded-lg transition-all';
+  const labelClass = 'hidden no-hover:inline text-xs font-bold leading-none';
+  const canHover = useCanHover();
+  // 手指點按時，點完按鈕焦點會留在按鈕上，focus-within 會讓工具列一直開著，所以順便移開焦點
+  //（有滑鼠時不移開，用鍵盤操作的人按完還停在原處）
+  const run = (action: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!canHover) e.currentTarget.blur();
+    onClose();
+    action();
+  };
+  return (
+    <div ref={ref} className="contents">
+      <MoreActionsButton open={open} onToggle={onToggle} className="-my-1.5 -mr-1" />
+      <div
+        data-open={open}
+        className="absolute -top-3.5 right-3 no-hover:top-2 no-hover:right-12 z-20 flex items-center rounded-xl bg-white shadow-md border border-sky-100 opacity-0 pointer-events-none group-hover/sub:opacity-100 group-hover/sub:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto no-hover:data-[open=true]:opacity-100 no-hover:data-[open=true]:pointer-events-auto transition-opacity"
+      >
+        <button onClick={run(onEdit)} className={`${buttonClass} text-sky-500 hover:text-sky-800 hover:bg-sky-50`} title="編輯任務" aria-label="編輯任務"><Edit3 className="w-3.5 h-3.5" /><span className={labelClass}>編輯</span></button>
+        {onStop && (<button onClick={run(onStop)} className={`${buttonClass} text-sky-500 hover:text-amber-500 hover:bg-amber-50`} title="停止這個任務" aria-label="停止這個任務"><CircleStop className="w-3.5 h-3.5" /><span className={labelClass}>停止</span></button>)}
+        <button onClick={run(onDelete)} className={`${buttonClass} text-sky-500 hover:text-red-500 hover:bg-red-50`} title="刪除任務" aria-label="刪除任務"><Trash2 className="w-3.5 h-3.5" /><span className={labelClass}>刪除</span></button>
+      </div>
+    </div>
   );
 }
 
@@ -96,10 +151,14 @@ function dragAccessibility(getName: (id: UniqueIdentifier) => string | undefined
   };
 }
 
-// 滑鼠要拖動一點點才算開始拖（避免點一下就被當成拖曳）；鍵盤可以用空白鍵抓起、方向鍵移動
+// 三種開始拖曳的方式（第 3 階段計畫 D8）：
+// - 滑鼠：按住拖動一點點（4px）才算開始拖，點一下不會被當成拖曳
+// - 手指：按住不動 0.2 秒才開始拖；還沒到 0.2 秒就滑動超過 8px，當成捲動畫面
+// - 鍵盤：空白鍵抓起、方向鍵移動
 function useSortSensors() {
   return useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 }
@@ -112,6 +171,9 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
   } = useAppData();
   const [expandedArchived, setExpandedArchived] = useState<Record<string, boolean>>({});
   const [filterIndicator, setFilterIndicator] = useState<IndicatorId | 'all'>('all');
+  // 手指點按時，哪個任務的「⋯」工具列是打開的（同時只開一個）
+  const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+  const closeActions = useCallback(() => setOpenActionsId(null), []);
 
   // 自動追蹤定位計畫
   const majorTaskRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -262,13 +324,13 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
 
   return (
     <div className="space-y-6 md:space-y-10 animate-in fade-in">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center px-2 gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center px-2 gap-3 md:gap-4">
         <div className="flex items-center gap-3 md:gap-4">
           <LayoutDashboard className="w-6 h-6 md:w-8 md:h-8 text-sky-500" />
           <h2 className="text-2xl md:text-3xl font-black text-sky-900 tracking-tight">進行中的計畫</h2>
         </div>
-        
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 md:gap-3 w-full md:w-auto">
           <div className="flex p-1 bg-white/40 backdrop-blur-md rounded-2xl border border-white/60 shadow-sm relative overflow-x-auto no-scrollbar">
             {filterIds.map(id => {
               // id 來自 INDICATORS 本身，一定找得到
@@ -278,7 +340,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                 <button
                   key={id}
                   onClick={() => setFilterIndicator(id)}
-                  className={`relative px-3 md:px-4 py-1.5 rounded-xl text-[10px] md:text-[10px] font-black transition-colors duration-300 z-10 whitespace-nowrap ${isActive ? 'text-white' : 'text-sky-600 hover:text-sky-700'}`}
+                  className={`relative max-md:flex-1 px-3 md:px-4 py-2 md:py-1.5 rounded-xl text-[13px] md:text-[10px] font-black transition-colors duration-300 z-10 whitespace-nowrap ${isActive ? 'text-white' : 'text-sky-600 hover:text-sky-700'}`}
                 >
                   <span className="relative z-10">{name}</span>
                   {isActive && (
@@ -292,11 +354,11 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
               );
             })}
           </div>
-          <div className="flex gap-3">
-            <button onClick={addPlan} className="flex-1 sm:flex-none px-4 py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl font-black text-[10px] md:text-xs flex items-center justify-center gap-2 transition-colors shadow-sm">
+          <div className="flex gap-2.5 md:gap-3">
+            <button onClick={addPlan} className="flex-1 sm:flex-none px-4 py-2.5 md:py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl font-black text-[13px] md:text-xs flex items-center justify-center gap-2 transition-colors shadow-sm">
                 <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" /> 新增計畫
             </button>
-            <button onClick={() => setIsPriorityManagerOpen(true)} className="flex-1 sm:flex-none px-4 py-2 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-2xl font-black text-[10px] md:text-xs flex items-center justify-center gap-2 transition-colors shadow-sm">
+            <button onClick={() => setIsPriorityManagerOpen(true)} className="flex-1 sm:flex-none px-4 py-2.5 md:py-2 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-2xl font-black text-[13px] md:text-xs flex items-center justify-center gap-2 transition-colors shadow-sm">
                 <Zap className="w-3.5 h-3.5 md:w-4 md:h-4" /> 管理優先順序
             </button>
           </div>
@@ -318,21 +380,23 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
           ref={el => { majorTaskRefs.current[task.id] = el; }}
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className={`bg-white/40 backdrop-blur-2xl rounded-[32px] md:rounded-[48px] p-6 md:p-8 border border-white/60 group transition-shadow relative overflow-hidden h-full ${planDragging ? 'shadow-[0_30px_60px_-10px_rgba(0,0,0,0.2)] ring-2 ring-sky-300' : 'shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)] hover:shadow-[0_30px_60px_-10px_rgba(0,0,0,0.1)]'} ${isTopPriorityPlan && !planDragging ? 'ring-2 ring-amber-300' : ''}`}
+          className={`bg-white/40 backdrop-blur-2xl rounded-[24px] md:rounded-[48px] p-4 md:p-8 border border-white/60 group transition-shadow relative overflow-hidden h-full ${planDragging ? 'shadow-[0_30px_60px_-10px_rgba(0,0,0,0.2)] ring-2 ring-sky-300' : 'shadow-[0_20px_40px_-15px_rgba(0,0,0,0.05)] hover:shadow-[0_30px_60px_-10px_rgba(0,0,0,0.1)]'} ${isTopPriorityPlan && !planDragging ? 'ring-2 ring-amber-300' : ''}`}
         >
           <div className={`absolute top-0 right-0 w-24 h-24 md:w-32 md:h-32 bg-gradient-to-br ${ind?.color} opacity-[0.03] blur-3xl pointer-events-none`} />
           <div className="flex justify-between items-start mb-4 md:mb-6 relative z-10">
             <div className="flex items-center gap-2 md:gap-3 min-w-0">
-              <DragHandle handleProps={planHandleProps} label="拖曳調整計畫順序" className="p-2.5 -m-2 -ml-3 md:-ml-4 shrink-0" />
+              <DragHandle handleProps={planHandleProps} label="拖曳調整計畫順序" hint="長按後拖曳，可以調整計畫的順序" className="p-2.5 -m-2 -ml-2 md:-ml-4 shrink-0" />
               <div className={`w-8 h-8 md:w-10 md:h-10 rounded-xl md:rounded-2xl bg-gradient-to-br ${ind?.color} flex items-center justify-center text-white shadow-lg shadow-sky-200/50`}>{ind?.icon}</div>
-              <span className="text-[8px] md:text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 md:px-4 md:py-2 bg-white/60 text-sky-700 rounded-xl md:rounded-2xl border border-white/40 backdrop-blur-md truncate max-w-[120px] md:max-w-none">{goal?.title || '計畫中'}</span>
+              <span className="text-[8px] md:text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 md:px-4 md:py-2 bg-white/60 text-sky-700 rounded-xl md:rounded-2xl border border-white/40 backdrop-blur-md truncate max-w-[160px] md:max-w-none">{goal?.title || '計畫中'}</span>
             </div>
             <button onClick={() => { if (confirm(completeMajorTaskMessage(data, task.id))) toggleMajorTask(task.id); }} title="完成整個計畫" aria-label="完成整個計畫" className="p-2 md:p-2.5 bg-white/60 hover:bg-emerald-50 text-sky-400 hover:text-emerald-500 rounded-xl md:rounded-2xl transition-all hover:scale-110 active:scale-90 border border-white/40 shadow-sm"><CheckCircle2 className="w-5 h-5 md:w-6 md:h-6" /></button>
           </div>
           {isTopPriorityPlan && (
-            <span className="relative z-10 inline-flex items-center gap-1 mb-2 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-700 border border-amber-200 text-[9px] md:text-[10px] font-black" title="優先順序排第一、現在要先做的任務在這個計畫">
-              <Zap className="w-3 h-3" /> 目前優先
-            </span>
+            <TouchHint text="優先順序排第一、現在要先做的任務在這個計畫">
+              <span className="relative z-10 inline-flex items-center gap-1 mb-2 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-700 border border-amber-200 text-[9px] md:text-[10px] font-black" title="優先順序排第一、現在要先做的任務在這個計畫">
+                <Zap className="w-3 h-3" /> 目前優先
+              </span>
+            </TouchHint>
           )}
           <h3 className="text-xl md:text-2xl font-black text-sky-950 mb-1 md:mb-1.5 break-words tracking-tight relative z-10">{task.title}</h3>
           <p className="text-[9px] md:text-[10px] font-black text-sky-800 mb-4 md:mb-6 flex items-center gap-1.5 md:gap-2 uppercase tracking-[0.1em] bg-sky-100/50 w-fit px-2.5 py-1 rounded-lg border border-sky-200/50 relative z-10"><CalendarDays className="w-3 md:w-3.5 h-3 md:h-3.5" /> {formatDateOnly(task.startDate)}{RANGE_SEP}{formatDateOnly(task.endDate)}</p>
@@ -375,12 +439,14 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                   }`}
                 >
                   {/* 把手、勾選框對齊標題第一行；標題獨佔整行寬度，券數、次數放到下面那一行 */}
-                  <DragHandle handleProps={subHandleProps} label="拖曳調整任務順序" className="p-2 -my-1.5 shrink-0" />
+                  <DragHandle handleProps={subHandleProps} label="拖曳調整任務順序" hint="長按後拖曳，可以調整任務的順序" className="p-2 -my-1.5 shrink-0" />
                   <div className="relative flex items-center justify-center shrink-0 w-5 h-5 md:w-6 md:h-6 mr-0.5">
                     {isLocked ? (
-                      <div className="w-5 h-5 md:w-6 md:h-6 rounded-md md:rounded-lg border-2 border-slate-200 bg-slate-100/50 flex items-center justify-center" title={lockReason} aria-label={lockReason}>
-                        <Lock className="w-3 h-3 text-slate-400" />
-                      </div>
+                      <TouchHint text={lockReason}>
+                        <div className="touch-target w-5 h-5 md:w-6 md:h-6 rounded-md md:rounded-lg border-2 border-slate-200 bg-slate-100/50 flex items-center justify-center" title={lockReason} aria-label={lockReason}>
+                          <Lock className="w-3 h-3 text-slate-400" />
+                        </div>
+                      </TouchHint>
                     ) : (
                       <>
                         <input
@@ -409,16 +475,24 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                       isTodayCompleted ? 'text-emerald-800/60 line-through' : 'text-sky-900'
                     }`}>
                       {sub.isPriority && (
-                        <span className={`inline-block align-[1px] mr-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-black leading-none border no-underline ${
-                          isLocked ? 'bg-slate-200 text-slate-500 border-slate-300' :
-                          isTodayCompleted ? 'bg-emerald-100 text-emerald-600 border-emerald-200' :
-                          'bg-amber-100 text-amber-600 border-amber-200'
-                        }`} title={`優先順序第 ${sub.priorityOrder} 名`}>
-                          P{sub.priorityOrder}
-                        </span>
+                        <TouchHint text={`優先順序第 ${sub.priorityOrder} 名`}>
+                          <span className={`inline-block align-[1px] mr-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-black leading-none border no-underline ${
+                            isLocked ? 'bg-slate-200 text-slate-500 border-slate-300' :
+                            isTodayCompleted ? 'bg-emerald-100 text-emerald-600 border-emerald-200' :
+                            'bg-amber-100 text-amber-600 border-amber-200'
+                          }`} title={`優先順序第 ${sub.priorityOrder} 名`}>
+                            P{sub.priorityOrder}
+                          </span>
+                        </TouchHint>
                       )}
                       {sub.title}
                     </p>
+                    {/* 手指點按時看不到滑鼠停留的說明，直接寫出為什麼鎖住 */}
+                    {isLocked && (
+                      <p className="hidden no-hover:flex items-start gap-1 mt-1 text-xs font-bold text-slate-500 leading-snug break-words">
+                        <Lock className="w-3 h-3 mt-0.5 shrink-0" /><span className="min-w-0">{lockReason}</span>
+                      </p>
+                    )}
                     <div className="flex items-center mt-1.5">
                       <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                         <span className="text-[10px] md:text-[11px] font-semibold text-sky-600/90">{formatTaskTime(sub)}</span>
@@ -426,24 +500,28 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                           // 完成一次可以拿幾張抽卡券（任務設定裡的張數）；0 張時淡淡地顯示
                           const reward = completionRewardTickets(sub);
                           return (
-                            <span
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] md:text-[10px] font-black leading-none border ${
-                                reward > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-slate-50 text-slate-400 border-slate-200'
-                              }`}
-                              title={`完成一次可得 ${reward} 張抽卡券`}
-                            >
-                              <Tag className="w-2.5 h-2.5 md:w-3 md:h-3 fill-current" />+{reward}
-                            </span>
+                            <TouchHint text={`完成一次可得 ${reward} 張抽卡券`}>
+                              <span
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] md:text-[10px] font-black leading-none border ${
+                                  reward > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-slate-50 text-slate-400 border-slate-200'
+                                }`}
+                                title={`完成一次可得 ${reward} 張抽卡券`}
+                              >
+                                <Tag className="w-2.5 h-2.5 md:w-3 md:h-3 fill-current" />+{reward}
+                              </span>
+                            </TouchHint>
                           );
                         })()}
                         {(sub.type === 'daily' || sub.type === 'weekly' || sub.type === 'infinite') && (sub.completionCount ?? 0) > 0 && (
                           <>
-                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 text-[9px] md:text-[10px] font-black leading-none border border-emerald-500/20" title={`已完成 ${sub.completionCount} 次`}>
-                              ×{sub.completionCount}
-                            </span>
+                            <TouchHint text={`已完成 ${sub.completionCount} 次`}>
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 text-[9px] md:text-[10px] font-black leading-none border border-emerald-500/20" title={`已完成 ${sub.completionCount} 次`}>
+                                ×{sub.completionCount}
+                              </span>
+                            </TouchHint>
                             <button
                               onClick={() => confirmRevert(sub.id, task.id)}
-                              className="p-1 -m-0.5 rounded-md text-rose-300 hover:text-rose-500 hover:bg-rose-50 transition-colors"
+                              className="touch-target p-1 -m-0.5 rounded-md text-rose-300 hover:text-rose-500 hover:bg-rose-50 transition-colors"
                               title="撤銷最近一次完成"
                               aria-label="撤銷最近一次完成"
                             >
@@ -454,13 +532,14 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                       </div>
                     </div>
                   </div>
-                  {/* 操作按鈕：滑鼠移到任務上才浮出來，掛在任務框右上角的邊線上（不佔寬度，也不會蓋到框裡的文字和「撤銷」按鈕）；
-                      用鍵盤移過來時也會出現；沒出現時不能被誤點 */}
-                  <div className="absolute -top-3.5 right-3 z-20 flex items-center rounded-xl bg-white shadow-md border border-sky-100 opacity-0 pointer-events-none group-hover/sub:opacity-100 group-hover/sub:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
-                        <button onClick={() => { lastInteractedMajorId.current = task.id; setEditingTask({ type: 'sub', item: sub }); }} className="p-1.5 text-sky-500 hover:text-sky-800 hover:bg-sky-50 rounded-lg transition-all" title="編輯任務" aria-label="編輯任務"><Edit3 className="w-3.5 h-3.5" /></button>
-                        {canStopTask(sub) && (<button onClick={() => confirmStopSubTask(sub, task.id)} className="p-1.5 text-sky-500 hover:text-amber-500 hover:bg-amber-50 rounded-lg transition-all" title="停止這個任務" aria-label="停止這個任務"><CircleStop className="w-3.5 h-3.5" /></button>)}
-                        <button onClick={() => confirmDeleteSubTask(sub.id, task.id)} className="p-1.5 text-sky-500 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all" title="刪除任務" aria-label="刪除任務"><Trash2 className="w-3.5 h-3.5" /></button>
-                  </div>
+                  <SubTaskActions
+                    open={openActionsId === sub.id}
+                    onToggle={() => setOpenActionsId(prev => (prev === sub.id ? null : sub.id))}
+                    onClose={closeActions}
+                    onEdit={() => { lastInteractedMajorId.current = task.id; setEditingTask({ type: 'sub', item: sub }); }}
+                    onStop={canStopTask(sub) ? () => confirmStopSubTask(sub, task.id) : undefined}
+                    onDelete={() => confirmDeleteSubTask(sub.id, task.id)}
+                  />
                 </motion.div>
                 )}
                 </SortableItem>
@@ -475,7 +554,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                 <div className="mt-3 md:mt-4">
                   <button
                     onClick={() => setExpandedArchived(prev => ({ ...prev, [task.id]: !prev[task.id] }))}
-                    className="w-full py-1.5 text-[8px] md:text-[9px] font-black text-sky-600 hover:text-sky-800 flex items-center justify-between px-2"
+                    className="w-full py-1.5 max-md:py-2.5 text-[12px] md:text-[9px] font-black text-sky-600 hover:text-sky-800 flex items-center justify-between px-2"
                   >
                     <span>已結束（{archivedSubs.length}）</span>
                     {expandedArchived[task.id] ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -489,7 +568,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                         return (
                         <div key={sub.id} className="flex items-center gap-2.5 p-2.5 bg-sky-50/30 rounded-xl md:rounded-2xl border border-sky-50 group/archived">
                           {stopped ? (
-                            <button onClick={() => handleRestoreStopped(sub.id, task.id)} title="恢復這個任務" aria-label="恢復這個任務" className="shrink-0 p-0.5 rounded-md text-sky-400 hover:text-sky-600 hover:bg-white transition-colors">
+                            <button onClick={() => handleRestoreStopped(sub.id, task.id)} title="恢復這個任務" aria-label="恢復這個任務" className="touch-target shrink-0 p-0.5 rounded-md text-sky-400 hover:text-sky-600 hover:bg-white transition-colors">
                               <RotateCcw className="w-3.5 h-3.5 md:w-4 md:h-4" />
                             </button>
                           ) : (
@@ -503,11 +582,14 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                               )}
                               <span className="text-[9px] md:text-[10px] font-semibold text-sky-300">{formatTaskTime(sub)}</span>
                               {canStopTask(sub) && (sub.completionCount ?? 0) > 0 && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/5 text-emerald-500/60 text-[8px] md:text-[9px] font-black leading-none" title={`已完成 ${sub.completionCount} 次`}>×{sub.completionCount}</span>
+                                <TouchHint text={`已完成 ${sub.completionCount} 次`}>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/5 text-emerald-500/60 text-[8px] md:text-[9px] font-black leading-none" title={`已完成 ${sub.completionCount} 次`}>×{sub.completionCount}</span>
+                                </TouchHint>
                               )}
                             </div>
                           </div>
-                          <button onClick={() => confirmDeleteSubTask(sub.id, task.id)} title="刪除任務" aria-label="刪除任務" className="opacity-0 md:group-hover/archived:opacity-100 focus:opacity-100 p-1 text-sky-100 hover:text-red-400">
+                          {/* 刪除：滑鼠移到這一列才出現；手指點按時一直顯示 */}
+                          <button onClick={() => confirmDeleteSubTask(sub.id, task.id)} title="刪除任務" aria-label="刪除任務" className="touch-target opacity-0 group-hover/archived:opacity-100 focus:opacity-100 no-hover:opacity-100 p-1 text-sky-100 no-hover:text-sky-300 hover:text-red-400">
                             <Trash2 className="w-3 h-3 md:w-3.5 md:h-3.5" />
                           </button>
                         </div>
@@ -519,7 +601,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
               );
             })()}
           </div>
-          <div className="mt-4 md:mt-6 pt-3 md:pt-4 border-t border-white/20 flex justify-between relative z-10"><button onClick={() => setEditingTask({ type: 'major', item: task })} className="text-[9px] md:text-[10px] font-black text-sky-600 hover:text-sky-800 flex items-center gap-1 md:gap-1.5 px-2 md:px-3 py-1 md:py-1.5 bg-white/40 hover:bg-white/80 rounded-lg md:rounded-xl transition-all border border-white/40 shadow-sm"><Settings2 className="w-3 md:w-3.5 h-3 md:h-3.5" /> 編輯</button><button onClick={() => confirmDeleteMajorTask(task.id)} title="刪除計畫" className="text-[9px] md:text-[10px] font-black text-sky-400 hover:text-red-500 flex items-center gap-1 md:gap-1.5 px-2 md:px-3 py-1 md:py-1.5 bg-white/40 hover:bg-red-50 rounded-lg md:rounded-xl transition-all border border-white/40 shadow-sm" aria-label="刪除計畫"><Trash2 className="w-3 md:w-3.5 h-3 md:h-3.5" /></button></div>
+          <div className="mt-4 md:mt-6 pt-3 md:pt-4 border-t border-white/20 flex justify-between relative z-10"><button onClick={() => setEditingTask({ type: 'major', item: task })} className="text-[12px] md:text-[10px] font-black text-sky-600 hover:text-sky-800 flex items-center gap-1.5 px-3 py-2 md:py-1.5 bg-white/40 hover:bg-white/80 rounded-lg md:rounded-xl transition-all border border-white/40 shadow-sm"><Settings2 className="w-3 md:w-3.5 h-3 md:h-3.5" /> 編輯</button><button onClick={() => confirmDeleteMajorTask(task.id)} title="刪除計畫" className="text-[12px] md:text-[10px] font-black text-sky-400 hover:text-red-500 flex items-center gap-1.5 px-3 py-2 md:py-1.5 bg-white/40 hover:bg-red-50 rounded-lg md:rounded-xl transition-all border border-white/40 shadow-sm" aria-label="刪除計畫"><Trash2 className="w-3 md:w-3.5 h-3 md:h-3.5" /></button></div>
         </motion.div>
         )}
         </SortableItem>
@@ -548,15 +630,15 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
           const isExpanded = expandedArchived[task.id];
 
           return (
-            <div key={task.id} className="bg-emerald-50/50 backdrop-blur-xl rounded-3xl md:rounded-[40px] p-6 md:p-7 border border-emerald-100 shadow-lg opacity-75 group transition-all">
+            <div key={task.id} className="bg-emerald-50/50 backdrop-blur-xl rounded-3xl md:rounded-[40px] p-4 md:p-7 border border-emerald-100 shadow-lg opacity-75 group transition-all">
               <div className="flex justify-between items-start mb-4 md:mb-5">
                 <div className="flex items-center gap-2">
                   <div className={`w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-2xl bg-gradient-to-br ${ind?.color} flex items-center justify-center text-white shadow-sm opacity-60`}>{ind?.icon}</div>
                   <span className="text-[8px] md:text-[9px] font-black uppercase tracking-widest px-2.5 py-1 md:px-3 md:py-1.5 bg-white/60 text-emerald-600 rounded-full border border-emerald-50">{goal?.title || '已完成'}</span>
                 </div>
                 <div className="flex gap-0.5 md:gap-1">
-                  <button onClick={() => restoreMajorTask(task.id)} className="p-1.5 md:p-2 text-emerald-300 hover:text-sky-500 transition-colors" title="恢復計畫" aria-label="恢復計畫"><RotateCcw className="w-4 h-4 md:w-5 md:h-5" /></button>
-                  <button onClick={() => confirmDeleteMajorTask(task.id)} className="p-1.5 md:p-2 text-emerald-200 hover:text-red-400 transition-colors" title="刪除計畫" aria-label="刪除計畫"><Trash2 className="w-4 h-4 md:w-5 md:h-5" /></button>
+                  <button onClick={() => restoreMajorTask(task.id)} className="p-2.5 md:p-2 text-emerald-300 hover:text-sky-500 transition-colors" title="恢復計畫" aria-label="恢復計畫"><RotateCcw className="w-4 h-4 md:w-5 md:h-5" /></button>
+                  <button onClick={() => confirmDeleteMajorTask(task.id)} className="p-2.5 md:p-2 text-emerald-200 hover:text-red-400 transition-colors" title="刪除計畫" aria-label="刪除計畫"><Trash2 className="w-4 h-4 md:w-5 md:h-5" /></button>
                 </div>
               </div>
               <h3 className="text-lg md:text-xl font-black text-emerald-800 mb-1 line-through break-words">{task.title}</h3>
@@ -566,7 +648,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                 <div className="mt-3 md:mt-4">
                   <button
                     onClick={() => setExpandedArchived(prev => ({ ...prev, [task.id]: !prev[task.id] }))}
-                    className="w-full py-1.5 md:py-2 text-[8px] md:text-[9px] font-black text-emerald-400 hover:text-emerald-600 flex items-center justify-between px-2 bg-emerald-100/30 rounded-xl transition-colors"
+                    className="w-full py-2.5 md:py-2 text-[12px] md:text-[9px] font-black text-emerald-400 hover:text-emerald-600 flex items-center justify-between px-2 bg-emerald-100/30 rounded-xl transition-colors"
                   >
                     <span>查看任務（{allSubs.length}）</span>
                     {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -578,20 +660,22 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                         // 停止的任務（在「已結束」區、不是跟著計畫收起來的重複任務）不是完成，不打勾也不能撤銷
                         const stopped = !activeSubs.includes(sub) && isStoppedTask(sub);
                         const done = !!sub.completed && !stopped;
-                        return (
+                        // 沒打勾的原因（滑鼠停在勾選框上看得到；手指點這一列會跳出來）
+                        const notDoneReason = stopped ? '已停止；恢復計畫後，可以在計畫的「已結束」區恢復這個任務'
+                          : sub.archivedWithPlanId ? '沒有完成，跟著計畫一起收起來；按「恢復計畫」會回到進行中'
+                          : '已撤銷完成；恢復計畫後可以在計畫裡重新完成';
+                        const row = (
                         <div key={sub.id} className="flex items-center gap-2.5 p-2.5 md:p-3 bg-white/40 rounded-xl md:rounded-2xl border border-emerald-100/50">
                           {/* 顯示真實的完成狀態：已撤銷（回到進行中）的任務、跟著計畫一起收起來的任務、停止的任務不打勾，
-                              也不能撤銷，避免一直重複扣券 */}
+                              也不能撤銷，避免一直重複扣券。
+                              不能按的勾選框收不到點擊，手指點按時讓點擊穿過去給整列（整列會跳出原因） */}
                           <input
                             type="checkbox"
                             checked={done}
                             disabled={!done}
                             onChange={() => { if (done) confirmRevert(sub.id); }}
-                            title={done ? '撤銷完成'
-                              : stopped ? '已停止；恢復計畫後，可以在計畫的「已結束」區恢復這個任務'
-                              : sub.archivedWithPlanId ? '沒有完成，跟著計畫一起收起來；按「恢復計畫」會回到進行中'
-                              : '已撤銷完成；恢復計畫後可以在計畫裡重新完成'}
-                            className={`w-4 h-4 md:w-5 md:h-5 rounded-md md:rounded-lg text-emerald-500 border-sky-100 ${done ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                            title={done ? '撤銷完成' : notDoneReason}
+                            className={`w-4 h-4 md:w-5 md:h-5 rounded-md md:rounded-lg text-emerald-500 border-sky-100 ${done ? 'cursor-pointer' : 'cursor-not-allowed opacity-50 no-hover:pointer-events-none'}`}
                           />
                           <div className="flex-grow min-w-0">
                             <div className="flex items-start justify-between gap-1 mb-0.5">
@@ -612,6 +696,7 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
                           {done && <CheckCircle2 className="w-3 h-3 md:w-3.5 md:h-3.5 text-emerald-400 shrink-0" />}
                         </div>
                         );
+                        return done ? row : <TouchHint key={sub.id} text={notDoneReason}>{row}</TouchHint>;
                       })}
                     </div>
                   )}
