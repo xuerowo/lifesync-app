@@ -1325,10 +1325,9 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
   },
 
   async S15() {
-    if (!fs.existsSync(path.join(PROJECT_ROOT, 'src', 'components', 'Settings', 'PhoneCloudSettings.tsx'))) {
-      throw new Skip('正式版的雲端設定表單（WP10 的 PhoneCloudSettings）還不在這個分支上；正式版 App 也不在這支程式能碰的範圍（只准測試版），要另外手動測');
-    }
-    throw new Skip('正式版（com.lifesync.app）不在這支程式能碰的範圍（只准測試版）；照手動檢查清單手動測');
+    // 雲端設定表單只在正式版 App（com.lifesync.app）出現；測試版只顯示內建的測試設定、不能改（PhoneCloudSettings.tsx）。
+    // 這支程式只准碰測試版（安全規則），所以 S15 要另外用正式版 debug App 手動測。
+    throw new Skip('雲端設定表單只在正式版 App（com.lifesync.app）；這支程式只准碰測試版，S15 要用正式版 debug App 手動測');
   },
 
   async S16(ctx, ev) {
