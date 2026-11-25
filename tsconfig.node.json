@@ -10,6 +10,6 @@
   // sync-compare.ts 用到畫面端的 src/utils/crypto.ts（要 DOM 的 CryptoKey 型別），改由 tsconfig.test.json 檢查
   // （tests/syncCompare.test.ts 匯入它，那邊同時有 DOM 和 Node 的型別）
   // phone-e2e.ts 匯入 sync-compare.ts，一樣改由 tsconfig.test.json 檢查（tests/phoneE2e.test.ts 匯入它）；
-  // pomodoro-e2e.ts 匯入 phone-e2e.ts，也一樣（tests/pomodoroE2e.test.ts 匯入它）
-  "exclude": ["scripts/sync-compare.ts", "scripts/phone-e2e.ts", "scripts/pomodoro-e2e.ts"]
+  // pomodoro-e2e.ts、activation-e2e.ts 匯入 phone-e2e.ts，也一樣（tests/pomodoroE2e.test.ts、tests/activationE2e.test.ts 匯入它們）
+  "exclude": ["scripts/sync-compare.ts", "scripts/phone-e2e.ts", "scripts/pomodoro-e2e.ts", "scripts/activation-e2e.ts"]
 }

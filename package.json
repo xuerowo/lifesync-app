@@ -28,7 +28,8 @@
     "android:release": "node scripts/android-release.ts",
     "mock-webdav": "node scripts/mock-webdav.ts",
     "phone:e2e": "node scripts/phone-e2e.ts",
-    "phone:pomodoro-e2e": "node scripts/pomodoro-e2e.ts"
+    "phone:pomodoro-e2e": "node scripts/pomodoro-e2e.ts",
+    "activation:e2e": "node scripts/activation-e2e.ts"
   },
   "devDependencies": {
     "@capacitor/android": "^8.6.2",
