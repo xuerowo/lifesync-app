@@ -28,6 +28,12 @@ export function sizeText(bytes: number): string {
   return `${Math.round((n / MB) * 10) / 10}${NBSP}MB`;
 }
 
+/** 「約 3.4 MB」；很小時只說「不到 0.1 MB」（不會變成「約 不到 0.1 MB」） */
+export function approxSizeText(bytes: number): string {
+  const s = sizeText(bytes);
+  return s.startsWith('不到') ? s : `約 ${s}`;
+}
+
 /** 「下載全部圖片」要多留給手機用的空間（和 gallerySync.ts 的 DOWNLOAD_ALL_SPACE_MARGIN_BYTES 一樣） */
 const SPACE_MARGIN_TEXT = `200${NBSP}MB`;
 
@@ -95,7 +101,7 @@ export function galleryStatusLines(status: GallerySyncStatus, platform: GalleryT
   if (status.pendingUploads > 0) lines.push({ tone: 'info', text: `還有 ${status.pendingUploads} 張等著上傳` });
   if (status.missingLocal > 0) {
     const bytes = status.downloadAll?.remainingBytes ?? 0;
-    const size = platform === 'phone' && bytes > 0 ? `（約 ${sizeText(bytes)}）` : '';
+    const size = platform === 'phone' && bytes > 0 ? `（${approxSizeText(bytes)}）` : '';
     const how = platform === 'phone' ? '，要看的時候會自動下載' : '，會在背景自動下載';
     lines.push({ tone: 'info', text: `這台少了 ${status.missingLocal} 張${size}${how}` });
   }
@@ -146,14 +152,14 @@ export const STOP_DOWNLOAD_ALL_LABEL = '停止下載';
 /** 按鈕旁邊的「還有 N 張、約 X MB」 */
 export function downloadAllRemainingText(d: GalleryDownloadAllStatus): string {
   if (d.remaining === 0) return '這支手機已經有資料用到的全部圖片。';
-  return `還有 ${d.remaining} 張、約 ${sizeText(d.remainingBytes)}`;
+  return `還有 ${d.remaining} 張、${approxSizeText(d.remainingBytes)}`;
 }
 
 /** 下載全部的進度或結果（沒什麼要說時 null） */
 export function downloadAllStatusLine(d: GalleryDownloadAllStatus): GalleryLine | null {
   switch (d.state) {
     case 'running':
-      return { tone: 'info', text: `正在下載全部圖片：還剩 ${d.remaining} 張（約 ${sizeText(d.remainingBytes)}）。可以先去用別的功能，切到背景會先停下。` };
+      return { tone: 'info', text: `正在下載全部圖片：還剩 ${d.remaining} 張（${approxSizeText(d.remainingBytes)}）。可以先去用別的功能，切到背景會先停下。` };
     case 'done':
       return { tone: 'ok', text: '全部圖片都下載好了。' };
     case 'refused':
@@ -175,7 +181,7 @@ function downloadAllReasonText(d: GalleryDownloadAllStatus): string {
         : `換成行動數據了，為了不用掉你的流量，下載先停下來。連上 Wi-Fi 後${resume}`;
     case 'noSpace':
       return (
-        `手機的空間不夠：還要下載約 ${sizeText(d.remainingBytes)}，另外要留 ${SPACE_MARGIN_TEXT} 給手機自己用。` +
+        `手機的空間不夠：還要下載${approxSizeText(d.remainingBytes)}，另外要留 ${SPACE_MARGIN_TEXT} 給手機自己用。` +
         `請先清出一些空間（例如刪掉不用的 App 或影片），${d.state === 'refused' ? '再按一次。' : resume}`
       );
     case 'offline':
@@ -196,7 +202,7 @@ export const AUTO_DOWNLOAD_ALL_HINT = '預設關閉。打開後，每次同步�
 
 /** 「先下載缺的 N 張（約 X MB，只在 Wi-Fi）」 */
 export const downloadMissingFirstLabel = (count: number, bytes: number): string =>
-  `先下載缺的 ${count} 張（約 ${sizeText(bytes)}，只在 Wi-Fi）`;
+  `先下載缺的 ${count} 張（${approxSizeText(bytes)}，只在 Wi-Fi）`;
 
 /** 「照樣匯出（備份裡少 N 張）」 */
 export const exportAnywayLabel = (missing: number): string => `照樣匯出（備份裡少 ${missing} 張）`;

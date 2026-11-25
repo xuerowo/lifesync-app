@@ -30,6 +30,8 @@ import {
   scenariosToRun,
   snapshotFiles,
 } from '../scripts/phone-e2e.ts'
+import type { DavRequest } from '../scripts/phone-e2e.ts'
+import { galleryLogViolations, parseUiDump } from '../scripts/phone-e2e-gallery.ts'
 
 let root: string
 
@@ -54,10 +56,19 @@ describe('phone-e2e 參數', () => {
     expect(scenariosToRun(o.only)).toEqual(['S1', 'S2', 'S7', 'S8'])
   })
 
+  it('--only 也收第 5 階段的 G1～G11、Z1～Z8（一樣先跑 S1、S2）', () => {
+    const o = parseE2eArgs(['--only', 'z8,G1,g11'])
+    expect(scenariosToRun(o.only)).toEqual(['S1', 'S2', 'G1', 'G11', 'Z8'])
+    expect(SCENARIO_IDS).toContain('G7')
+    expect(SCENARIO_IDS).toContain('Z1')
+  })
+
   it('寫錯時丟 E2eArgsError', () => {
     for (const argv of [
       ['--only'],
       ['--only', 'S17'],
+      ['--only', 'G12'],
+      ['--only', 'Z9'],
       ['--only', ','],
       ['--serial'],
       ['--serial', 'emu 5554'],
@@ -203,5 +214,65 @@ describe('phone-e2e 安全規則', () => {
     expect(order).toEqual(['d', 'a'])
     expect(failed).toEqual(['b'])
     expect(await c.runAll(() => {})).toEqual([])
+  })
+})
+
+describe('G7：圖庫不該有的請求', () => {
+  const req = (over: Partial<DavRequest>): DavRequest => ({
+    method: 'GET',
+    path: '/LifeSync/gallery/a.png.e2ee',
+    destination: null,
+    overwrite: null,
+    targetExisted: false,
+    destinationExisted: null,
+    status: 200,
+    at: 1000,
+    ...over,
+  })
+
+  it('正常的上傳、下載、刪自己的暫存檔、從舊圖庫 COPY 過來：沒問題', () => {
+    const ok = [
+      req({ method: 'PUT', path: '/LifeSync/gallery/a.png.e2ee.0123456789ab.tmp', status: 201 }),
+      req({ method: 'PUT', path: '/LifeSync/gallery/a.png.e2ee.0123456789ab.tmp', targetExisted: true, status: 204 }),
+      req({ method: 'MOVE', path: '/LifeSync/gallery/a.png.e2ee.0123456789ab.tmp', destination: '/LifeSync/gallery/a.png.e2ee', overwrite: 'F', destinationExisted: false, status: 201 }),
+      req({ method: 'MOVE', path: '/LifeSync/gallery/b.png.e2ee.0123456789ab.tmp', destination: '/LifeSync/gallery/b.png.e2ee', overwrite: 'F', destinationExisted: true, status: 412 }),
+      req({ method: 'DELETE', path: '/LifeSync/gallery/b.png.e2ee.0123456789ab.tmp', status: 204 }),
+      req({ method: 'PUT', path: '/LifeSync/gallery/c.png.e2ee', targetExisted: false, status: 201 }),
+      req({ method: 'COPY', path: '/gallery/old.png.e2ee', destination: '/LifeSync/gallery/old.png.e2ee', overwrite: 'F', destinationExisted: false, status: 201 }),
+      req({ method: 'PROPFIND', path: '/gallery', status: 207 }),
+      req({ method: 'GET', path: '/gallery/old.png.e2ee' }),
+    ]
+    expect(galleryLogViolations(ok)).toEqual([])
+  })
+
+  it('蓋掉、刪掉、搬走正式檔，寫舊圖庫：一律抓出來（舊版沙盒上傳的時段不算）', () => {
+    const bad = [
+      req({ method: 'DELETE', path: '/LifeSync/gallery/a.png.e2ee', status: 204 }),
+      req({ method: 'PUT', path: '/LifeSync/gallery/a.png.e2ee', targetExisted: true, status: 204 }),
+      req({ method: 'MOVE', path: '/LifeSync/gallery/a.png.e2ee', destination: '/LifeSync/gallery/b.png.e2ee', overwrite: 'F', destinationExisted: false, status: 201 }),
+      req({ method: 'COPY', path: '/gallery/x.png.e2ee', destination: '/LifeSync/gallery/x.png.e2ee', overwrite: 'T', destinationExisted: true, status: 204 }),
+      req({ method: 'PUT', path: '/gallery/x.png.e2ee', status: 201 }),
+      req({ method: 'MOVE', path: '/LifeSync/gallery/y.tmp', destination: '/gallery/y.png.e2ee', overwrite: 'F', status: 201 }),
+    ]
+    const v = galleryLogViolations(bad)
+    expect(v.length).toBeGreaterThanOrEqual(6)
+    expect(v.join('\n')).toMatch(/刪了正式檔/)
+    expect(v.join('\n')).toMatch(/PUT 蓋了已經存在的正式檔/)
+    expect(v.join('\n')).toMatch(/搬走了正式檔/)
+    expect(v.join('\n')).toMatch(/沒帶 Overwrite: F/)
+    expect(v.join('\n')).toMatch(/蓋掉了已經存在的正式檔/)
+    expect(v.join('\n')).toMatch(/寫了根目錄的舊圖庫/)
+    // 舊版沙盒「上傳圖庫」的時段不算
+    expect(galleryLogViolations([req({ method: 'PUT', path: '/gallery/x.png.e2ee', at: 5000 })], [[4000, 6000]])).toEqual([])
+  })
+})
+
+describe('uiautomator 畫面的解析', () => {
+  it('取出文字、說明、位置（XML 跳脫字元還原）', () => {
+    const xml = `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="SAVE" resource-id="android:id/button1" class="android.widget.Button" package="com.google.android.documentsui" content-desc="" bounds="[800,2200][1056,2348]" /><node text="a &amp; b &quot;c&quot; &#20013;" content-desc="Show roots" package="x" bounds="[0,0][10,20]"></node></hierarchy>`
+    const nodes = parseUiDump(xml)
+    expect(nodes).toHaveLength(2)
+    expect(nodes[0]).toMatchObject({ text: 'SAVE', pkg: 'com.google.android.documentsui', bounds: [800, 2200, 1056, 2348] })
+    expect(nodes[1]).toMatchObject({ text: 'a & b "c" 中', desc: 'Show roots' })
   })
 })

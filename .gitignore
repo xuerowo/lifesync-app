@@ -24,6 +24,9 @@ release
 *.rpm
 *.apk
 *.zip
+# Backup zip fixtures used by the zip interop tests (tests/zipInterop.test.ts, BackupZipInteropTest.kt)
+!tests/fixtures/backup-zip/*.zip
+!android/app/src/test/resources/backup-zip/*.zip
 *.tar.gz
 
 # Editor directories and files

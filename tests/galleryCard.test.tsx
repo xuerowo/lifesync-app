@@ -8,7 +8,7 @@ import { AUTO_DOWNLOAD_ALL_KEY, readAutoDownloadAll } from '../src/platform/gall
 import type { GalleryCardViewProps } from '../src/components/Settings/GalleryCard.tsx';
 import { AUTO_DOWNLOAD_ALL_STORAGE_KEY, DOWNLOAD_ALL_SPACE_MARGIN_BYTES } from '../src/platform/gallerySync.ts';
 import type { GalleryDownloadAllStatus, GallerySyncStatus } from '../src/platform/galleryTypes.ts';
-import { downloadAllStatusLine, galleryStatusLines, sizeText } from '../src/domain/galleryText.ts';
+import { approxSizeText, downloadAllStatusLine, downloadMissingFirstLabel, galleryStatusLines, sizeText } from '../src/domain/galleryText.ts';
 
 const MB = 1024 * 1024;
 const now = new Date(2026, 10, 25, 9, 30).getTime();
@@ -87,6 +87,10 @@ describe('圖庫狀態的白話說法', () => {
     expect(sizeText(3.44 * MB)).toBe('3.4\u00a0MB');
     expect(sizeText(264.4 * MB)).toBe('264\u00a0MB');
     expect(sizeText(1.25 * 1024 * MB)).toBe('1.3\u00a0GB');
+    // \u300c\u7d04\u300d\u53ea\u52a0\u5728\u6709\u6578\u5b57\u7684\u6642\u5019\uff1a\u5f88\u5c0f\u7684\u4e0d\u6703\u8b8a\u6210\u300c\u7d04 \u4e0d\u5230 0.1 MB\u300d\uff08D18 \u8a62\u554f\u7684\u6309\u9215\u4e0a\u770b\u5230\u904e\uff09
+    expect(approxSizeText(3.44 * MB)).toBe('\u7d04 3.4\u00a0MB');
+    expect(approxSizeText(1000)).toBe('\u4e0d\u5230 0.1\u00a0MB');
+    expect(downloadMissingFirstLabel(2, 1000)).toBe('\u5148\u4e0b\u8f09\u7f3a\u7684 2 \u5f35\uff08\u4e0d\u5230 0.1\u00a0MB\uff0c\u53ea\u5728 Wi-Fi\uff09');
   });
 });
 

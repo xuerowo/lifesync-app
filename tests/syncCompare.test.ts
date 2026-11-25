@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import crypto from 'crypto'
 import fs from 'fs'
 import fsp from 'fs/promises'
 import os from 'os'
@@ -6,8 +7,12 @@ import path from 'path'
 import { encodeLsync } from '../src/sync/cloudFile.ts'
 import type { CloudDoc } from '../src/sync/model.ts'
 import {
+  ADB_GALLERY_SCRIPT,
   CompareArgsError,
+  adbGalleryArgs,
   adbReadArgs,
+  compareGalleries,
+  parseAdbGalleryOutput,
   compareSandboxes,
   compareSides,
   diffPaths,
@@ -232,7 +237,10 @@ describe('sync-compare 參數與假雲端資料夾', () => {
       cloud: 'x',
       config: path.join(root, 'lifesync-sync-test', 'config.json'),
       expectTickets: -8,
+      gallery: null,
     })
+    expect(parseArgs([a, b, '--gallery'], root).gallery).toBe('all')
+    expect(parseArgs([a, b, '--gallery-referenced'], root).gallery).toBe('referenced')
     for (const argv of [[a], [a, b, '--expect-tickets', 'x'], [a, b, '--cloud'], [a, b, '--what']]) {
       expect(() => parseArgs(argv, root), argv.join(' ')).toThrow(CompareArgsError)
     }
@@ -304,5 +312,76 @@ describe('sync-compare 參數與假雲端資料夾', () => {
     fs.mkdirSync(path.join(other, 'dav'), { recursive: true })
     expect(resolveMockDav(other, root)).toBeNull()
     expect(resolveMockDav(mock, os.homedir())).toBeNull()
+  })
+})
+
+describe('sync-compare --gallery（圖庫的檔名和 SHA-256）', () => {
+  const sha = (text: string) => crypto.createHash('sha256').update(text).digest('hex')
+  const writeGallery = (dir: string, files: Record<string, string>) => {
+    fs.mkdirSync(path.join(dir, 'gallery'), { recursive: true })
+    for (const [n, c] of Object.entries(files)) fs.writeFileSync(path.join(dir, 'gallery', n), c)
+  }
+  const IMAGES = { '貓咪 照片.png': 'cat', '#1 100%~.jpg': 'odd', 'shared.png': 'same' }
+
+  it('兩邊一樣時 ok；暫存檔（.tmp、.part）不算', async () => {
+    const { dirA, dirB, davDir } = await setup()
+    writeGallery(dirA, { ...IMAGES, '.import-0123456789abcdef.download.tmp': 'half' })
+    writeGallery(dirB, { ...IMAGES, 'x.png.0123456789ab.tmp': 'half', 'y.png.part': 'p' })
+    const r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: PASSWORD, gallery: 'all' })
+    expect(r.problems).toEqual([])
+    expect(r.gallery).toMatchObject({ scope: 'all', countA: 3, countB: 3, same: 3, onlyA: [], onlyB: [], differ: [] })
+    expect(formatReport(r)).toContain('gallery (all): A 3, B 3, same 3')
+  })
+
+  it('只有一邊有、內容不一樣都報出來；沒加 --gallery 時不看', async () => {
+    const { dirA, dirB } = await setup()
+    writeGallery(dirA, { ...IMAGES, 'only-a.png': 'a', 'zz.png': 'A' })
+    writeGallery(dirB, { ...IMAGES, 'shared.png': 'changed', 'only-b.png': 'B' })
+    const r = await compareSandboxes(dirA, dirB, { gallery: 'all' })
+    expect(r.gallery).toMatchObject({ onlyA: ['only-a.png', 'zz.png'], onlyB: ['only-b.png'], differ: ['shared.png'], same: 2 })
+    expect(r.problems).toEqual(expect.arrayContaining(['gallery: 2 file(s) only in A', 'gallery: 1 file(s) only in B', 'gallery: 1 file(s) differ (SHA-256)']))
+    const plain = await compareSandboxes(dirA, dirB, {})
+    expect(plain.gallery).toBeNull()
+  })
+
+  it('檔名只差大小寫算兩個檔（手機分大小寫）', () => {
+    const a = parseAdbGalleryOutput(`1 ${sha('A')}  ./Cat.JPG\n`)
+    const b = parseAdbGalleryOutput(`1 ${sha('A')}  ./cat.jpg\n`)
+    expect(compareGalleries(a, b, 'all')).toMatchObject({ onlyA: ['Cat.JPG'], onlyB: ['cat.jpg'], same: 0 })
+  })
+
+  it('referenced：只比資料用到的圖（另一台沒下載的其他圖不算），兩邊都沒有的另外列', async () => {
+    const prizes = { N: [{ id: 'p', type: 'image-pool', content: ['gallery\\貓咪 照片.png', 'gallery\\沒有的.png'] }] }
+    const content = { ...baseContent(), lotteryPrizes: prizes }
+    const { dirA, dirB } = await setup({ contentB: content })
+    writeGallery(dirA, IMAGES)
+    writeGallery(dirB, { '貓咪 照片.png': 'cat' })
+    const r = await compareSandboxes(dirA, dirB, { gallery: 'referenced' })
+    expect(r.gallery).toMatchObject({ scope: 'referenced', countA: 1, countB: 1, same: 1, onlyA: [], onlyB: [], missingBoth: ['沒有的.png'] })
+    expect(r.problems.filter((p) => p.startsWith('gallery'))).toEqual([])
+  })
+
+  it('手機那邊：exec-out run-as … sh -c 只讀 files/gallery；輸出看不懂時丟錯（不含內容）', async () => {
+    expect(adbGalleryArgs({ kind: 'adb', appId: 'com.lifesync.app.test', serial: 'emulator-5554' })).toEqual([
+      '-s',
+      'emulator-5554',
+      'exec-out',
+      `run-as com.lifesync.app.test sh -c '${ADB_GALLERY_SCRIPT}'`,
+    ])
+    // 單引號會讓 adb 那一層的 shell 引號斷掉；不准有寫入、刪除
+    expect(ADB_GALLERY_SCRIPT).not.toContain("'")
+    expect(ADB_GALLERY_SCRIPT).not.toMatch(/\b(rm|mv|cp|tee|dd|touch|mkdir)\b/)
+    expect(ADB_GALLERY_SCRIPT.replace('2>/dev/null', '')).not.toContain('>')
+    expect(() => adbGalleryArgs({ kind: 'adb', appId: 'com.lifesync.app', serial: null })).toThrow(CompareArgsError)
+    const out = [`3 ${sha('cat')}  ./貓咪 照片.png`, `3 ${sha('odd')}  ./#1 100%~.jpg`, `4 ${sha('same')}  ./shared.png`, `4 ${sha('half')}  ./a.png.0123456789ab.tmp`, ''].join('\n')
+    const listing = parseAdbGalleryOutput(out)
+    expect([...listing.keys()]).toEqual(['貓咪 照片.png', '#1 100%~.jpg', 'shared.png'])
+    expect(() => parseAdbGalleryOutput('run-as: package not debuggable secret\n')).toThrow('could not read the phone gallery listing (run-as failed or an unexpected line)')
+
+    const { dataB, dirA } = await setup()
+    writeGallery(dirA, IMAGES)
+    const runAdb = (args: string[]) => Buffer.from(args.includes('cat') ? JSON.stringify(dataB) : out, 'utf-8')
+    const r = await compareSides({ kind: 'sandbox', dir: dirA }, parseSide('adb:com.lifesync.app.test'), { gallery: 'all' }, runAdb)
+    expect(r.gallery).toMatchObject({ same: 3, onlyA: [], onlyB: [], differ: [] })
   })
 })

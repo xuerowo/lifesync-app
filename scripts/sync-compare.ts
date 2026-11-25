@@ -2,23 +2,28 @@
 // 比較兩個沙盒的資料檔，以及假雲端（npm run mock-webdav）上的同步檔，只印筆數、是非值和「哪個路徑不一樣」，不印內容。
 //
 // 用法（在專案資料夾執行）：
-//   node scripts/sync-compare.ts <沙盒A> <沙盒B> [--cloud <假雲端資料夾>] [--config <測試用雲端設定>] [--expect-tickets <張數>]
+//   node scripts/sync-compare.ts <沙盒A> <沙盒B> [--cloud <假雲端資料夾>] [--config <測試用雲端設定>] [--expect-tickets <張數>] [--gallery | --gallery-referenced]
 //   任一邊可以換成 adb:com.lifesync.app.test[@<裝置序號>]：模擬器（或接上的手機）裡測試版 App 的資料檔，
 //   經過 `adb exec-out run-as com.lifesync.app.test cat files/lifesync-data.json` 只讀（只准測試版，正式版一律拒絕）
 //   --cloud：mock-webdav 印出的資料夾（lifesync-mock-webdav-…，或它底下的 dav）；不給就不看雲端
 //   --config：解開雲端檔用的測試用主密碼所在的設定檔；預設是 dev-sandbox.ts 建的那份（系統暫存資料夾\lifesync-sync-test\config.json）
 //   --expect-tickets：另外記帳算出的券數，兩邊都要等於它
+//   --gallery：另外比兩邊的圖庫（檔名和 SHA-256）；沙盒看 <沙盒>\gallery\，手機經過
+//     `adb exec-out run-as com.lifesync.app.test sh -c '…sha256sum…'` 只讀 files/gallery/（暫存檔 *.tmp、*.part 不算）
+//   --gallery-referenced：和 --gallery 一樣，但只比資料用到的圖（手機只在要顯示時才下載，平常不會有全部）
 //
 // 比什麼：
 // - 內容：資料檔去掉只屬於這台的欄位（cloudConfig、rewardFolderPath、_sync）後，兩邊要一模一樣
 // - 共用的同步資訊：_sync 去掉只屬於這台的部分（base、deviceId、saveNo、clock）後，兩邊要一模一樣
 // - 每一邊：base 和內容一樣（沒有還沒蓋戳記的修改）、券數和券的計數器加總一樣
 // - 雲端：每一份裝置檔都解得開；內容、共用同步資訊和兩邊一樣；這台自己的雲端檔＝這台現在會上傳的內容（再同步一次不會上傳）
+// - 圖庫（--gallery）：同名的檔案 SHA-256 要一樣、不能只有一邊有（檔名大小寫不同算兩個檔）
 // 結果全部一致時結束碼 0，否則 1；參數錯誤 2。
 //
 // 安全規則：沙盒只接受 dev-sandbox.ts 建的（isSandboxDir），adb 只接受測試版 App（com.lifesync.app.test），
 // 雲端只接受系統暫存資料夾底下的 lifesync-mock-webdav-…；只讀不寫。
 import { execFileSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -29,6 +34,7 @@ import { decodeLsync } from '../src/sync/cloudFile.ts';
 import { SYNC_DIR, parseSyncDirName } from '../src/sync/cloudLayout.ts';
 import { SYNC_META_KEY } from '../src/sync/format.ts';
 import { counterTotal } from '../src/sync/model.ts';
+import { referencedGalleryNames } from '../src/shared/galleryNames.ts';
 import type { CounterState } from '../src/sync/model.ts';
 import { LOCAL_ONLY_TOP, SETTINGS_KEY } from '../src/sync/schema.ts';
 
@@ -124,7 +130,34 @@ export interface CompareReport {
   sides: [SideReport, SideReport];
   tickets: { equal: boolean; expected: number | null; matchesExpected: boolean | null };
   cloud: { checked: boolean; files: CloudFileReport[]; ownFilesFound: { A: boolean; B: boolean } } | null;
+  gallery: GalleryCompareReport | null;
   problems: string[];
+}
+
+/** 圖庫裡一個檔案（只有大小和 SHA-256，不看內容） */
+export interface GalleryFileInfo {
+  bytes: number;
+  sha256: string;
+}
+
+/** 一邊的圖庫：檔名 → 大小和 SHA-256 */
+export type GalleryListing = Map<string, GalleryFileInfo>;
+
+/** all：整個圖庫；referenced：只看資料用到的圖 */
+export type GalleryScope = 'all' | 'referenced';
+
+export interface GalleryCompareReport {
+  scope: GalleryScope;
+  countA: number;
+  countB: number;
+  /** 兩邊都有、SHA-256 一樣 */
+  same: number;
+  onlyA: string[];
+  onlyB: string[];
+  /** 兩邊都有、內容不一樣 */
+  differ: string[];
+  /** referenced 時：資料用到、兩邊都沒有的 */
+  missingBoth: string[];
 }
 
 export interface CompareOptions {
@@ -132,6 +165,10 @@ export interface CompareOptions {
   cloudDavDir?: string | null;
   masterPassword?: string | null;
   expectTickets?: number | null;
+  /** 要不要比圖庫（compareSides／compareSandboxes 會讀兩邊的圖庫） */
+  gallery?: GalleryScope | null;
+  /** 已經讀好的兩邊圖庫（compareData 用；給了 gallery 卻沒給這個時不比） */
+  galleries?: [GalleryListing, GalleryListing] | null;
 }
 
 const parseDataText = (text: string): Record<string, unknown> => {
@@ -230,12 +267,97 @@ function sideReport(label: string, data: Record<string, unknown>): SideReport {
 }
 
 export function compareSandboxes(dirA: string, dirB: string, options: CompareOptions = {}): Promise<CompareReport> {
-  return compareData(readDataFile(dirA), readDataFile(dirB), options);
+  return compareSides({ kind: 'sandbox', dir: dirA }, { kind: 'sandbox', dir: dirB }, options);
 }
 
 /** 比較兩邊（沙盒或 adb:com.lifesync.app.test） */
 export async function compareSides(sideA: CompareSide, sideB: CompareSide, options: CompareOptions = {}, runAdb?: AdbRunner): Promise<CompareReport> {
-  return compareData(readSide(sideA, runAdb), readSide(sideB, runAdb), options);
+  const galleries: [GalleryListing, GalleryListing] | null = options.gallery ? [readGallerySide(sideA, runAdb), readGallerySide(sideB, runAdb)] : null;
+  return compareData(readSide(sideA, runAdb), readSide(sideB, runAdb), { ...options, galleries });
+}
+
+// ── 圖庫（--gallery）──
+
+/** 暫存檔（兩邊的加密、下載、匯入寫一半的檔案）：不算圖庫的圖 */
+export const isGalleryTempName = (name: string): boolean => /\.(tmp|part)$/i.test(name);
+
+const sha256File = (file: string): string => {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+};
+
+/** 沙盒的圖庫（<沙盒>\gallery\；沒有這個資料夾 = 空的） */
+export function readSandboxGallery(dir: string): GalleryListing {
+  const galleryDir = path.join(dir, 'gallery');
+  const out: GalleryListing = new Map();
+  if (!fs.existsSync(galleryDir)) return out;
+  for (const d of fs.readdirSync(galleryDir, { withFileTypes: true })) {
+    if (!d.isFile() || isGalleryTempName(d.name)) continue;
+    const file = path.join(galleryDir, d.name);
+    out.set(d.name, { bytes: fs.statSync(file).size, sha256: sha256File(file) });
+  }
+  return out;
+}
+
+/**
+ * 手機那邊算圖庫每張的大小和 SHA-256 的 shell 指令（在 App 自己的資料夾裡、用 App 的身分跑，只讀）。
+ * 每個檔案一行：「<大小> <SHA-256>  ./<檔名>」。檔名有空白、中文、#、% 也沒關係（都在雙引號裡，不經過 shell 展開）。
+ */
+export const ADB_GALLERY_SCRIPT =
+  'cd files/gallery 2>/dev/null || exit 0; for f in * .[!.]* ..?*; do [ -f "$f" ] || continue; echo "$(stat -c %s "./$f") $(sha256sum "./$f")"; done';
+
+/** adb 讀圖庫的參數（exec-out：輸出不經過換行轉換；只准測試版 App） */
+export function adbGalleryArgs(side: Extract<CompareSide, { kind: 'adb' }>): string[] {
+  if (side.appId !== ADB_TEST_APP_ID) throw new CompareArgsError(`only ${ADB_TEST_APP_ID} is allowed`);
+  return [...(side.serial ? ['-s', side.serial] : []), 'exec-out', `run-as ${side.appId} sh -c '${ADB_GALLERY_SCRIPT}'`];
+}
+
+/** ADB_GALLERY_SCRIPT 的輸出 → 圖庫（看不懂的行丟錯，訊息不含內容） */
+export function parseAdbGalleryOutput(text: string): GalleryListing {
+  const out: GalleryListing = new Map();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const m = /^(\d+) ([0-9a-f]{64}) {2}\.\/(.+)$/.exec(line.replace(/\r$/, ''));
+    if (!m) throw new Error('could not read the phone gallery listing (run-as failed or an unexpected line)');
+    if (isGalleryTempName(m[3])) continue;
+    out.set(m[3], { bytes: Number(m[1]), sha256: m[2] });
+  }
+  return out;
+}
+
+/** 讀一邊的圖庫 */
+export function readGallerySide(side: CompareSide, runAdb: AdbRunner = defaultAdbRunner): GalleryListing {
+  if (side.kind === 'sandbox') return readSandboxGallery(side.dir);
+  return parseAdbGalleryOutput(runAdb(adbGalleryArgs(side)).toString('utf-8'));
+}
+
+/** 比兩邊的圖庫；refs 給了時只看這些名稱（referenced） */
+export function compareGalleries(a: GalleryListing, b: GalleryListing, scope: GalleryScope, refs: ReadonlySet<string> | null = null): GalleryCompareReport {
+  const pick = (m: GalleryListing) => (refs ? new Map([...m].filter(([n]) => refs.has(n))) : m);
+  const A = pick(a);
+  const B = pick(b);
+  const report: GalleryCompareReport = { scope, countA: A.size, countB: B.size, same: 0, onlyA: [], onlyB: [], differ: [], missingBoth: [] };
+  for (const [name, info] of A) {
+    const other = B.get(name);
+    if (!other) report.onlyA.push(name);
+    else if (other.sha256 !== info.sha256 || other.bytes !== info.bytes) report.differ.push(name);
+    else report.same++;
+  }
+  for (const name of B.keys()) if (!A.has(name)) report.onlyB.push(name);
+  if (refs) for (const name of refs) if (!A.has(name) && !B.has(name)) report.missingBoth.push(name);
+  for (const list of [report.onlyA, report.onlyB, report.differ, report.missingBoth]) list.sort();
+  return report;
 }
 
 /** 比較兩份已經讀進來的資料檔 */
@@ -306,6 +428,15 @@ export async function compareData(dataA: Record<string, unknown>, dataB: Record<
     cloud = { checked: true, files, ownFilesFound };
   }
 
+  let gallery: GalleryCompareReport | null = null;
+  if (options.gallery && options.galleries) {
+    const refs = options.gallery === 'referenced' ? new Set([...referencedGalleryNames(contentA), ...referencedGalleryNames(contentB)]) : null;
+    gallery = compareGalleries(options.galleries[0], options.galleries[1], options.gallery, refs);
+    if (gallery.onlyA.length) problems.push(`gallery: ${gallery.onlyA.length} file(s) only in A`);
+    if (gallery.onlyB.length) problems.push(`gallery: ${gallery.onlyB.length} file(s) only in B`);
+    if (gallery.differ.length) problems.push(`gallery: ${gallery.differ.length} file(s) differ (SHA-256)`);
+  }
+
   const counters = metaA && isObj(metaA.counters) ? Object.keys(metaA.counters).length : 0;
   return {
     ok: problems.length === 0,
@@ -321,6 +452,7 @@ export async function compareData(dataA: Record<string, unknown>, dataB: Record<
     sides,
     tickets: { equal: ticketsEqual, expected, matchesExpected },
     cloud,
+    gallery,
     problems,
   };
 }
@@ -356,6 +488,14 @@ export function formatReport(r: CompareReport): string {
       );
     }
   } else lines.push('cloud: not checked (no --cloud)');
+  if (r.gallery) {
+    const g = r.gallery;
+    // 只印個數和「只有一邊有／不一樣」的檔名，不印內容
+    const named = [...g.onlyA.map((n) => `only A: ${n}`), ...g.onlyB.map((n) => `only B: ${n}`), ...g.differ.map((n) => `differ: ${n}`)].slice(0, MAX_PATHS);
+    lines.push(
+      `gallery (${g.scope}): A ${g.countA}, B ${g.countB}, same ${g.same}, only in A ${g.onlyA.length}, only in B ${g.onlyB.length}, differ ${g.differ.length}${g.scope === 'referenced' ? `, missing on both ${g.missingBoth.length}` : ''}${list(named)}`,
+    );
+  }
   lines.push(r.ok ? 'RESULT: identical' : `RESULT: ${r.problems.length} problem(s)\n  - ${r.problems.join('\n  - ')}`);
   return lines.join('\n');
 }
@@ -368,6 +508,7 @@ export interface CompareArgs {
   cloud: string | null;
   config: string;
   expectTickets: number | null;
+  gallery: GalleryScope | null;
 }
 
 export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
@@ -375,6 +516,7 @@ export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
   let cloud: string | null = null;
   let config = path.join(tmpRoot, SYNC_TEST_CONFIG_DIR_NAME, 'config.json');
   let expectTickets: number | null = null;
+  let gallery: GalleryScope | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -388,15 +530,17 @@ export function parseArgs(argv: string[], tmpRoot = os.tmpdir()): CompareArgs {
       const v = value();
       if (!/^-?\d+$/.test(v)) throw new CompareArgsError('--expect-tickets must be an integer');
       expectTickets = Number(v);
-    } else if (arg.startsWith('--')) throw new CompareArgsError(`unknown option ${arg}`);
+    } else if (arg === '--gallery') gallery = gallery ?? 'all';
+    else if (arg === '--gallery-referenced') gallery = 'referenced';
+    else if (arg.startsWith('--')) throw new CompareArgsError(`unknown option ${arg}`);
     else positional.push(parseSide(arg));
   }
   if (positional.length !== 2) {
     throw new CompareArgsError(
-      `usage: node scripts/sync-compare.ts <sandboxA|adb:${ADB_TEST_APP_ID}[@serial]> <sandboxB|adb:…> [--cloud <mock root>] [--config <file>] [--expect-tickets <n>]`,
+      `usage: node scripts/sync-compare.ts <sandboxA|adb:${ADB_TEST_APP_ID}[@serial]> <sandboxB|adb:…> [--cloud <mock root>] [--config <file>] [--expect-tickets <n>] [--gallery | --gallery-referenced]`,
     );
   }
-  return { sideA: positional[0], sideB: positional[1], cloud, config, expectTickets };
+  return { sideA: positional[0], sideB: positional[1], cloud, config, expectTickets, gallery };
 }
 
 async function main() {
@@ -429,7 +573,7 @@ async function main() {
       masterPassword = null;
     }
   }
-  const report = await compareSides(args.sideA, args.sideB, { cloudDavDir, masterPassword, expectTickets: args.expectTickets });
+  const report = await compareSides(args.sideA, args.sideB, { cloudDavDir, masterPassword, expectTickets: args.expectTickets, gallery: args.gallery });
   console.log(formatReport(report));
   process.exit(report.ok ? 0 : 1);
 }

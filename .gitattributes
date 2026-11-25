@@ -4,3 +4,8 @@ android/app/src/test/resources/gallery-crypto/fixtures.json -binary text eol=lf
 
 # 畫面快照（tests/__snapshots__）：vitest 逐字比對，換行符號不能被 Git 換成 CRLF
 tests/__snapshots__/** text eol=lf
+
+# 完整備份 zip 的互通測試檔（tests/zipInterop.test.ts、BackupZipInteropTest.kt）：zip 一個位元組都不能變
+android/app/src/test/resources/backup-zip/*.zip binary
+tests/fixtures/backup-zip/** binary
+android/app/src/test/resources/backup-zip/interop-spec.json text eol=lf

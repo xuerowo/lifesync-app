@@ -124,7 +124,7 @@ object BackupZip {
         // 第一遍：每張圖算 CRC、SHA-256、大小（STORED 的檔頭要先寫這些）
         val images = ArrayList<ExportImage>(files.size)
         for (f in files) {
-            cancel.check()
+            // 取消在下面讀檔的迴圈裡檢查（每讀一段一次，空檔也會檢查一次）
             val crc = CRC32()
             val md = MessageDigest.getInstance("SHA-256")
             var n = 0L
@@ -141,6 +141,9 @@ object BackupZip {
                         bytesDone += r
                     }
                 }
+            } catch (e: BackupZipException) {
+                // 取消（CANCELLED）也是 IOException：照原樣丟出去，不要變成「讀不到圖片」
+                throw e
             } catch (e: FileNotFoundException) {
                 skipped++
                 continue

@@ -6,7 +6,7 @@
 
 import type { LifeSyncData } from '../types/data.ts';
 import type { ElectronAPI } from '../types/electronApi.ts';
-import { sizeText } from './galleryText.ts';
+import { approxSizeText } from './galleryText.ts';
 
 export const SNAPSHOT_REASONS = {
   cloudRestore: 'before-cloud-restore',
@@ -88,7 +88,7 @@ const dateTimeText = (iso: string): string | null => {
 export function fullBackupSummaryText(summary: FullBackupSummary): string {
   const images =
     summary.imageCount > 0
-      ? `有 ${summary.imageCount} 張圖片${summary.totalBytes ? `（約 ${sizeText(summary.totalBytes)}）` : ''}`
+      ? `有 ${summary.imageCount} 張圖片${summary.totalBytes ? `（${approxSizeText(summary.totalBytes)}）` : ''}`
       : '沒有圖片';
   const lines: string[] = [];
   if (summary.kind === 'folder') {
