@@ -15,7 +15,9 @@ import { canRestoreLatestBackup, fetchAppData, messageOf, persistData, restoreLa
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import { getDesktopSync } from '../platform/desktopSync.ts';
 import { getGallerySync } from '../platform/gallerySyncInstance.ts';
-import { OLD_BACKUP_WHOLE_RESTORE_CONFIRM } from '../domain/newSyncText.ts';
+import { oldBackupWholeRestoreConfirm } from '../domain/newSyncText.ts';
+import { detectPlatform } from '../platform/detect.ts';
+import { cloudTransportChanged } from '../platform/newSyncActivation.ts';
 import type { DesktopLoadResult, DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
@@ -283,7 +285,9 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
         // 新同步：主程序（手機是 appData.ts 的還原）已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
         // 沒有 _sync 的舊備份會讓兩台一起回到那份：開始同步前先問用戶
         const { loaded } = await loadWithSync(sync, () =>
-          sync.restoreFromBackup(toLoadResult(res), { confirmWholeRestore: () => confirm(OLD_BACKUP_WHOLE_RESTORE_CONFIRM) }),
+          sync.restoreFromBackup(toLoadResult(res), {
+            confirmWholeRestore: () => confirm(oldBackupWholeRestoreConfirm(detectPlatform() === 'capacitor' ? 'phoneUser' : 'sandbox')),
+          }),
         );
         if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       } else {
@@ -314,6 +318,18 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   useEffect(() => {
     newSync?.noteChange(data);
   }, [data, newSync]);
+
+  // 第 6 階段 S5：電腦版用自己的雲端設定開著新同步時（configSource 'user'），網址、使用者名稱、應用程式密碼改了就重建連線
+  // （下一次同步用新的設定）。主密碼不算：新同步開著時不能改（控制器一直用第一次用上的那個）。
+  // 'test'（沙盒的測試設定）和手機都不經過這裡（手機的設定頁存檔後自己呼叫 reconfigure）
+  const userCloudSync = newSync?.configSource === 'user' ? newSync : null;
+  const lastCloudConfigRef = useRef<LifeSyncData['cloudConfig'] | null>(null);
+  useEffect(() => {
+    if (!userCloudSync || isLoading) return;
+    const prev = lastCloudConfigRef.current;
+    lastCloudConfigRef.current = data.cloudConfig;
+    if (prev && cloudTransportChanged(prev, data.cloudConfig)) userCloudSync.reconfigure();
+  }, [data.cloudConfig, userCloudSync, isLoading]);
 
   // 手機（Capacitor）退到背景時，把還在等的存檔馬上存完：之後 App 隨時可能被滑掉或被系統關掉。
   // 電腦版關窗時由下面的 beforeunload 同步存檔處理；電腦版和瀏覽器模式這裡什麼都不做。
