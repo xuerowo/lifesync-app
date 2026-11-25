@@ -9,6 +9,7 @@ import { useAppData } from './contexts/useAppData.ts';
 import { usePomodoroAutoAdvance } from './hooks/usePomodoroAutoAdvance.ts';
 import { useBackHandler, useBackNavigation } from './hooks/useBackHandler.ts';
 import { DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB, backNavStep } from './platform/backStack.ts';
+import { useSystemBarStyle } from './platform/systemBars.ts';
 
 // Utils & Constants
 import { generateTeethPath } from './utils/index.ts';
@@ -132,6 +133,9 @@ const App = () => {
   useBackHandler(!!rewardToShow && !rewardToShow.isMulti, rewardStage === 'revealed' ? () => setRewardToShow(null) : null);
   // 放大的圖片：返回＝關閉（從抽卡畫面點開的，因為比較晚打開，會先關圖片）
   useBackHandler(!!lightboxImage, () => setLightboxImage(null));
+  // 單抽、看大圖都是深色全螢幕：Android 系統列換成淺色圖示
+  useSystemBarStyle('dark', !!rewardToShow && !rewardToShow.isMulti);
+  useSystemBarStyle('dark', !!lightboxImage);
 
   // 舊版「每秒 +1」累計用的欄位已經換算進時間軸，不再需要
   useEffect(() => {
@@ -278,7 +282,7 @@ const App = () => {
                 initial={{ y: 100, x: '-50%', opacity: 0 }}
                 animate={{ y: 0, x: '-50%', opacity: 1 }}
                 exit={{ y: 100, x: '-50%', opacity: 0 }}
-                className="fixed bottom-8 left-1/2 z-[1000] w-full max-w-md px-6 pointer-events-auto"
+                className="fixed bottom-[calc(2rem+var(--app-safe-bottom))] left-1/2 z-[1000] w-full max-w-md px-6 pointer-events-auto"
             >
                 <div className="bg-white/90 backdrop-blur-2xl rounded-[32px] border-2 border-sky-400 shadow-[0_20px_50px_rgba(14,165,233,0.3)] p-6 space-y-4 relative overflow-hidden group">
                     <div className="flex items-center justify-between">
@@ -536,8 +540,8 @@ const App = () => {
       <PriorityManager isOpen={isPriorityManagerOpen} onClose={() => setIsPriorityManagerOpen(false)} />
 
       {lightboxImage && (
-        <div className="fixed inset-0 z-[500] bg-black/95 backdrop-blur-2xl flex items-center justify-center p-4 animate-in fade-in duration-300 cursor-zoom-out" onClick={() => setLightboxImage(null)}>
-          <button title="關閉" aria-label="關閉" className="absolute top-6 right-6 p-3 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors z-[510]" onClick={(e) => { e.stopPropagation(); setLightboxImage(null); }}><X className="w-8 h-8" /></button>
+        <div className="fixed inset-0 z-[500] bg-black/95 backdrop-blur-2xl flex items-center justify-center safe-p-4 animate-in fade-in duration-300 cursor-zoom-out" onClick={() => setLightboxImage(null)}>
+          <button title="關閉" aria-label="關閉" className="absolute top-[calc(1.5rem+var(--app-safe-top))] right-[calc(1.5rem+var(--app-safe-right))] p-3 bg-white/10 hover:bg-white/20 rounded-full text-white transition-colors z-[510]" onClick={(e) => { e.stopPropagation(); setLightboxImage(null); }}><X className="w-8 h-8" /></button>
           <IpcImage
             src={lightboxImage}
             className="max-w-full max-h-full object-contain shadow-2xl animate-in zoom-in-95 duration-300"
@@ -545,7 +549,7 @@ const App = () => {
         </div>
       )}
 
-      <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-[400] pointer-events-none">
+      <div className="fixed bottom-[calc(8rem+var(--app-safe-bottom))] left-1/2 -translate-x-1/2 z-[400] pointer-events-none">
         <AnimatePresence>
           {ticketNotification && (
             <motion.div
@@ -592,7 +596,7 @@ const App = () => {
       )}
 
       {rewardToShow && !rewardToShow.isMulti && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-sky-950/80 backdrop-blur-3xl p-6 animate-in fade-in duration-500">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-sky-950/80 backdrop-blur-3xl safe-p-6 animate-in fade-in duration-500">
           <div className="absolute inset-0 overflow-hidden pointer-events-none"><div className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] rounded-full blur-[100px] transition-all duration-1000 ${rewardStage === 'revealed' ? (rewardToShow.rarity === 'UR' ? 'bg-rose-500/30' : rewardToShow.rarity === 'SSR' ? 'bg-amber-500/30' : rewardToShow.rarity === 'SR' ? 'bg-purple-500/30' : rewardToShow.rarity === 'R' ? 'bg-sky-500/30' : 'bg-slate-500/30') : 'bg-sky-500/10'}`} /></div>
           <div className={`fixed inset-0 bg-white z-[250] pointer-events-none transition-opacity duration-1000 ${rewardStage === 'opening' ? 'opacity-100' : 'opacity-0'}`} />
           {rewardStage !== 'revealed' && (

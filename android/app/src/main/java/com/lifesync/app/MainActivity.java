@@ -7,6 +7,7 @@ import com.lifesync.app.alarm.PomodoroAlarmPlugin;
 import com.lifesync.app.files.FilesPlugin;
 import com.lifesync.app.gallery.GalleryCryptoPlugin;
 import com.lifesync.app.secure.CloudConfigPlugin;
+import com.lifesync.app.ui.EdgeInsetsListener;
 import com.lifesync.app.webdav.WebDavPlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -21,5 +22,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FilesPlugin.class);
         registerPlugin(CloudConfigPlugin.class);
         super.onCreate(savedInstanceState);
+        // 畫面延伸到狀態列、手勢列底下，系統列的位置用 --safe-area-inset-* 告訴網頁（ui/EdgeInsets.kt）。
+        // 要在 super.onCreate 之後：那時 WebView 和 bridge 才建好。
+        EdgeInsetsListener.install(this, getBridge());
     }
 }

@@ -39,7 +39,7 @@ const NoteEditor = ({ editingNote, setEditingNote }: NoteEditorProps) => {
   useBackHandler(true, handleClose); // Android 返回鍵＝按 X（有沒存的修改時照樣先問）
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
