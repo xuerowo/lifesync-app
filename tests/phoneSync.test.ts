@@ -432,6 +432,52 @@ describe('什麼時候同步', () => {
     expect(phone.outcomes.count).toBe(afterFirst);
   }, T);
 
+  it('進背景後幾秒內又回來：回到前景照樣同步（進背景那次同步不算在 10 秒間隔裡）', async () => {
+    const { desktop, phone } = await desktopThenPhone();
+    phone.clock.offset += 11_000;
+    const before = phone.outcomes.count;
+    phone.pause();
+    await waitForOutcome(phone.sync, phone.outcomes, before + 1);
+    // 不在的這幾秒，電腦改了東西
+    await edit(desktop.sync, addNote('during-short-break'));
+    expectSynced(await desktop.sync.syncNow());
+    phone.clock.offset += 3_000;
+    phone.resume();
+    await waitForOutcome(phone.sync, phone.outcomes, before + 2);
+    expect(hasNote(phone.sync.currentData(), 'during-short-break')).toBe(true);
+  }, T);
+
+  it('存雲端設定時舊的連線還在同步：等它跑完才用新設定同步', async () => {
+    const listeners = new Set<() => void>();
+    const state = { syncing: true };
+    const order: string[] = [];
+    const controller = {
+      getStatus: () => ({ syncing: state.syncing }),
+      subscribe: (l: () => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      reconfigure: () => order.push('reconfigure'),
+      syncNow: async () => {
+        order.push(`syncNow(syncing=${state.syncing})`);
+        return null;
+      },
+    } as unknown as DesktopSync;
+    const cloudConfig: LifeSyncCloudConfigPlugin = {
+      ...testCloudConfig(),
+      getUserConfig: async () => ({ status: 'missing' }),
+      setUserConfig: async () => {},
+    };
+    const cloud = createPhoneCloud({ cloudConfig, webdav: createFakeWebDavPlugin(), controller: async () => controller });
+    const saving = cloud.save({ url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD, masterPassword: MASTER });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(order).toEqual(['reconfigure']);
+    state.syncing = false;
+    listeners.forEach((l) => l());
+    expect(await saving).toEqual({ ok: true, outcome: null });
+    expect(order).toEqual(['reconfigure', 'syncNow(syncing=false)']);
+  });
+
   it('最後一次修改後 30 秒（假計時器）：同步上傳', async () => {
     const { desktop, phone } = await desktopThenPhone();
     await edit(phone.sync, addNote('idle-edit'));
@@ -638,6 +684,8 @@ describe('雲端設定', () => {
     };
     const calls: string[] = [];
     const controller = {
+      getStatus: () => ({ syncing: false }),
+      subscribe: () => () => {},
       reconfigure: () => calls.push('reconfigure'),
       syncNow: async (trigger?: string) => {
         calls.push(`syncNow:${trigger}`);

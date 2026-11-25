@@ -12,7 +12,8 @@
 // 手機永遠不會用到的：saveDataSync、syncIdentityBumpSync（沒有關窗前的同步存檔）、syncDav（連線走 phoneSyncTransport.ts）、
 // syncRequestClose（closeTarget 是 null）、cloudDownload（legacyRestore 是 false）。一律回失敗，不碰任何東西。
 //
-// 這個檔不 import 任何外掛：外掛由 phoneSync.ts 傳進來，測試時換成假的。
+// 外掛（檔案、雲端設定、App 事件）都由 phoneSync.ts 傳進來，測試時換成假的。這裡只從 cloudConfigPlugin.ts 拿錯誤代號的判斷
+// （那個檔載入時會登記外掛，但不會呼叫它；這個檔只在手機上和測試裡載入）。
 
 import { cloudConfigErrorCode } from './cloudConfigPlugin.ts';
 import type { LifeSyncCloudConfigPlugin } from './cloudConfigPlugin.ts';

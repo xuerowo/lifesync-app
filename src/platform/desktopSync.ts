@@ -731,7 +731,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   };
 
   const syncNow = (trigger = 'manual'): Promise<SyncOutcome | null> => {
-    if (trigger !== 'manual') lastAutoSyncAt = now();
+    // 關窗前（手機是進背景）那次不算：手機進背景後幾秒內又回來時，回到前景照樣同步（電腦版關窗後程式就結束了，沒有差別）
+    if (trigger !== 'manual' && trigger !== 'close') lastAutoSyncAt = now();
     return running(
       (e) => e.sync(),
       (o) => o,

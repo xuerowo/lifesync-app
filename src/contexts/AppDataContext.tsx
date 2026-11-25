@@ -163,21 +163,17 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     const seq = ++saveSeqRef.current;
     const retrying = saveFailedRef.current;
     if (retrying) setIsRetryingSave(true);
+    // 新同步：記下正在存哪一份，控制器要「先存好」（flushPending）時同一份不必再排一次。
+    // 整個存檔流程（含失敗的紀錄）做完才算完，等的人才看得到這次是成功還是失敗
+    let inFlight: { target: LifeSyncData; done: Promise<void> } | null = null;
+    let finishInFlight = () => {};
     try {
       const sync = syncRef.current;
       if (sync) {
+        inFlight = { target, done: new Promise<void>((resolve) => { finishInFlight = resolve; }) };
+        inFlightSaveRef.current = inFlight;
         // 新同步：排隊、先加存檔號碼、蓋戳記再寫。這份已經不是畫面上的資料時略過（較新的會自己存）
-        const run = sync.save(target);
-        // 記下正在存哪一份：控制器要「先存好」（flushPending）時，同一份不必再排一次
-        const entry = { target, done: run.then(() => undefined, () => undefined) };
-        inFlightSaveRef.current = entry;
-        let saved: boolean;
-        try {
-          saved = await run;
-        } finally {
-          if (inFlightSaveRef.current === entry) inFlightSaveRef.current = null;
-        }
-        if (!saved) return;
+        if (!(await sync.save(target))) return;
       } else {
         await persistData(target);
       }
@@ -195,6 +191,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       }
     } finally {
       if (retrying) setIsRetryingSave(false);
+      if (inFlight && inFlightSaveRef.current === inFlight) inFlightSaveRef.current = null;
+      finishInFlight();
     }
   }, [clearSaveFailure]);
 
@@ -225,13 +223,16 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
         flushPending: async () => {
           pendingSaveRef.current.cancel();
           if (!canSaveRef.current) return;
-          const current = sync.currentData();
-          if (!current || (current === savedDataRef.current && !saveFailedRef.current)) return;
-          // 同一份正在存（0.5 秒的延遲剛到、或另一個「先存好」剛開始）：等它存完就好，不再多存一次
+          const needsSave = (d: LifeSyncData | null): d is LifeSyncData => Boolean(d) && (d !== savedDataRef.current || saveFailedRef.current);
+          let current = sync.currentData();
+          if (!needsSave(current)) return;
+          // 同一份正在存（0.5 秒的延遲剛到、或另一個「先存好」剛開始）：等它做完；存好了就不再多存一次，
+          // 失敗了（或期間又改了）才再存
           const inFlight = inFlightSaveRef.current;
           if (inFlight && inFlight.target === current) {
             await inFlight.done;
-            return;
+            current = sync.currentData();
+            if (!needsSave(current)) return;
           }
           await saveDataNow(current);
         },

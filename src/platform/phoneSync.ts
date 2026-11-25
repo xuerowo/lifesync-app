@@ -220,11 +220,30 @@ export interface PhoneCloudDeps {
   webdav: PhoneWebDav;
   /** 目前的同步控制器（預設 getDesktopSync()） */
   controller: () => Promise<SyncController | null>;
+  /** 存設定後、同步前，最多等正在跑的同步幾毫秒（預設 20 秒） */
+  idleWaitMs?: number;
 }
 
 const failure = (code: string, error: string): PhoneCloudFailure => ({ ok: false, code, error });
 
-export function createPhoneCloud({ cloudConfig, webdav, controller }: PhoneCloudDeps): PhoneCloud {
+/** 等控制器沒有在同步（最多 ms 毫秒；時間到就不等了） */
+function waitUntilIdle(c: SyncController, ms: number): Promise<void> {
+  if (!c.getStatus().syncing) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let unsubscribe: () => void = () => {};
+    const done = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    unsubscribe = c.subscribe(() => {
+      if (!c.getStatus().syncing) done();
+    });
+  });
+}
+
+export function createPhoneCloud({ cloudConfig, webdav, controller, idleWaitMs = 20_000 }: PhoneCloudDeps): PhoneCloud {
   /** 已經存的用戶設定（含密碼，只在這個檔裡用）；沒有或讀不出來時 null */
   const storedUserConfig = async (): Promise<CloudConfig | null> => {
     try {
@@ -241,7 +260,9 @@ export function createPhoneCloud({ cloudConfig, webdav, controller }: PhoneCloud
     const stored = needsStored ? await storedUserConfig() : null;
     const sameServer = stored !== null && stored.url === input.url && stored.username === input.username;
     const password = input.password ?? (sameServer ? stored.password : undefined);
-    if (password === undefined) return failure('PASSWORD_REQUIRED', '網址或帳號改了，請重新輸入雲端的應用程式密碼。');
+    if (password === undefined) {
+      return failure('PASSWORD_REQUIRED', stored ? '網址或帳號改了，請重新輸入雲端的應用程式密碼。' : '請輸入雲端的應用程式密碼。');
+    }
     const masterPassword = input.masterPassword ?? stored?.masterPassword ?? '';
     if (needMaster && !masterPassword) return failure('MASTER_PASSWORD_REQUIRED', '請輸入主密碼。');
     return { url: input.url, username: input.username, password, masterPassword };
@@ -288,6 +309,8 @@ export function createPhoneCloud({ cloudConfig, webdav, controller }: PhoneCloud
       const c = await reconnect();
       let outcome: SyncOutcome | null = null;
       try {
+        // 舊的連線還在同步時先等它跑完（最多 idleWaitMs），免得新舊兩個引擎同時同步（B2 雖然無害，但能少就少）
+        if (c) await waitUntilIdle(c, idleWaitMs);
         outcome = c ? await c.syncNow('manual') : null;
       } catch {
         outcome = null;
