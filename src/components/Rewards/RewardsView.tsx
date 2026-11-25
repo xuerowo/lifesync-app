@@ -532,6 +532,7 @@ const RewardsView = ({
                                       <IpcImage
                                         src={imgPath}
                                         autoDownload="unmetered"
+                                        tinyPlaceholder="narrow"
                                         className={`w-full h-full object-cover transition-all duration-500 ${blurImages ? 'blur-md scale-110' : 'blur-0 scale-100'}`}
                                       />
                                     </div>
@@ -901,6 +902,7 @@ const RewardsView = ({
                               <IpcImage
                                 src={h.prize.content}
                                 className="w-full h-full object-cover"
+                                tinyPlaceholder="always"
                               />
                             </div>
                           ) : (
@@ -992,7 +994,7 @@ const RewardsView = ({
                       </label>
                       {h.prize.type === 'image' ? (
                         <div className="w-12 h-12 rounded-xl bg-black overflow-hidden border border-sky-100 shrink-0 shadow-sm">
-                          <IpcImage src={h.prize.content} className="w-full h-full object-cover" />
+                          <IpcImage src={h.prize.content} className="w-full h-full object-cover" tinyPlaceholder="always" />
                         </div>
                       ) : (
                         <div className="w-12 h-12 rounded-xl bg-sky-50 flex items-center justify-center text-sky-400 shrink-0 border border-sky-100">
