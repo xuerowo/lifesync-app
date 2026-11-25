@@ -32,6 +32,9 @@ const electronAPI: ElectronAPI = {
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
   exportFullBackup: (payload) => ipcRenderer.invoke('export-full-backup', payload),
   importFullBackup: (backupDir) => ipcRenderer.invoke('import-full-backup', backupDir),
+  // 新同步打開時的資料夾還原分兩步（先讀資料、整份還原的第一步之後才放圖片）；沒開時主程序只回 NEW_SYNC_DISABLED
+  readFullBackupData: (backupDir) => ipcRenderer.invoke('full-backup-read-data', backupDir),
+  restoreFullBackupGallery: (backupDir) => ipcRenderer.invoke('full-backup-restore-gallery', backupDir),
   // 回傳取消監聽的函式；畫面卸載（或開發模式重跑 effect）時呼叫，監聽才不會越積越多
   onCloudProgress: (callback) => {
     const handler = (event: IpcRendererEvent, data: CloudProgress) => callback(data);

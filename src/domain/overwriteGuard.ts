@@ -6,6 +6,7 @@
 
 import type { LifeSyncData } from '../types/data.ts';
 import type { ElectronAPI } from '../types/electronApi.ts';
+import { sizeText } from './galleryText.ts';
 
 export const SNAPSHOT_REASONS = {
   cloudRestore: 'before-cloud-restore',
@@ -56,6 +57,78 @@ export const CONFIRM_BACKUP_RESTORE =
   '目前所有的計畫、任務、完成紀錄、抽卡券、筆記等，都會換成備份裡的內容；同名的圖庫圖片也會被備份裡的蓋掉。\n' +
   CLOUD_CONFIG_NOTE + '\n\n' +
   '覆蓋前會先自動把目前的資料備份一份（程式資料夾裡的 backups 資料夾，不含圖庫圖片），萬一按錯還救得回來。';
+
+/** 完整備份的內容（確認文字裡說明「這份備份是什麼」用） */
+export interface FullBackupSummary {
+  /** 'zip'：完整備份檔；'folder'：以前的備份資料夾 */
+  kind: 'zip' | 'folder';
+  /** 有說明檔（manifest）時：匯出時間（ISO 字串）和哪一邊匯出的；沒有時 null */
+  createdAt?: string | null;
+  createdBy?: 'desktop' | 'phone' | null;
+  /** 能還原的圖片張數 */
+  imageCount: number;
+  /** 圖片合計大小；不知道時不給 */
+  totalBytes?: number | null;
+  /** 匯出時資料用到、但那台沒有的圖片張數 */
+  missingReferencedImages?: number;
+  /** 讀的時候就發現壞掉、不會還原的圖片張數 */
+  badImages?: number;
+}
+
+const dateTimeText = (iso: string): string | null => {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return null;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** 「這份備份：…」那一段 */
+export function fullBackupSummaryText(summary: FullBackupSummary): string {
+  const images =
+    summary.imageCount > 0
+      ? `有 ${summary.imageCount} 張圖片${summary.totalBytes ? `（約 ${sizeText(summary.totalBytes)}）` : ''}`
+      : '沒有圖片';
+  const lines: string[] = [];
+  if (summary.kind === 'folder') {
+    lines.push(`這個備份資料夾裡${images}。`);
+  } else {
+    const when = summary.createdAt ? dateTimeText(summary.createdAt) : null;
+    const who = summary.createdBy === 'phone' ? '在手機上' : summary.createdBy === 'desktop' ? '在電腦上' : '';
+    lines.push(
+      when
+        ? `這份備份：${when} ${who}匯出，${images}。`
+        : `這份備份沒有說明檔（可能是把以前的備份資料夾壓縮成的 zip），${images}。`,
+    );
+  }
+  if (summary.badImages && summary.badImages > 0) lines.push(`其中 ${summary.badImages} 張圖片壞了（內容對不上），不會還原。`);
+  if (summary.missingReferencedImages && summary.missingReferencedImages > 0) {
+    lines.push(
+      `匯出時有 ${summary.missingReferencedImages} 張資料用到的圖片不在那台上，所以備份裡沒有；還原後雲端上有的話會自動下載。`,
+    );
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 新同步打開時（手機一律是）還原完整備份（zip，或電腦上以前的備份資料夾）的確認文字。
+ * 和 CONFIRM_BACKUP_RESTORE 不同：圖庫裡已經有同名的圖片一律保留這台的，不會被蓋掉（第 5 階段計畫 D17）。
+ * 呼叫的地方再用 withWholeRestoreSyncNote 加上兩台一起回到這份資料的說明。
+ */
+export function confirmFullBackupRestoreMessage(
+  summary: FullBackupSummary,
+  { device = 'computer' }: { device?: 'computer' | 'phone' } = {},
+): string {
+  const phone = device === 'phone';
+  return (
+    `確定要用這份完整備份，取代${phone ? '這支手機' : '這台電腦'}上目前的資料嗎？\n\n` +
+    `${fullBackupSummaryText(summary)}\n\n` +
+    '目前所有的計畫、任務、完成紀錄、抽卡券、筆記等，都會換成備份裡的內容。\n' +
+    `備份裡的圖片只會補上${phone ? '這支手機' : '圖庫裡'}沒有的；已經有同名的圖片一律保留原本的，不會被蓋掉。\n` +
+    (phone ? PHONE_CLOUD_CONFIG_NOTE : CLOUD_CONFIG_NOTE) +
+    '\n\n' +
+    (phone ? PHONE_KEEP_NOTE : '覆蓋前會先自動把目前的資料備份一份（程式資料夾裡的 backups 資料夾，不含圖庫圖片），萬一按錯還救得回來。')
+  );
+}
 
 /**
  * 匯入單一 JSON 檔的確認文字。

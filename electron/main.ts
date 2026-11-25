@@ -27,6 +27,8 @@ import type {
   ExportFullBackupResult,
   ImportFullBackupResult,
   LoadResult,
+  ReadFullBackupDataResult,
+  RestoreFullBackupGalleryResult,
   RestoreBackupResult,
   SaveResult,
   SaveSyncResult,
@@ -783,6 +785,67 @@ ipcMain.handle('import-full-backup', async (event, backupDir: string): Promise<I
         listError: gallery.listError,
         // 只有不覆蓋（新同步打開）時才有這兩個欄位
         ...(gallery.conflicts ? { skippedSame: gallery.skippedSame ?? 0, conflicts: gallery.conflicts } : {}),
+      },
+    };
+  } catch (error) {
+    return { success: false, error: describeFileError(error, { action: 'restore-backup' }) };
+  }
+});
+
+// 新同步打開時的「還原以前的資料夾備份」（第 5 階段計畫 D17 的順序）：分成兩步，畫面在中間做整份還原的第一步
+// （先同步、拍快照；沒同步成功就停下，這時什麼都還沒改）。上面的 import-full-backup 是新同步沒打開時用的，完全照舊。
+// 兩個 IPC 一定註冊；新同步沒打開時只回 NEW_SYNC_DISABLED，不讀任何檔案。
+const FULL_BACKUP_FOLDER_DISABLED = { success: false, code: 'NEW_SYNC_DISABLED', error: '新同步沒有打開' } as const;
+
+// 第一步：讀出 lifesync-data.json 並確認是 LifeSync 的資料，數一下 gallery 裡有幾個檔案（不改任何東西）
+ipcMain.handle('full-backup-read-data', async (_event, backupDir: unknown): Promise<ReadFullBackupDataResult> => {
+  if (!NEW_SYNC_ENABLED) return FULL_BACKUP_FOLDER_DISABLED;
+  if (typeof backupDir !== 'string' || backupDir === '') return { success: false, error: '沒有選備份資料夾' };
+  try {
+    const jsonData: unknown = JSON.parse(await fs.readFile(path.join(backupDir, 'lifesync-data.json'), 'utf-8'));
+    if (!isImportableData(jsonData)) return { success: false, error: NOT_LIFESYNC_BACKUP_MESSAGE };
+    let imageCount = 0;
+    try {
+      const entries = await fs.readdir(path.join(backupDir, 'gallery'), { withFileTypes: true });
+      imageCount = entries.filter((entry) => entry.isFile()).length;
+    } catch (readError) {
+      // 沒有 gallery 資料夾＝沒有圖片；其他讀不到的情況到第二步再照實回報
+      if (nodeError(readError).code !== 'ENOENT') console.warn('[full-backup-read-data] 讀不到備份裡的圖庫:', readError);
+    }
+    return { success: true, data: jsonData, imageCount };
+  } catch (error) {
+    return { success: false, error: describeFileError(error, { action: 'restore-backup' }) };
+  }
+});
+
+// 第二步：把備份裡的圖片放回圖庫，一律不蓋掉（內容相同略過、不同保留本機的並列成衝突）；可以用「中斷」取消
+ipcMain.handle('full-backup-restore-gallery', async (event, backupDir: unknown): Promise<RestoreFullBackupGalleryResult> => {
+  if (!NEW_SYNC_ENABLED) return FULL_BACKUP_FOLDER_DISABLED;
+  if (typeof backupDir !== 'string' || backupDir === '') return { success: false, error: '沒有選備份資料夾' };
+  abortLocalSync = false;
+  setAbortFlag(false);
+  try {
+    await ensureGalleryDir();
+    await galleryTempsCleaned;
+    const gallery = await restoreBackupGallery(path.join(backupDir, 'gallery'), GALLERY_DIR, {
+      shouldAbort: () => abortLocalSync,
+      onProgress: (progress) => event.sender.send('cloud-progress', progress),
+      overwrite: false,
+    });
+    if (gallery.listError) console.warn('[full-backup-restore-gallery] 讀不到備份裡的圖庫:', gallery.listError);
+    if (gallery.failed > 0) console.warn(`[full-backup-restore-gallery] ${gallery.failed} 張圖片複製失敗:`, gallery.errors);
+    return {
+      success: true,
+      aborted: gallery.aborted,
+      gallery: {
+        found: gallery.found,
+        total: gallery.total,
+        copied: gallery.copied,
+        failed: gallery.failed,
+        errors: gallery.errors,
+        listError: gallery.listError,
+        skippedSame: gallery.skippedSame ?? 0,
+        conflicts: gallery.conflicts ?? [],
       },
     };
   } catch (error) {

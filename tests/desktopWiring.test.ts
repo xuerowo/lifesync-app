@@ -160,6 +160,15 @@ describe('preload.ts 的頻道名稱', () => {
     expect(preload).toContain(`ipcRenderer.on('${BACKUP_ZIP_CHANNELS.progress}', handler)`);
     expect(preload).toContain(`ipcRenderer.removeListener('${BACKUP_ZIP_CHANNELS.progress}', handler)`);
   });
+
+  it('資料夾還原的兩步和 main.ts 註冊的頻道一致', () => {
+    const preload = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.ts'), 'utf-8');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.ts'), 'utf-8');
+    for (const channel of ['full-backup-read-data', 'full-backup-restore-gallery']) {
+      expect(preload).toContain(`ipcRenderer.invoke('${channel}', backupDir)`);
+      expect(main).toContain(`ipcMain.handle('${channel}'`);
+    }
+  });
 });
 
 describe('sync-gallery 處理程序', () => {
