@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Plus, Target, X } from 'lucide-react';
 import { formatTaskTime } from '../../utils/index.ts';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { SHEET_BACKDROP, SHEET_PANEL } from '../Shared/phoneSheet.ts';
 import type { SubTask } from '../../types/data.ts';
 
 interface AddSessionTaskPickerProps {
@@ -40,9 +41,10 @@ const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerPro
   }, []);
 
   return createPortal(
-    <div className="fixed inset-0 z-[450] flex items-center justify-center safe-p-4" role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
+    <div className={`fixed inset-0 z-[450] flex items-center justify-center safe-p-4 ${SHEET_BACKDROP}`} role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
       <div className="absolute inset-0 bg-sky-950/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-white/95 backdrop-blur-2xl rounded-[32px] shadow-2xl border border-white/60 flex flex-col max-h-[80vh] animate-in fade-in">
+      {/* 手機上是從下面滑上來的面板（SHEET_PANEL）；最下面的「完成」讓開手勢列 */}
+      <div className={`relative w-full max-w-md bg-white/95 backdrop-blur-2xl rounded-[32px] shadow-2xl border border-white/60 flex flex-col max-h-[80vh] animate-in fade-in ${SHEET_PANEL}`}>
         <div className="flex items-center justify-between gap-3 p-5 md:p-6 border-b border-sky-100">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-sky-500 text-white flex items-center justify-center shrink-0">
@@ -95,7 +97,7 @@ const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerPro
           )}
         </div>
 
-        <div className="p-4 md:p-5 border-t border-sky-50">
+        <div className="p-4 md:p-5 max-md:pb-[max(1rem,var(--app-safe-bottom))] border-t border-sky-50">
           <button
             onClick={onClose}
             className="w-full py-3 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl font-black transition-all active:scale-95"
