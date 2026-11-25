@@ -239,7 +239,8 @@ export const ACTIVATION_SAVEPOINT_RUNNING = '正在建立存檔點「啟用新�
 
 /** 圖庫檢查說伺服器不給大小（noSize）時，讓用戶選擇不複製舊圖庫、繼續往下 */
 export const ACTIVATION_SKIP_COPY_HINT =
-  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進新同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。';
+  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進新同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。' +
+  '之後用「清掉舊版雲端檔案」時，這些舊圖片也會留著不刪。';
 export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步';
 
 export const ACTIVATION_RETRY_BUTTON = '再試一次';
