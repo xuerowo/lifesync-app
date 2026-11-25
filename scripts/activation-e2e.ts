@@ -1192,7 +1192,12 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
       await desktopSyncNow(main.desktop);
       const join = await phoneSync();
       ev.push(`手機立即同步：${join?.status} started=${join?.started} reason=${join?.reason}`);
-      check(join?.status === 'synced' && join.started === 'join', '手機應該加入電腦那組資料');
+      // App 一打開就自己同步一次（desktopSync.start 的 'load'），加入那一次早在這個手動同步之前完成，所以這裡的 started 通常是 null；
+      // 是不是真的加入了，看雲端有沒有第二台裝置的檔，和後面 sync-compare 的資料組代號是否相同
+      check(join?.status === 'synced', '手機應該同步成功');
+      const deviceFiles = fs.readdirSync(path.join(davDir(ctx), 'LifeSync', 'sync')).filter((n) => n.endsWith('.lsync'));
+      ev.push(`雲端裝置檔 ${deviceFiles.length} 個`);
+      check(deviceFiles.length === 2, `手機加入後雲端應該有 2 個裝置檔，實際 ${deviceFiles.length}`);
       const runAdb: AdbRunner = (args) => {
         const res = spawnSync(adbExe, args, { maxBuffer: 64 * 1024 * 1024 });
         if (res.status !== 0) throw new Error(`adb failed: ${res.stderr?.toString().slice(0, 200)}`);
