@@ -20,6 +20,7 @@ import {
 import { summarizeCleanupItems } from '../../shared/legacyCleanup.ts';
 import type { CleanupPlan } from '../../shared/legacyCleanup.ts';
 import type { ElectronAPI } from '../../types/electronApi.ts';
+import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 
 /** 留著的檔太多時，只列前面這麼多個 */
 const KEPT_LIST_LIMIT = 20;
@@ -45,13 +46,13 @@ interface LegacyCleanupCardProps {
   api: Partial<Pick<ElectronAPI, 'legacyCleanupPlan' | 'legacyCleanupExecute'>> | undefined;
   /** 其他動作進行中時傳 true，按鈕不能按 */
   disabled?: boolean;
-  /** 測試用：畫面上的確認（預設 window.confirm；按「取消」＝不刪） */
+  /** 測試用：畫面上的確認（預設 confirmDestructive：預設按鈕是「取消」；按「取消」＝不刪） */
   confirmAction?: (message: string) => boolean;
 }
 
 const errorMessageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const LegacyCleanupCard = ({ api, disabled = false, confirmAction = (message) => confirm(message) }: LegacyCleanupCardProps) => {
+const LegacyCleanupCard = ({ api, disabled = false, confirmAction = (message) => confirmDestructive(message) }: LegacyCleanupCardProps) => {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<'plan' | 'execute' | null>(null);
   const [plan, setPlan] = useState<CleanupPlan | null>(null);

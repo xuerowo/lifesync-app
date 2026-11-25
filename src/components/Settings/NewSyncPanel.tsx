@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, Archive, CloudCog, RefreshCw, Wrench } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
 import type { ElectronAPI } from '../../types/electronApi.ts';
+import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 import NewSyncActivationProgress from './NewSyncActivationProgress.tsx';
 import {
   CLOSE_FLUSH_FAILED_TEXT,
@@ -146,7 +147,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
   const handleCloseNewSync = () =>
     run(async () => {
       if (!desktopUser?.settingApi?.newSyncSettingSet) return;
-      const ask = desktopUser.confirmAction ?? ((m: string) => confirm(m));
+      const ask = desktopUser.confirmAction ?? ((m: string) => confirmDestructive(m));
       if (!ask(CONFIRM_CLOSE_NEW_SYNC)) return;
       setCloseMessage({ tone: 'warning', text: CLOSE_RUNNING_TEXT });
       let flushed = false;
@@ -183,7 +184,8 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
 
   const handleResolve = (choice: 'useCloud' | 'useLocal') =>
     run(async () => {
-      if (!confirm(choice === 'useCloud' ? (phone ? PHONE_CONFIRM_USE_CLOUD_SET : CONFIRM_USE_CLOUD_SET) : CONFIRM_USE_LOCAL_SET)) return;
+      // 換掉其中一邊的資料：預設按鈕是「取消」（電腦版；手機照舊用一般的 confirm）
+      if (!confirmDestructive(choice === 'useCloud' ? (phone ? PHONE_CONFIRM_USE_CLOUD_SET : CONFIRM_USE_CLOUD_SET) : CONFIRM_USE_LOCAL_SET)) return;
       const outcome = await sync.resolveConflict(choice);
       if (!outcome) {
         setMessage(notReady());

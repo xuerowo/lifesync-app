@@ -51,6 +51,7 @@ import { decodeLsync } from '../../sync/cloudFile.ts';
 import type { LifeSyncData } from '../../types/data.ts';
 import type { ElectronAPI } from '../../types/electronApi.ts';
 import { decryptData } from '../../utils/crypto.ts';
+import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 import { checkNewSyncMaster } from './newSyncMasterCheck.ts';
 import type { DecodeDeviceFile } from './newSyncMasterCheck.ts';
 
@@ -72,7 +73,7 @@ export interface NewSyncActivationCardProps {
   flushPendingSave: () => Promise<boolean>;
   /** 設定頁原本的「上傳到雲端」（會先確認）；回傳有沒有上傳成功 */
   onCloudUpload: () => Promise<boolean>;
-  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框 */
+  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框（預設 confirmDestructive：預設按鈕是「取消」） */
   decrypt?: (data: Uint8Array, password: string) => Promise<string>;
   decodeDeviceFile?: DecodeDeviceFile;
   confirmAction?: (message: string) => boolean;
@@ -156,7 +157,7 @@ const NewSyncActivationCard = ({
   onCloudUpload,
   decrypt = decryptData,
   decodeDeviceFile = decodeLsync,
-  confirmAction = (message) => confirm(message),
+  confirmAction = (message) => confirmDestructive(message),
 }: NewSyncActivationCardProps) => {
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState<string | null>(null);

@@ -504,7 +504,7 @@ ipcMain.on('pomodoro-attention', (event, on: unknown) => {
 // 但主程序不會被卡住，雲端同步等背景工作在訊息框開著時仍會繼續。
 // 只接受主視窗、而且是程式自己頁面送來的要求；其他一律當作按了「取消」。
 function handleDialogRequest(kind: DialogKind, event: IpcMainEvent, message: unknown) {
-  const fallback = kind === 'confirm' ? false : undefined;
+  const fallback = kind === 'alert' ? undefined : false;
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win !== mainWindow || win.isDestroyed() || !isOwnPage(event.senderFrame?.url)) {
     console.warn('[security] 已拒絕不明來源的訊息框要求');
@@ -515,7 +515,7 @@ function handleDialogRequest(kind: DialogKind, event: IpcMainEvent, message: unk
   dialog
     .showMessageBox(win, buildMessageBoxOptions(kind, message))
     .then(
-      ({ response }) => (kind === 'confirm' ? confirmResultFromResponse(response) : undefined),
+      ({ response }) => (kind === 'alert' ? undefined : confirmResultFromResponse(response)),
       (error: unknown) => {
         console.error('[dialog] 顯示訊息框失敗:', nodeError(error).message);
         return fallback;
@@ -533,6 +533,8 @@ function handleDialogRequest(kind: DialogKind, event: IpcMainEvent, message: unk
 
 ipcMain.on('dialog-alert-sync', (event, message) => handleDialogRequest('alert', event, message));
 ipcMain.on('dialog-confirm-sync', (event, message) => handleDialogRequest('confirm', event, message));
+// 會改資料、不能輕易復原的確認：預設按鈕是「取消」（src/utils/nativeDialogs.ts 的 confirmDestructive）
+ipcMain.on('dialog-confirm-destructive-sync', (event, message) => handleDialogRequest('confirmDestructive', event, message));
 
 // 畫面被點了、頁面卻沒有鍵盤焦點（src/utils/focusGuard.ts）：讓視窗真的「失去焦點再拿回來」一次。
 // 實測（打包版、真的滑鼠點擊）：原生 confirm 關掉後，Windows 的前景視窗是這個視窗，

@@ -152,6 +152,28 @@ describe('LegacyCleanupCard', () => {
     expect(findButton(m.container, '刪除這些檔案…')).not.toBeNull();
   });
 
+  it('沒給 confirmAction 時，畫面的確認走預設按「取消」的那種（window.confirmDestructive），不是一般的 confirm', async () => {
+    const f = fakeApi();
+    const win = window as unknown as { confirm?: unknown; confirmDestructive?: unknown };
+    const destructive = vi.fn(() => false);
+    const plain = vi.fn(() => true);
+    win.confirmDestructive = destructive;
+    win.confirm = plain;
+    try {
+      const m = mountFake(<LegacyCleanupCard api={f.api} />);
+      await press(button(m.container, '清掉舊版雲端檔案…'));
+      await press(button(m.container, '刪除這些檔案…'));
+      expect(destructive).toHaveBeenCalledTimes(1);
+      expect(String((destructive.mock.calls[0] as unknown[])[0])).toContain('不能復原');
+      expect(plain).not.toHaveBeenCalled();
+      expect(f.calls).toEqual(['plan']);
+      m.unmount();
+    } finally {
+      delete win.confirmDestructive;
+      delete win.confirm;
+    }
+  });
+
   it('還不能清：列出每個原因（tooSoon 附最早可以清的時間），不給刪除按鈕', async () => {
     const f = fakeApi();
     const plan = readyPlan({ token: null, blockers: ['tooSoon', 'noSavepoint', 'galleryCopyIncomplete', 'deviceFileMissing'] });

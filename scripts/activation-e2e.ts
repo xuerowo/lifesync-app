@@ -496,11 +496,12 @@ class Page {
 
   /**
    * 換掉 alert／confirm（Electron 版本來換成主程序的 Windows 視窗，CDP 按不到）：
-   * 記下每一則訊息，confirm 照 window.__e2e.answer 回答（預設 true）
+   * 記下每一則訊息，confirm 照 window.__e2e.answer 回答（預設 true）。
+   * 預設按「取消」的確認（window.confirmDestructive，src/utils/nativeDialogs.ts）也一樣換掉、記在同一份清單
    */
   installDialogStubs() {
     return this.eval<boolean>(
-      `(() => { const s = window.__e2e || (window.__e2e = { alerts: [], confirms: [], answer: true }); window.alert = (m) => { s.alerts.push(String(m ?? '')); }; window.confirm = (m) => { s.confirms.push(String(m ?? '')); return s.answer; }; return true; })()`,
+      `(() => { const s = window.__e2e || (window.__e2e = { alerts: [], confirms: [], answer: true }); window.alert = (m) => { s.alerts.push(String(m ?? '')); }; window.confirm = (m) => { s.confirms.push(String(m ?? '')); return s.answer; }; window.confirmDestructive = window.confirm; return true; })()`,
     );
   }
 

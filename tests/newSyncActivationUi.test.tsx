@@ -888,6 +888,56 @@ describe('「關閉新同步…」', () => {
     m.unmount();
   });
 
+  it('沒給 confirmAction 時：「關閉新同步…」和啟用時「改用雲端上的資料」的確認，都走預設按「取消」的那種（window.confirmDestructive）', async () => {
+    const win = window as unknown as { confirm?: unknown; confirmDestructive?: unknown };
+    const destructive = vi.fn(() => false);
+    const plain = vi.fn(() => true);
+    win.confirmDestructive = destructive;
+    win.confirm = plain;
+    try {
+      const c = fakeController({});
+      const calls: string[] = [];
+      const panel = mountFake(
+        <NewSyncPanel
+          sync={c.sync}
+          status={c.status}
+          variant="desktopUser"
+          desktopUser={{ settingApi: { newSyncSettingSet: async () => (calls.push('set'), { ok: true, relaunching: true }) }, flushPendingSave: async () => true }}
+        />,
+      );
+      await press(button(panel.container, '關閉新同步…'));
+      expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_CLOSE_NEW_SYNC]);
+      expect(calls).toEqual([]);
+      panel.unmount();
+
+      destructive.mockClear();
+      const f = fakeEnable();
+      f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
+      const card = mountFake(
+        <NewSyncActivationCard
+          data={filledData()}
+          masterEditing={false}
+          busy={false}
+          api={f.api}
+          flushPendingSave={f.flush}
+          onCloudUpload={async () => true}
+          decrypt={async () => '{}'}
+          decodeDeviceFile={async () => ({})}
+        />,
+      );
+      await passUntil(card, '④');
+      f.calls.length = 0;
+      await press(button(stepItem(card.container, '⑥'), '啟用新同步'));
+      expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
+      expect(f.calls).toEqual([]);
+      expect(plain).not.toHaveBeenCalled();
+      card.unmount();
+    } finally {
+      delete win.confirmDestructive;
+      delete win.confirm;
+    }
+  });
+
   it('確認文字照 §2：回到手動上傳、手機繼續同步但電腦看不到、舊備份是最後一次上傳、要整個復原用 before-enable-new-sync', () => {
     expect(CONFIRM_CLOSE_NEW_SYNC).toContain('上傳到雲端');
     expect(CONFIRM_CLOSE_NEW_SYNC).toContain('手機會繼續同步，但這台電腦看不到手機之後的修改');

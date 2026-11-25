@@ -50,6 +50,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.sendSync('dialog-alert-sync', String(message ?? ''));
   },
   confirmSync: (message) => ipcRenderer.sendSync('dialog-confirm-sync', String(message ?? '')) === true,
+  // 同上，但預設按鈕是「取消」：會改資料、不能輕易復原的確認用（src/utils/nativeDialogs.ts 的 confirmDestructive）
+  confirmDestructiveSync: (message) => ipcRenderer.sendSync('dialog-confirm-destructive-sync', String(message ?? '')) === true,
   // 點了畫面、頁面卻沒有鍵盤焦點時呼叫：請主程序把鍵盤焦點交回頁面（見 src/utils/focusGuard.ts）
   refocusPage: () => ipcRenderer.send('page-refocus'),
   // 焦點診斷（見 src/utils/focusDiagnostics.ts）：記錄有沒有開、開關切換、主程序要狀態時回傳
