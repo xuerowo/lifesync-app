@@ -13,6 +13,7 @@ import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-w
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { SYNC_IDENTITY_FILE_NAME } from '../src/shared/syncIdentity.ts';
 import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncSetting.ts';
+import { LEGACY_CLEANUP_IPC } from '../src/shared/legacyCleanup.ts';
 import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
 import type { ImportFullBackupResult, SyncImagesResult } from '../src/types/electronApi.ts';
@@ -162,6 +163,8 @@ describe('新同步沒打開時 main.ts 的新功能不起作用', () => {
     // 測試用雲端設定、本機存檔點照舊沒有處理程序
     expect(fakeElectron.handlers.has('sync-test-config-get')).toBe(false);
     expect(fakeElectron.handlers.has('sync-savepoint-local')).toBe(false);
+    // 清掉舊版雲端檔案（WP8）也沒有處理程序：新同步沒開時一定不會刪雲端上的東西
+    for (const channel of Object.values(LEGACY_CLEANUP_IPC)) expect(fakeElectron.handlers.has(channel), channel).toBe(false);
   });
 
   it('沒有身分檔、沒有開關檔（只讀不建立）、啟動時沒清圖庫的暫存檔、假雲端沒收到任何請求', () => {

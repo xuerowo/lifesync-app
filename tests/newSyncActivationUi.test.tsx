@@ -26,6 +26,7 @@ import NewSyncActivationCard from '../src/components/Settings/NewSyncActivationC
 import type { EnableApi } from '../src/components/Settings/NewSyncActivationCard.tsx';
 import NewSyncActivationProgress from '../src/components/Settings/NewSyncActivationProgress.tsx';
 import NewSyncPanel from '../src/components/Settings/NewSyncPanel.tsx';
+import LegacyCleanupCard from '../src/components/Settings/LegacyCleanupCard.tsx';
 import SettingsView from '../src/components/Settings/SettingsView.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
@@ -704,9 +705,13 @@ describe('「關閉新同步…」', () => {
         asked.push(msg);
         return answer;
       },
+      cleanupSlot: <LegacyCleanupCard api={undefined} />,
     };
     const m = mountFake(<NewSyncPanel sync={c.sync} status={c.status} variant="desktopUser" desktopUser={controls} />);
     expect(m.html()).toContain('雲端同步');
+    // 「進階」裡有「清掉舊版雲端檔案…」（WP8）
+    expect(m.html()).toContain('data-slot="legacy-cleanup"');
+    expect(m.html()).toContain('清掉舊版雲端檔案…');
     expect(m.html()).not.toContain('新同步（測試中）');
     expect(m.html()).not.toContain('只在測試用的沙盒裡出現');
     // 外觀和設定頁其他卡片一樣（F10 ③）：沒有「測試中」的紫色虛線框、圖示不是紫色

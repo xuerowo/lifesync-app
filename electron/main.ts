@@ -10,6 +10,8 @@ import { createSyncIdentityStore, isNewSyncEnabled, newSyncConfigSource, recordC
 import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
 import type { CloseSyncHandle } from './newSyncMain.ts';
 import { createNewSyncSettingStore, dataFileHasSyncMeta, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
+import { createLegacyCleanup } from './legacyCleanupMain.ts';
+import { readDataFileSyncMeta, readUserCloudConnection, sandboxDialogAnswer, setupLegacyCleanupHandlers } from './legacyCleanupWiring.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByContent, removeLeftoverGalleryTemps } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -90,17 +92,18 @@ if (!isPrimaryInstance) {
 
 // 密碼的加密方式與舊版相同（safeStorage + base64），舊資料可以照常解開。
 // safeStorage 要在 app ready 之後才能用；這兩個函式只會在 IPC 呼叫時執行，那時視窗已建立。
+const decryptSecret = (encryptedBase64: string) => {
+  if (!safeStorage.isEncryptionAvailable()) return encryptedBase64;
+  // 解不開時會丟錯，由 storage 保留原本的加密字串
+  return safeStorage.decryptString(Buffer.from(encryptedBase64, 'base64'));
+};
 const storage = createStorage({
   dataDir: DATA_DIR,
   encrypt: (plainText) => {
     if (!safeStorage.isEncryptionAvailable()) return plainText;
     return safeStorage.encryptString(plainText).toString('base64');
   },
-  decrypt: (encryptedBase64) => {
-    if (!safeStorage.isEncryptionAvailable()) return encryptedBase64;
-    // 解不開時會丟錯，由 storage 保留原本的加密字串
-    return safeStorage.decryptString(Buffer.from(encryptedBase64, 'base64'));
-  },
+  decrypt: decryptSecret,
 });
 
 async function ensureDataDir() {
@@ -336,6 +339,24 @@ setupNewSyncSettingHandlers(ipcMain, {
     app.quit();
   },
 });
+
+// 清掉舊版雲端檔案（第 6 階段 S8、WP8；electron/legacyCleanupWiring.ts）：只有新同步用你自己的雲端設定開著時才註冊。
+// 雲端設定、_sync 每次從資料檔讀（只讀）；最後確認是主程序的 Windows 訊息框（預設按鈕是「取消」）。
+// 沙盒裡另外設 LIFESYNC_SANDBOX_CLEANUP_DIALOG=confirm|cancel 時不跳視窗、照那個值回答（只給自動測試用）
+if (NEW_SYNC_ENABLED && NEW_SYNC_CONFIG_SOURCE === 'user') {
+  setupLegacyCleanupHandlers(ipcMain, {
+    cleanup: createLegacyCleanup({
+      getConfig: () => ({
+        connection: readUserCloudConnection(storage.dataFile, decryptSecret),
+        deviceId: syncIdentity.get().deviceId,
+        setting: newSyncSettingStore.read().setting,
+      }),
+      readLocalSync: () => readDataFileSyncMeta(storage.dataFile),
+    }),
+    showDialog: (options) => (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options)),
+    autoAnswer: sandboxDialogAnswer(process.env, SANDBOX_DATA_DIR !== null),
+  });
+}
 
 // 新同步打開時：啟動先清掉圖庫裡上次當機留下的暫存檔（第 5 階段計畫修訂 C7、C9）。
 // 圖庫同步、解 zip、加圖片都先等它做完，不會刪到正在寫的暫存檔。沒開時什麼都不做、不碰圖庫。

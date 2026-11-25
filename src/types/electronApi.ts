@@ -26,6 +26,7 @@ import type {
   NewSyncSettingSetRequest,
   NewSyncSettingSetResult,
 } from '../shared/newSyncSetting.ts';
+import type { CleanupPlanResult, CleanupResult } from '../shared/legacyCleanup.ts';
 import type {
   BackupZipExportRequest,
   BackupZipExportResponse,
@@ -410,6 +411,12 @@ export interface ElectronAPI {
    * 放在 deviceFile 給畫面確認主密碼），最多三個請求，不跟轉址
    */
   newSyncPreflight(config: CloudConfig): Promise<NewSyncPreflightResult>;
+  // 清掉舊版雲端檔案（第 6 階段 S8，src/shared/legacyCleanup.ts、electron/legacyCleanupWiring.ts）。
+  // 只在新同步用你自己的雲端設定開著時主程序才有處理程序（其他時候呼叫會被拒絕）
+  /** 列出雲端上的舊版檔案、算出要刪哪些；可以清時附一個權杖（只能用一次、10 分鐘內有效） */
+  legacyCleanupPlan(): Promise<CleanupPlanResult>;
+  /** 照權杖刪：主程序先跳一個 Windows 視窗最後確認（預設按鈕是「取消」），按了「刪除」才一個一個刪 */
+  legacyCleanupExecute(token: string): Promise<CleanupResult>;
 }
 
 declare global {
