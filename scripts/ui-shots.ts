@@ -491,6 +491,13 @@ async function waitFor(cdp: Cdp, expression: string, timeoutMs: number): Promise
   return false;
 }
 
+/** 等畫面靜下來：移開焦點、把還在跑的動畫跳到結尾、再等一秒（截圖和 --checks 之前都要先做） */
+async function settle(cdp: Cdp) {
+  await cdp.eval('(document.activeElement && document.activeElement !== document.body && document.activeElement.blur(), true)');
+  await cdp.eval('window.__ls3.finishAnimations()');
+  await sleep(1000);
+}
+
 /** 先截這麼多張，取出現最多次的那張 */
 const FIRST_SHOTS = 5;
 /** 最多截幾張 */
@@ -513,9 +520,7 @@ const MAX_SHOTS = 15;
  * 先截 FIRST_SHOTS 張，最多的那張超過一半就用它；不然繼續截到 MAX_SHOTS 張，最多的那張還是不到一半就標記成不穩定。
  */
 async function stableShot(cdp: Cdp): Promise<{ png: Buffer; stable: boolean }> {
-  await cdp.eval('(document.activeElement && document.activeElement !== document.body && document.activeElement.blur(), true)');
-  await cdp.eval('window.__ls3.finishAnimations()');
-  await sleep(1000);
+  await settle(cdp);
   const seen = new Map<string, number>();
   let total = 0;
   const best = () => [...seen.entries()].sort((x, y) => y[1] - x[1])[0];
@@ -610,6 +615,8 @@ async function runPhone(cdp: Cdp, o: Options, emulate: boolean): Promise<number>
     const warnings = await openScene(cdp, scene);
     let check: CheckResult | null = null;
     if (o.checks) {
+      // 先等淡入之類的效果跑完，不然透明度量到一半（例如 0.07）會被誤判成「點不到」
+      await settle(cdp);
       check = await cdp.eval<CheckResult>(CHECKS);
       report[scene.name] = { ...check, warnings };
       if (!check.ok) problems++;
