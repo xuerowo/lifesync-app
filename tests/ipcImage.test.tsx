@@ -58,6 +58,8 @@ function fakeSync(ensure: (name: string, mode: string) => Promise<GalleryEnsureR
     },
     markChanged: vi.fn(),
     ensureLocal,
+    downloadAll: vi.fn(async () => null),
+    stopDownloadAll: vi.fn(),
     pass(missingLocal = status.missingLocal) {
       status = { ...status, lastPassAt: (status.lastPassAt ?? 0) + 1, missingLocal };
       act(() => listeners.forEach((l) => l()));
