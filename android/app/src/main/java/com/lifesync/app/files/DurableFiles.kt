@@ -293,16 +293,22 @@ class DurableFiles(
 
     /** 空間不夠的錯誤（訊息裡有 ENOSPC，Android 和電腦上的 Java 都是這樣）另外分出來 */
     private fun ioError(message: String, e: IOException): DurableFilesException {
-        var cause: Throwable? = e
-        while (cause != null) {
-            val text = cause.message ?: ""
-            if (text.contains("ENOSPC") || text.contains("No space left", ignoreCase = true) ||
-                text.contains("not enough space", ignoreCase = true)
-            ) {
-                return DurableFilesException(FilesErrorCode.NO_SPACE, "Not enough space: $message", e)
-            }
-            cause = cause.cause
-        }
+        if (isNoSpaceError(e)) return DurableFilesException(FilesErrorCode.NO_SPACE, "Not enough space: $message", e)
         return DurableFilesException(FilesErrorCode.IO_ERROR, message, e)
     }
+}
+
+/** 這個錯誤（或它的原因）是不是「空間不夠」：訊息裡有 ENOSPC，Android 和電腦上的 Java 都是這樣（圖庫外掛也用） */
+fun isNoSpaceError(e: Throwable): Boolean {
+    var cause: Throwable? = e
+    while (cause != null) {
+        val text = cause.message ?: ""
+        if (text.contains("ENOSPC") || text.contains("No space left", ignoreCase = true) ||
+            text.contains("not enough space", ignoreCase = true)
+        ) {
+            return true
+        }
+        cause = cause.cause
+    }
+    return false
 }
