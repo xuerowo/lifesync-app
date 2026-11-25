@@ -9,7 +9,7 @@
 // - 電腦新同步沒打開：圖庫同步是 null，IpcImage 完全照原本的方式，這個檔的手機部分不會用到。
 //
 // 手機的外掛（src/platform/galleryStorePlugin.ts）由另一個工作包做；這裡只認 PhoneGallerySource 介面，
-// 第 5 階段 WP9 用 setPhoneGallerySource 接上真的外掛。沒接上之前，手機上的圖庫圖片一律顯示「載入失敗」。
+// 手機開機時 phoneSync.ts 的 createPhoneSync 用 setPhoneGallerySource 接上真的外掛（phoneGalleryPort.ts 的 connectPhoneGallerySource）。沒接上之前，手機上的圖庫圖片一律顯示「載入失敗」。
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
@@ -24,7 +24,7 @@ import {
 import type { ImageProblem } from '../domain/imagePlaceholderText.ts';
 import type { DrawnPrize } from '../types/data.ts';
 
-// ── 手機的本機圖庫（WP9 接上 LifeSyncGallery 外掛）──────────────────────────────
+// ── 手機的本機圖庫（開機時接上 LifeSyncGallery 外掛）──────────────────────────────
 
 /** 手機本機圖庫查一張圖（LifeSyncGallery.uriFor 的形狀） */
 export interface PhoneGallerySource {
@@ -39,7 +39,7 @@ let phoneSource: PhoneGallerySource | null = null;
 
 /**
  * 接上（或拿掉）手機的本機圖庫。接上之後，已經顯示在畫面上的圖片全部重新查一次。
- * WP9 在 App 啟動時呼叫：setPhoneGallerySource({ uriFor: (name) => LifeSyncGallery.uriFor({ name }) })
+ * 手機 App 啟動時由 phoneGalleryPort.ts 的 connectPhoneGallerySource 呼叫（包住 LifeSyncGallery.uriFor）
  */
 export function setPhoneGallerySource(source: PhoneGallerySource | null): void {
   phoneSource = source;
