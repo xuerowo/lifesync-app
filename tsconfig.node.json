@@ -9,5 +9,6 @@
   "include": ["electron", "scripts", "server.*", "vite.config.*", "vitest.config.*", "capacitor.config.*"],
   // sync-compare.ts 用到畫面端的 src/utils/crypto.ts（要 DOM 的 CryptoKey 型別），改由 tsconfig.test.json 檢查
   // （tests/syncCompare.test.ts 匯入它，那邊同時有 DOM 和 Node 的型別）
-  "exclude": ["scripts/sync-compare.ts"]
+  // phone-e2e.ts 匯入 sync-compare.ts，一樣改由 tsconfig.test.json 檢查（tests/phoneE2e.test.ts 匯入它）
+  "exclude": ["scripts/sync-compare.ts", "scripts/phone-e2e.ts"]
 }
