@@ -1,6 +1,7 @@
 // 打包手機正式版（com.lifesync.app）的 APK：npm run android:release
 // 1. 檢查簽名設定（預設 %USERPROFILE%\.lifesync-signing\keystore.properties，或環境變數 LIFESYNC_SIGNING_PROPERTIES）
-// 2. npm run build:android（建置畫面、複製進 Android 專案）
+// 2. npm run build:android（建置畫面、複製進 Android 專案）。帶 LIFESYNC_ANDROID_CHANNEL=prod：正式版的畫面
+//    不含「鬧鐘紀錄與小測試」（第 6 階段計畫 S12，vite.config.ts）；建好後檢查 dist-android 裡真的沒有那個檔案
 // 3. Gradle assembleProdRelease（經過 android-gradle.ts，用上面的簽名設定簽名）
 // 4. apksigner verify --print-certs：簽名有效，而且憑證指紋和建立金鑰時記錄的 fingerprint.txt 一樣
 // 5. 檢查 App 名稱代號與版本號，複製到 release\android\LifeSync-<版本>.apk，印出 APK 的 SHA-256
@@ -28,6 +29,22 @@ import {
 /** Gradle 產生的正式版 release APK */
 export function gradleReleaseApkPath(projectRoot: string): string {
   return path.join(projectRoot, 'android', 'app', 'build', 'outputs', 'apk', 'prod', 'release', 'app-prod-release.apk');
+}
+
+/** 正式版建置時設的環境變數（vite.config.ts 讀它決定畫面要不要包含「鬧鐘紀錄與小測試」） */
+export const ANDROID_CHANNEL_ENV = 'LIFESYNC_ANDROID_CHANNEL';
+
+/** 手機畫面建置的輸出資料夾（vite.config.ts 的 ANDROID_OUT_DIR，capacitor.config.ts 的 webDir） */
+export function androidWebAssetsDir(projectRoot: string): string {
+  return path.join(projectRoot, 'dist-android', 'assets');
+}
+
+/**
+ * 建好的畫面裡「鬧鐘紀錄與小測試」的檔案（Vite 用元件檔名命名：AlarmTestPanel-<雜湊>.js）。
+ * 正式版應該是空的；listFiles 測試時可以換成假的。
+ */
+export function alarmTestPanelFiles(assetsDir: string, listFiles: (dir: string) => string[] = (dir) => fs.readdirSync(dir)): string[] {
+  return listFiles(assetsDir).filter((name) => /^AlarmTestPanel[-.]/.test(name));
 }
 
 /** 交給用戶的 APK：release\android\LifeSync-<版本>.apk */
@@ -114,7 +131,12 @@ const main = () => {
   const gradleApk = gradleReleaseApkPath(projectRoot);
   fs.rmSync(gradleApk, { force: true });
 
-  runStep('建置畫面（npm run build:android）', 'npm run build:android', [], { cwd: projectRoot, shell: true });
+  runStep('建置畫面（npm run build:android）', 'npm run build:android', [], { cwd: projectRoot, shell: true, env: { ...process.env, [ANDROID_CHANNEL_ENV]: 'prod' } });
+  const panelFiles = alarmTestPanelFiles(androidWebAssetsDir(projectRoot));
+  if (panelFiles.length > 0) {
+    throw new SigningError(`正式版的畫面裡不應該有「鬧鐘紀錄與小測試」，卻找到：${panelFiles.join('、')}\n已停止打包，請檢查 vite.config.ts 有沒有讀到 ${ANDROID_CHANNEL_ENV}=prod。`);
+  }
+  console.log('檢查過：畫面裡沒有「鬧鐘紀錄與小測試」（正式版不需要）');
   runStep('打包正式版（assembleProdRelease）', process.execPath, [path.join(projectRoot, 'scripts', 'android-gradle.ts'), 'assembleProdRelease'], {
     cwd: projectRoot,
     env: { ...process.env, [SIGNING_PROPERTIES_ENV]: propertiesPath },

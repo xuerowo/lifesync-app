@@ -2,7 +2,8 @@
 // 電腦版把滑鼠移到卡片上才出現的工具列（編輯、刪除…），手機上沒有「移上去」這回事，
 // 所以手指點按時改成顯示這顆按鈕，點了才打開工具列。有滑鼠時這顆按鈕不顯示（hidden），電腦版畫面不變。
 //
-// 用法（列表裡同時只開一個：父元件記一個 openId；useOutsideTap 在 src/hooks/useOutsideTap.ts）：
+// 用法（列表裡同時只開一個：父元件記一個 openId；useOutsideTap 在 src/hooks/useOutsideTap.ts，
+// 點外面或按 Android 返回鍵都會收起，所以每個「⋯」都要用它，tests/moreMenuBack.test.tsx 檢查）：
 //   const toolbarRef = useRef<HTMLDivElement>(null);
 //   useOutsideTap(toolbarRef, openId === item.id, () => setOpenId(null));
 //   <div ref={toolbarRef}>
