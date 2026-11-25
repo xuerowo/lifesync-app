@@ -305,8 +305,8 @@ export async function dataFileHasSyncMeta(dataFile: string): Promise<boolean> {
 }
 
 /**
- * \u672C\u6A5F\u8CC7\u6599\u6A94 _sync \u7684\u8CC7\u6599\u7D44\u4EE3\u865F\uFF08\u53EA\u8B80\uFF09\uFF1A\u6C92\u6709 _sync\u3001\u8B80\u4E0D\u5230\u3001\u770B\u4E0D\u61C2\u3001\u4EE3\u865F\u683C\u5F0F\u4E0D\u5C0D\u90FD\u56DE null\u3002
- * \u7D66\u555F\u7528\u524D\u7684\u6AA2\u67E5\u6BD4\u5C0D\u96F2\u7AEF\u4E0A\u540C\u6B65\u6A94\u7684\u8CC7\u6599\u7D44\u4EE3\u865F\uFF08\u540C\u4E00\u7D44\u624D\u7B97\u300C\u63A5\u8457\u7528\u300D\uFF09
+ * 本機資料檔 _sync 的資料組代號（只讀）：沒有 _sync、讀不到、看不懂、代號格式不對都回 null。
+ * 給啟用前的檢查比對雲端上同步檔的資料組代號（同一組才算「接著用」）
  */
 export async function dataFileSyncDataSetId(dataFile: string): Promise<string | null> {
   const meta = await readDataFileSyncMeta(dataFile);
