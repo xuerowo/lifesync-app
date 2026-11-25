@@ -989,7 +989,7 @@ export async function detectDesktopSync(api: Partial<DesktopSyncApi> | undefined
  * 電腦版和瀏覽器永遠不會載入那個檔（tests/desktopSync.test.ts 有測）。
  */
 export function getDesktopSync(): Promise<SyncController | null> {
-  shared ??=
+  shared ??= (
     detectPlatform() === 'capacitor'
       ? import('./phoneSync.ts')
           .then((m) => m.createPhoneSync())
@@ -998,6 +998,16 @@ export function getDesktopSync(): Promise<SyncController | null> {
             console.error('[phoneSync] 載入失敗:', e);
             return null;
           })
-      : detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined);
+      : detectDesktopSync(typeof window !== 'undefined' ? window.electronAPI : undefined)
+  ).then((controller) => {
+    // 測試版的除錯掛鉤（plan D12）：有控制器才載入 syncDebugHook.ts，由它判斷能不能掛（沙盒 --new-sync、手機測試版）。
+    // 安裝版的電腦沒有控制器，這個檔永遠不會載入。掛不上也不影響同步
+    if (controller) {
+      void import('./syncDebugHook.ts')
+        .then((m) => m.installSyncDebugHook(controller))
+        .catch((e: unknown) => console.error('[syncDebug] 掛不上除錯掛鉤:', e));
+    }
+    return controller;
+  });
   return shared;
 }
