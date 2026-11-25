@@ -19,6 +19,14 @@ import type {
 import type { SavepointLocalRequest, SavepointLocalResponse, SyncTestConfigResult } from '../shared/newSyncIpc.ts';
 import type { SyncGalleryRequest, SyncGalleryResponse } from '../shared/syncGalleryIpc.ts';
 import type {
+  ActivationRecordPatch,
+  ActivationRecordResult,
+  NewSyncPreflightResult,
+  NewSyncSettingResult,
+  NewSyncSettingSetRequest,
+  NewSyncSettingSetResult,
+} from '../shared/newSyncSetting.ts';
+import type {
   BackupZipExportRequest,
   BackupZipExportResponse,
   BackupZipFailure,
@@ -386,6 +394,16 @@ export interface ElectronAPI {
   backupZipCancel(): Promise<{ ok: true } | BackupZipFailure>;
   /** 匯出、讀取、解圖庫的進度（帶請求時給的 requestId） */
   onBackupZipProgress(callback: (event: BackupZipProgressEvent) => void): Unsubscribe;
+  // 電腦版新同步開關（第 6 階段，src/shared/newSyncSetting.ts、electron/newSyncSetting.ts）。
+  // 這四個一定有註冊（新同步關著時也有），因為「啟用新同步…」要在關著時用
+  /** 這次啟動有沒有開新同步、用哪份雲端設定、開關檔內容 */
+  newSyncSettingGet(): Promise<NewSyncSettingResult>;
+  /** 寫入開關並重新啟動 App（先存好還沒存的資料；關掉前先做關窗前同步） */
+  newSyncSettingSet(request: NewSyncSettingSetRequest): Promise<NewSyncSettingSetResult>;
+  /** 把啟用步驟的紀錄合併進開關檔（新同步沒開時回 NEW_SYNC_DISABLED） */
+  newSyncActivationRecord(patch: ActivationRecordPatch): Promise<ActivationRecordResult>;
+  /** 啟用前的唯讀檢查：對 /LifeSync/ 做一次 PROPFIND，不跟轉址 */
+  newSyncPreflight(config: CloudConfig): Promise<NewSyncPreflightResult>;
 }
 
 declare global {

@@ -95,6 +95,11 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('backup-zip-progress', handler);
     return () => ipcRenderer.removeListener('backup-zip-progress', handler);
   },
+  // 頻道名稱見 src/shared/newSyncSetting.ts 的 NEW_SYNC_IPC
+  newSyncSettingGet: () => ipcRenderer.invoke('new-sync-setting-get'),
+  newSyncSettingSet: (request) => ipcRenderer.invoke('new-sync-setting-set', request),
+  newSyncActivationRecord: (patch) => ipcRenderer.invoke('new-sync-activation-record', patch),
+  newSyncPreflight: (config) => ipcRenderer.invoke('new-sync-preflight', config),
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

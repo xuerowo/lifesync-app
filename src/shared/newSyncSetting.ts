@@ -2,8 +2,33 @@
 // 開關存在 <userData>/lifesync-new-sync.json，和裝置身分檔分開；檔案不存在或壞掉＝關（只記錄，不自動改寫）。
 // 主程序那一側在 electron/newSyncSetting.ts；不 import 任何 Node 或瀏覽器專用的東西。
 
-import type { DavSupport, ProbeResult } from '../sync/engine.ts';
-import type { GalleryProbeResult } from '../platform/legacyGalleryCopy.ts';
+// 下面兩個型別照 src/sync/engine.ts 的 ProbeResult／DavSupport 和 src/platform/legacyGalleryCopy.ts 的 GalleryProbeResult
+// 抄一份（不 import：主程序的型別檢查不能把畫面專用的檔案拉進來）；tests 會檢查兩邊一樣。
+
+export interface ActivationProbeResult {
+  mkcol: boolean | null;
+  put: boolean | null;
+  propfind: boolean | null;
+  copy: boolean | null;
+  move: boolean | null;
+  delete: boolean | null;
+  errors: { op: string; code: string; message: string }[];
+}
+
+export interface ActivationSupport {
+  copy?: boolean;
+  move?: boolean;
+}
+
+export type ActivationGalleryProbeVerdict = 'keepsExisting' | 'overwrote' | 'unsupported' | 'error';
+
+export interface ActivationGalleryProbeResult {
+  ok: boolean;
+  reportsSize: boolean;
+  move: ActivationGalleryProbeVerdict;
+  copy: ActivationGalleryProbeVerdict;
+  problems: string[];
+}
 
 export const NEW_SYNC_SETTING_FILE_NAME = 'lifesync-new-sync.json';
 export const NEW_SYNC_SETTING_VERSION = 1;
@@ -30,11 +55,11 @@ export interface ActivationStepRecord {
 /** 啟用的進度（§2 電腦版 ON 的六步）；每一步做完記一次，之後重開 App 從沒做完的那步接著做 */
 export interface ActivationRecord {
   /** ① 檢查雲端（S6）：engine.probe() 的結果；有值才會開始第一次同步 */
-  probe?: ActivationStepRecord & { result?: ProbeResult; support?: DavSupport };
+  probe?: ActivationStepRecord & { result?: ActivationProbeResult; support?: ActivationSupport };
   /** ② 第一次同步（轉換、上傳）成功 */
   firstSync?: ActivationStepRecord;
   /** ③ 檢查圖庫（probeGallery） */
-  galleryProbe?: ActivationStepRecord & { result?: GalleryProbeResult };
+  galleryProbe?: ActivationStepRecord & { result?: ActivationGalleryProbeResult };
   /** ④ 複製舊圖庫（copyLegacyGallery）；status 照 LegacyCopyResult.status */
   galleryCopy?: ActivationStepRecord & {
     status: 'done' | 'nothingToCopy' | 'passwordMismatch' | 'cancelled' | 'unsupported' | 'failed' | 'skipped';
