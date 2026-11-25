@@ -17,6 +17,7 @@ import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByConte
 import { restoreBackupGallery } from './backupGallery.ts';
 import { setupSyncGalleryHandlers } from './syncGalleryMain.ts';
 import { createBackupZipMain, setupBackupZipHandlers } from './backupZipMain.ts';
+import { sandboxZipDialogDir, sandboxZipDialogs } from './sandboxZipDialogs.ts';
 import { isImportableData, toOutgoingData } from '../src/shared/cloudSecrets.ts';
 import { decideWindowOpen } from './windowOpen.ts';
 import { setupSingleInstance } from './singleInstance.ts';
@@ -376,14 +377,17 @@ setupSyncGalleryHandlers(ipcMain, {
   beforeEach: () => galleryTempsCleaned,
 });
 
-// 完整備份 zip（D15～D17；畫面用 src/platform/desktopFullBackup.ts）。一定註冊，沒開時只回 NEW_SYNC_DISABLED、不開對話框
+// 完整備份 zip（D15～D17；畫面用 src/platform/desktopFullBackup.ts）。一定註冊，沒開時只回 NEW_SYNC_DISABLED、不開對話框。
+// 沙盒加 --new-sync 時，另外設了 LIFESYNC_SANDBOX_ZIP_DIALOG_DIR（沙盒裡的資料夾）才不跳視窗、照答案檔回答（只給自動測試用，
+// electron/sandboxZipDialogs.ts）
+const SANDBOX_ZIP_DIALOG_DIR = sandboxZipDialogDir(process.env, SANDBOX_DATA_DIR, NEW_SYNC_ENABLED && NEW_SYNC_CONFIG_SOURCE === 'test');
 setupBackupZipHandlers(
   ipcMain,
   createBackupZipMain({
     enabled: NEW_SYNC_ENABLED,
     galleryDir: GALLERY_DIR,
     beforeGalleryWrite: () => galleryTempsCleaned,
-    dialogs: {
+    dialogs: SANDBOX_ZIP_DIALOG_DIR ? sandboxZipDialogs(SANDBOX_ZIP_DIALOG_DIR) : {
       async chooseSavePath(suggestedName) {
         const options = {
           title: '匯出完整備份',
