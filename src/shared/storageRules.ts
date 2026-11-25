@@ -51,10 +51,25 @@ export const compareBackupNames = (a: string, b: string): number => {
 export const selectBackupNames = (names: readonly string[], re: RegExp): string[] =>
   names.filter((name) => re.test(name)).sort(compareBackupNames);
 
-/** 只保留最新 keep 份時要刪掉哪些（sortedNames 是 selectBackupNames 的結果，舊的在前） */
+/**
+ * 「啟用新同步」前拍的快照（原因 before-enable-new-sync，src/domain/overwriteGuard.ts 的 SNAPSHOT_REASONS.enableNewSync）。
+ * 關閉新同步後想整個回到啟用前，要用這份（第 6 階段 F10 ①），所以不跟著「最多保留 N 份」輪替掉。
+ */
+export const ENABLE_NEW_SYNC_SNAPSHOT_RE = /^snapshot-\d{8}-\d{6}-before-enable-new-sync(?:-\d+)?\.json$/;
+/** 最新的幾份 before-enable-new-sync 快照不輪替（開→關→開會多拍一份；留最新兩份＝最近兩次啟用前的樣子） */
+export const PROTECTED_ENABLE_SNAPSHOTS = 2;
+
+/**
+ * 只保留最新 keep 份時要刪掉哪些（sortedNames 是 selectBackupNames 的結果，舊的在前）。
+ * 例外：最新 PROTECTED_ENABLE_SNAPSHOTS 份 before-enable-new-sync 快照不算在 keep 裡，也永遠不刪
+ * （更舊的那幾份照一般快照輪替）。每日備份的檔名不會符合，所以每日備份的行為不變。
+ */
 export const backupsToPrune = (sortedNames: readonly string[], keep: number): string[] => {
-  const excess = sortedNames.length - Math.max(0, keep);
-  return excess > 0 ? sortedNames.slice(0, excess) : [];
+  const enableSnapshots = sortedNames.filter((name) => ENABLE_NEW_SYNC_SNAPSHOT_RE.test(name));
+  const protectedNames = new Set(enableSnapshots.slice(Math.max(0, enableSnapshots.length - PROTECTED_ENABLE_SNAPSHOTS)));
+  const rotating = sortedNames.filter((name) => !protectedNames.has(name));
+  const excess = rotating.length - Math.max(0, keep);
+  return excess > 0 ? rotating.slice(0, excess) : [];
 };
 
 const pad = (n: number) => String(n).padStart(2, '0');

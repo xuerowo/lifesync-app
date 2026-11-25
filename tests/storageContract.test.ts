@@ -236,6 +236,33 @@ describe.each([
       expect(await storage.snapshot('x-2')).toBe(d.pathOf('backups/snapshot-20261120-093000-x_2.json'));
     });
 
+    it('啟用新同步前的快照（before-enable-new-sync）不會被之後的 10 份快照擠掉；第三份啟用前快照拍好後，最舊的那份才照常輪替', async () => {
+      d.write(DATA, json({ lotteryTickets: 1 }));
+      const storage = d.make();
+      await storage.load();
+      const first = await storage.snapshotCurrent('before-enable-new-sync', { ...createDefaultData(), lotteryTickets: 5 });
+      expect(first).toBe(d.pathOf('backups/snapshot-20261120-093000-before-enable-new-sync.json'));
+      for (let i = 0; i < 12; i++) {
+        clock = new Date(2026, 10, 20, 10, 0, i);
+        await storage.snapshot('before-cloud-restore');
+      }
+      let snaps = backups().filter((n) => n.startsWith('snapshot-'));
+      expect(snaps).toContain('snapshot-20261120-093000-before-enable-new-sync.json');
+      expect(snaps.filter((n) => n.includes('before-cloud-restore'))).toHaveLength(10);
+      expect(readJson('backups/snapshot-20261120-093000-before-enable-new-sync.json').lotteryTickets).toBe(5);
+
+      clock = new Date(2026, 10, 21, 9, 0, 0);
+      await storage.snapshot('before-enable-new-sync');
+      clock = new Date(2026, 10, 22, 9, 0, 0);
+      await storage.snapshot('before-enable-new-sync');
+      snaps = backups().filter((n) => n.startsWith('snapshot-'));
+      // 最新兩份啟用前快照留著；最舊的那份和一般快照一起算 10 份（它最舊，被刪掉）
+      expect(snaps).toContain('snapshot-20261121-090000-before-enable-new-sync.json');
+      expect(snaps).toContain('snapshot-20261122-090000-before-enable-new-sync.json');
+      expect(snaps).not.toContain('snapshot-20261120-093000-before-enable-new-sync.json');
+      expect(snaps).toHaveLength(12);
+    });
+
     it('沒有資料檔時回傳 null', async () => {
       expect(await d.make().snapshot('x')).toBeNull();
     });
