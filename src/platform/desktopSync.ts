@@ -25,6 +25,7 @@
 // 第 6 階段（第 6 階段計畫 S3、S6）：安裝版的電腦也可以打開新同步。這時 configSource 是 'user'：
 // - 雲端連線用畫面資料的 cloudConfig（網址、使用者名稱、應用程式密碼、主密碼），完全不呼叫 api.syncTestConfigGet；
 //   缺欄位時 configError 是一句白話（不連雲端）。網址、帳號、應用程式密碼改了由畫面呼叫 reconfigure()；
+//   網址或帳號改了時畫面給 resetProbe（WP7、F6）：清掉 activation.probe，下一次同步前重新檢查雲端；
 //   主密碼一經用上就不換（新同步開著時不能改主密碼，S5）
 // - 有 activation（開關檔裡的啟用紀錄）時，第一次同步前先檢查雲端（newSyncActivation.ts 的 runSyncProbe）：
 //   沒通過就擋下，什麼都不轉換、不上傳；試出來不支援的 COPY、MOVE 記下來，之後開 App 交給引擎（options.support）；
@@ -73,7 +74,7 @@ import { decryptData } from '../utils/crypto.ts';
 import { desktopUserConfigMissingText } from '../domain/newSyncText.ts';
 import type { CloudConfigField } from '../domain/newSyncText.ts';
 import type { ActivationRecord, ActivationRecordPatch, ActivationSupport, NewSyncConfigSource, NewSyncSettingResult } from '../shared/newSyncSetting.ts';
-import { ipcActivationStore, runSyncProbe } from './newSyncActivation.ts';
+import { PROBE_RESET_DETAIL, ipcActivationStore, isProbeReset, runSyncProbe } from './newSyncActivation.ts';
 import type { ActivationStore } from './newSyncActivation.ts';
 
 /** 控制器用到的 electronAPI（測試可以給假的） */
@@ -270,9 +271,11 @@ export interface DesktopSync {
    * 雲端設定改了（手機的雲端設定頁存檔後；電腦版 configSource 'user' 時改了網址、使用者名稱、應用程式密碼）：
    * 丟掉記住的同步引擎，下一個動作重新讀設定（'test' 是 api.syncTestConfigGet，'user' 是畫面資料的 cloudConfig）、
    * 建新的引擎和連線。已經在跑的動作照舊用原本的引擎跑完。之後通常接著 syncNow()。
-   * 'user' 的主密碼不會因此換掉（S5）；新的引擎照啟用紀錄判斷要不要再檢查雲端（沒通過過的會再檢查）
+   * 'user' 的主密碼不會因此換掉（S5）；新的引擎照啟用紀錄判斷要不要再檢查雲端（沒通過過的會再檢查）。
+   * resetProbe（第 6 階段 F6，網址或使用者名稱改了）：有啟用紀錄時把 activation.probe 記成「設定改了」
+   * （PROBE_RESET_DETAIL），之後第一次同步前一定重新檢查雲端，通過了才同步
    */
-  reconfigure(): void;
+  reconfigure(options?: { resetProbe?: boolean }): void;
   /**
    * 給圖庫同步用的雲端存取（第 5 階段計畫 D1）：和同步引擎用同一個連線（同一個 transport）、同一個主密碼。
    * 讀不到雲端設定、或沒有主密碼時回 null。只是拿東西，不會連雲端；reconfigure() 之後拿到的是新設定的
@@ -398,6 +401,13 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   const gateOf = new WeakMap<SyncEngine, ProbeGate>();
   // 用戶的主密碼：第一次用上之後就不換（S5：新同步開著時不能改主密碼）
   let userMasterPassword: string | null = null;
+  // 第 6 階段 F6：網址或帳號改了（reconfigure({ resetProbe: true })）。檢查雲端通過之前，新的引擎一律要再檢查
+  // （紀錄寫不進去、或讀到舊的那份時也一樣）；probeReset 是正在寫的那筆紀錄
+  let probeRequired = false;
+  let probeReset: Promise<unknown> | null = null;
+  // reconfigure 一次加 1；每個引擎記著建立時是第幾次（之前的引擎晚到的檢查結果，不代表新的設定通過了）
+  let configGeneration = 0;
+  const generationOf = new WeakMap<SyncEngine, number>();
 
   let status: DesktopSyncStatus = {
     mode: 'loading',
@@ -687,7 +697,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     return [
       {
         id: 'legacy-cloud-backup',
-        label: '設定頁「上傳到雲端」存的那份',
+        // 第 6 階段 S5：用自己的雲端設定開著新同步時，設定頁已經沒有「上傳到雲端」，改叫它「啟用新同步前的舊雲端備份」
+        label: configSource === 'user' ? '啟用新同步前的舊雲端備份' : '設定頁「上傳到雲端」存的那份',
         time: null,
         load: async () => {
           const res = await api.cloudDownload({ config, fileName: LEGACY_BACKUP_FILE });
@@ -784,9 +795,12 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       const connection = await getConnection();
       if (!connection) return null;
       const { transport, masterPassword } = connection;
-      // 第 6 階段：之前檢查雲端通過了，就照那次試出來的 COPY、MOVE 能力開始（S6）
+      // 第 6 階段：之前檢查雲端通過了，就照那次試出來的 COPY、MOVE 能力開始（S6）。
+      // 網址或帳號剛改過：等「設定改了」那筆紀錄寫好再讀，而且一定再檢查一次（F6）
+      const generation = configGeneration;
+      if (probeReset) await probeReset;
       const record = activation ? await readActivation() : null;
-      const probed = record?.probe?.ok === true;
+      const probed = !probeRequired && record?.probe?.ok === true;
       const support: ActivationSupport | undefined = probed ? record.probe?.support : undefined;
       const created = createSyncEngine({
         transport,
@@ -800,6 +814,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         ...(support ? { support: { ...support } } : {}),
       });
       accessOf.set(created, connection);
+      generationOf.set(created, generation);
       if (activation) gateOf.set(created, probed ? { passed: true } : { passed: false, blocked: null, running: null });
       return created;
     })();
@@ -838,6 +853,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     const run = (async (): Promise<SyncOutcome | null> => {
       const probe = await runSyncProbe(e, { recordActivation, now });
       if (probe.status === 'ok') {
+        if (generationOf.get(e) === configGeneration) probeRequired = false;
         gateOf.set(e, { passed: true });
         publish({ probeBlocked: false });
         return null;
@@ -1134,8 +1150,18 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     },
     beginWholeRestore: (reason) => beginWholeRestore(reason),
     finishWholeRestore,
-    reconfigure() {
+    reconfigure(options = {}) {
       engine = null;
+      configGeneration += 1;
+      if (!options.resetProbe || !activation) return;
+      probeRequired = true;
+      // 已經記成（或正在記成）「設定改了」就不再寫（打網址時每打一個字都會呼叫一次）
+      if (probeReset || isProbeReset(activationRecord?.probe)) return;
+      const pending = recordActivation({ probe: { at: now(), ok: false, detail: PROBE_RESET_DETAIL } });
+      probeReset = pending;
+      void pending.finally(() => {
+        if (probeReset === pending) probeReset = null;
+      });
     },
     async getCloudAccess() {
       const e = await getEngine();

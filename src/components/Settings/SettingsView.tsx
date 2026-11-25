@@ -18,6 +18,8 @@ import { withWholeRestoreSyncNote } from '../../domain/newSyncText.ts';
 import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
+import NewSyncActivationCard from './NewSyncActivationCard.tsx';
+import { DESKTOP_USER_CLOUD_SETTINGS_TITLE, MASTER_LOCKED_NOTE } from '../../domain/newSyncEnableText.ts';
 import GalleryCard from './GalleryCard.tsx';
 import BackupZipActions from './BackupZipActions.tsx';
 import PhoneCloudSettings, { PhoneSyncFallback } from './PhoneCloudSettings.tsx';
@@ -44,7 +46,7 @@ const COMPUTER_GALLERY_NOTE =
 const AlarmTestPanel = ALARM_TEST_PANEL_IN_BUILD ? lazy(() => import('../AlarmTest/AlarmTestPanel.tsx')) : null;
 
 const SettingsView = () => {
-  const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered, newSync, newSyncStatus } = useAppData();
+  const { data, setData, updateData, isSyncing, setIsSyncing, setSyncProgress, markSecretReentered, newSync, newSyncStatus, flushPendingSave } = useAppData();
   const [testResult, setTestResult] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [testBuild, setTestBuild] = useState(false);
@@ -52,6 +54,8 @@ const SettingsView = () => {
   const onPhone = detectPlatform() === 'capacitor';
   // 完整備份 zip、自動的圖庫同步：手機一律用；電腦只在新同步打開時用（沒開時畫面和以前一模一樣）
   const newBackup = onPhone || Boolean(newSync);
+  // 第 6 階段：安裝版的電腦用自己的雲端設定開著新同步（沙盒 --new-sync 是 'test'，畫面照舊）
+  const userSync = !onPhone && newSync?.configSource === 'user';
   const [showAlarmTest, setShowAlarmTest] = useState(false);
 
   useEffect(() => {
@@ -60,7 +64,7 @@ const SettingsView = () => {
     return () => { alive = false; };
   }, []);
   // 同步相關文字的說法：電腦版是沙盒的說法；手機分測試版、正式版
-  const syncDevice: SyncTextDevice = onPhone ? (testBuild ? 'phoneTest' : 'phoneUser') : 'sandbox';
+  const syncDevice: SyncTextDevice = onPhone ? (testBuild ? 'phoneTest' : 'phoneUser') : userSync ? 'desktopUser' : 'sandbox';
   
   // 密碼顯示開關狀態
   const [showAppPassword, setShowAppPassword] = useState(false);
@@ -78,6 +82,8 @@ const SettingsView = () => {
   const masterMessage = masterState.status === 'verified' && masterJustSaved
     ? MASTER_PASSWORD_SAVED_MESSAGE
     : masterState.message;
+  // 新同步開著（用自己的雲端設定）時主密碼不能改（S5）；這台沒有存好的主密碼（空的、或這台解不開）時才讓你填（F6）
+  const masterLocked = userSync && Boolean(data.cloudConfig.masterPassword);
 
   // 打字時只更新畫面上的兩欄，不儲存
   const applyMasterInput = (nextDraft: string | null, nextConfirm: string) => {
@@ -271,15 +277,16 @@ const SettingsView = () => {
     }
   };
 
-  const handleCloudUpload = async () => {
-    if (blockedByMasterPassword('上傳到雲端')) return;
+  // 回傳有沒有上傳成功（「啟用新同步…」的檢查清單用）
+  const handleCloudUpload = async (): Promise<boolean> => {
+    if (blockedByMasterPassword('上傳到雲端')) return false;
     if (!data.cloudConfig.masterPassword) {
       alert('請先在上方「資料加密主密碼」欄位設定主密碼，才能上傳。');
-      return;
+      return false;
     }
-    if (!window.electronAPI) return;
+    if (!window.electronAPI) return false;
     // 上傳會整份取代雲端上的備份（原本那份另存為舊版），先確認
-    if (!confirm(CONFIRM_CLOUD_UPLOAD)) return;
+    if (!confirm(CONFIRM_CLOUD_UPLOAD)) return false;
     setIsSyncing(true);
     setSyncProgress({ message: '正在加密並上傳……' });
     try {
@@ -293,6 +300,7 @@ const SettingsView = () => {
       });
       if (result.success) {
         alert(cloudUploadSuccessMessage(result));
+        return true;
       } else {
         alert(`上傳失敗：${result.error}`);
       }
@@ -302,6 +310,7 @@ const SettingsView = () => {
       setIsSyncing(false);
       setSyncProgress(null);
     }
+    return false;
   };
 
   const handleCloudDownload = async () => {
@@ -434,7 +443,8 @@ const SettingsView = () => {
       {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
           也做成一張卡片插在這一層（手機鬧鐘設定是 PhoneAlarmCard、雲端圖庫是 GalleryCard）；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
 
-      {/* 新同步：電腦版只在沙盒加 --new-sync 時出現；手機上一定有（「雲端同步」，控制器沒建好時顯示原因） */}
+      {/* 新同步：手機上一定有（「雲端同步」，控制器沒建好時顯示原因）。電腦版：沙盒加 --new-sync 時是「新同步（測試中）」；
+          用自己的雲端設定開著時是「雲端同步」（variant desktopUser）；關著時是「雲端同步（新）」卡片（第 6 階段） */}
       {onPhone ? (
         newSync && newSyncStatus ? (
           <NewSyncPanel
@@ -447,8 +457,29 @@ const SettingsView = () => {
         ) : (
           <PhoneSyncFallback testBuild={testBuild} />
         )
+      ) : newSync && newSyncStatus ? (
+        userSync ? (
+          <NewSyncPanel
+            sync={newSync}
+            status={newSyncStatus}
+            variant="desktopUser"
+            desktopUser={{ settingApi: typeof window === 'undefined' ? undefined : window.electronAPI, flushPendingSave }}
+          />
+        ) : (
+          <NewSyncPanel sync={newSync} status={newSyncStatus} />
+        )
       ) : (
-        newSync && newSyncStatus && <NewSyncPanel sync={newSync} status={newSyncStatus} />
+        // 電腦版、新同步關著（你裝的電腦版）：「雲端同步（新）」卡片，按「啟用新同步…」才打開檢查清單（S4）
+        !newSync && (
+          <NewSyncActivationCard
+            data={data}
+            masterEditing={masterState.changed}
+            busy={isSyncing}
+            api={typeof window === 'undefined' ? undefined : window.electronAPI}
+            flushPendingSave={flushPendingSave}
+            onCloudUpload={handleCloudUpload}
+          />
+        )
       )}
 
       {/* 本機完整備份 */}
@@ -502,7 +533,7 @@ const SettingsView = () => {
       <div className="bg-gradient-to-br from-sky-50/50 to-white/50 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-sky-100 shadow-xl text-sky-950">
         <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 md:mb-8 gap-4 text-sky-950">
           <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3 md:gap-4 text-sky-950">
-            <Cloud className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 雲端加密備份
+            <Cloud className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> {userSync ? DESKTOP_USER_CLOUD_SETTINGS_TITLE : '雲端加密備份'}
           </h2>
           <div className="flex flex-wrap items-center gap-2 md:gap-4 text-sky-950">
             <button 
@@ -712,6 +743,16 @@ const SettingsView = () => {
             <div className="space-y-2 text-sky-950 relative">
               <label className="text-xs md:text-sm font-bold text-sky-700 ml-3 md:ml-4 text-sky-950">資料加密主密碼</label>
               <div className="relative text-sky-950">
+                {masterLocked ? (
+                <input
+                    type={showMasterPassword ? "text" : "password"}
+                    name="masterPassword"
+                    value={data.cloudConfig.masterPassword}
+                    readOnly
+                    aria-readonly="true"
+                    className="w-full px-5 md:px-6 py-3 md:py-4 pr-12 md:pr-14 rounded-2xl md:rounded-3xl bg-sky-900/70 text-white border-2 border-sky-900 outline-none font-medium text-sm shadow-lg cursor-not-allowed"
+                />
+                ) : (
                 <input
                     type={showMasterPassword ? "text" : "password"}
                     name="masterPassword"
@@ -721,6 +762,7 @@ const SettingsView = () => {
                     placeholder="忘記這組密碼，雲端備份就打不開"
                     className="w-full px-5 md:px-6 py-3 md:py-4 pr-12 md:pr-14 rounded-2xl md:rounded-3xl bg-sky-900 text-white placeholder:text-sky-400 border-2 border-sky-900 focus:border-sky-400 outline-none transition-all font-medium text-sm shadow-lg"
                 />
+                )}
                 <button 
                     type="button"
                     onClick={() => setShowMasterPassword(!showMasterPassword)}
@@ -732,6 +774,14 @@ const SettingsView = () => {
                 </button>
               </div>
             </div>
+            {masterLocked ? (
+            <div className="space-y-2 text-sky-950 md:col-start-2">
+              <p role="note" className="flex items-start gap-2 mx-2 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] md:text-xs font-bold text-amber-800 leading-relaxed">
+                <Lock className="w-4 h-4 shrink-0 text-amber-500 mt-0.5" />
+                {MASTER_LOCKED_NOTE}
+              </p>
+            </div>
+            ) : (
             <div className="space-y-2 text-sky-950 md:col-start-2">
               <label className="text-xs md:text-sm font-bold text-sky-700 ml-3 md:ml-4 text-sky-950">再輸入一次主密碼</label>
               <input
@@ -776,6 +826,7 @@ const SettingsView = () => {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* 雲端備份按鈕 */}
@@ -796,14 +847,15 @@ const SettingsView = () => {
                 {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Cloud className="w-4 h-4 md:w-5 md:h-5 text-sky-500" />}
                 上傳到雲端
               </button>}
-              <button
+              {/* 用自己的雲端設定開著新同步時不提供：舊的整份備份在「雲端同步」的還原清單裡（「啟用新同步前的舊雲端備份」，S5） */}
+              {!userSync && <button
                 disabled={isSyncing}
                 onClick={handleCloudDownload}
                 className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-600 font-bold hover:bg-sky-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
               >
                 {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <RefreshCw className="w-4 h-4 md:w-5 md:h-5" />}
                 從雲端還原
-              </button>
+              </button>}
             </div>
 
             {/* 雲端圖庫：新同步打開時改成自動同步（下面的「雲端圖庫」卡片），不顯示舊的上傳圖庫／下載圖庫 */}

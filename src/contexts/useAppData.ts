@@ -118,6 +118,8 @@ export interface AppDataContextValue {
   newSync: DesktopSync | null;
   /** 新同步的狀態（沒開時是 null） */
   newSyncStatus: DesktopSyncStatus | null;
+  /** 把還在等的存檔馬上存完（改新同步開關之前用，第 6 階段 F7）；回傳有沒有存好 */
+  flushPendingSave: () => Promise<boolean>;
   /** 新同步啟用時傳給扣券、改完成次數的 domain 函式；沒啟用時是 undefined */
   syncClampOptions: SyncClampOptions | undefined;
   /** 開檔時的提醒（例如資料檔是比較新版本的程式存的）；只有新同步打開時才會有 */
