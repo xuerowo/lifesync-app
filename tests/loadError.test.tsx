@@ -172,6 +172,17 @@ describe('LoadErrorScreen', () => {
     expect(render()).not.toContain('<details');
   });
 
+  // 手機版的說法（WP10）加進來之前存下的電腦版畫面，要逐字一樣
+  it('電腦版、瀏覽器模式的畫面和手機版加入前逐字一樣', async () => {
+    const screens = [
+      render(),
+      render({ canRestore: false }),
+      render({ loadError: { code: 'EBUSY', error: 'resource busy or locked', dataFile: 'C:\\d\\lifesync-data.json' } }),
+      render({ loadError: { code: 'MISSING_WITH_BACKUPS', dataFile: '/home/x/lifesync-data.json' }, restoreFailure: { code: 'NO_BACKUP' } }),
+    ];
+    await expect(screens.join('\n\n')).toMatchFileSnapshot('./__snapshots__/load-error-desktop.html');
+  });
+
   it('進行中時按鈕停用並顯示進度文字', () => {
     const html = render({ busy: 'restore' });
     expect(html).toContain('載入備份中……');
