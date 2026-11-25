@@ -33,8 +33,8 @@ import type { CounterState } from '../src/sync/model.ts';
 import { LOCAL_ONLY_TOP, SETTINGS_KEY } from '../src/sync/schema.ts';
 
 const DATA_FILE_NAME = 'lifesync-data.json';
-/** 只屬於這台、兩台本來就不一樣的同步資訊欄位 */
-export const PER_DEVICE_META_KEYS = ['base', 'deviceId', 'saveNo', 'clock'] as const;
+/** 只屬於這台、兩台本來就不一樣的同步資訊欄位（retired：這台換掉的舊代號，src/sync/applySync.ts 換成這台自己的） */
+export const PER_DEVICE_META_KEYS = ['base', 'deviceId', 'saveNo', 'clock', 'retired'] as const;
 /** 最多列出幾個不一樣的路徑 */
 const MAX_PATHS = 40;
 
@@ -81,6 +81,9 @@ export function sharedMetaOf(meta: unknown): Record<string, unknown> | null {
   return out;
 }
 
+/** 這台換掉的舊代號（_sync.retired） */
+const retiredOf = (meta: unknown): string[] => (isObj(meta) && Array.isArray(meta.retired) ? meta.retired.filter((id): id is string => typeof id === 'string') : []);
+
 /** 這台現在會上傳的雲端內容：base + _sync 去掉 base（engine.ts 的 cloudDocOf） */
 function uploadDocOf(meta: Record<string, unknown>): Record<string, unknown> {
   const { base, ...shared } = meta;
@@ -103,7 +106,8 @@ export interface SideReport {
 export interface CloudFileReport {
   name: string;
   deviceId: string | null;
-  owner: 'A' | 'B' | 'other';
+  /** retired：A 或 B 換掉的舊代號留在雲端的檔（停在換代號前的狀態，本來就和現在不一樣，只檢查解得開） */
+  owner: 'A' | 'B' | 'retired' | 'other';
   decoded: boolean;
   error?: string;
   contentEqualsA?: boolean;
@@ -263,12 +267,14 @@ export async function compareData(dataA: Record<string, unknown>, dataB: Record<
     const syncDir = path.join(options.cloudDavDir, ...SYNC_DIR.split('/').filter(Boolean));
     const names = fs.existsSync(syncDir) ? fs.readdirSync(syncDir).sort() : [];
     const files: CloudFileReport[] = [];
+    const retiredIds = new Set([...retiredOf(dataA[SYNC_META_KEY]), ...retiredOf(dataB[SYNC_META_KEY])]);
     const uploads = { A: isObj(dataA[SYNC_META_KEY]) ? uploadDocOf(dataA[SYNC_META_KEY] as Record<string, unknown>) : null, B: isObj(dataB[SYNC_META_KEY]) ? uploadDocOf(dataB[SYNC_META_KEY] as Record<string, unknown>) : null };
     for (const name of names) {
       const parsed = parseSyncDirName(name);
       if (!parsed || parsed.kind !== 'device') continue;
       const deviceId = parsed.deviceId;
-      const owner = deviceId === sides[0].deviceId ? 'A' : deviceId === sides[1].deviceId ? 'B' : 'other';
+      const owner: CloudFileReport['owner'] =
+        deviceId === sides[0].deviceId ? 'A' : deviceId === sides[1].deviceId ? 'B' : retiredIds.has(deviceId) ? 'retired' : 'other';
       const report: CloudFileReport = { name, deviceId, owner, decoded: false };
       try {
         if (!options.masterPassword) throw Object.assign(new Error('no master password'), { code: 'NO_PASSWORD' });
@@ -278,7 +284,7 @@ export async function compareData(dataA: Record<string, unknown>, dataB: Record<
         report.contentEqualsA = equal(docContent, contentA);
         report.sharedMetaEqualsA = equal(sharedMetaOf(doc[SYNC_META_KEY]), metaA);
         const paths = [...diffPaths(docContent, contentA, '', [], ['file', 'A']).map((p) => `content:${p}`), ...diffPaths(sharedMetaOf(doc[SYNC_META_KEY]), metaA, '', [], ['file', 'A']).map((p) => `meta:${p}`)];
-        if (owner !== 'other') {
+        if (owner === 'A' || owner === 'B') {
           report.equalsOwnersUpload = equal(doc, uploads[owner]);
           if (!report.equalsOwnersUpload) paths.push(...diffPaths(doc, uploads[owner], '', [], ['file', `${owner}-upload`]).map((p) => `vs-${owner}-upload:${p}`));
         }
@@ -287,7 +293,7 @@ export async function compareData(dataA: Record<string, unknown>, dataB: Record<
         report.error = (e as { code?: string }).code ?? (e as Error).name;
       }
       if (!report.decoded) problems.push(`cloud ${name}: not decoded (${report.error})`);
-      else {
+      else if (owner !== 'retired') {
         if (!report.contentEqualsA) problems.push(`cloud ${name}: content differs from A`);
         if (!report.sharedMetaEqualsA) problems.push(`cloud ${name}: shared sync meta differs from A`);
         if (report.equalsOwnersUpload === false) problems.push(`cloud ${name}: differs from what ${owner} would upload now (next sync would upload)`);

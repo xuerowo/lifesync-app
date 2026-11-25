@@ -188,6 +188,30 @@ describe('sync-compare compareSandboxes', () => {
     expect(r.problems).toContain("cloud: B's device file not found")
   })
 
+  it('換過代號：retired 是這台自己的（不算差異），舊代號留在雲端的檔停在換之前，只要解得開', async () => {
+    const OLD_B = 'cccccccccccc'
+    const { dataB, dirA, dirB, davDir } = await setup({
+      dataB: (d) => {
+        ;(d._sync as { retired?: string[] }).retired = [OLD_B]
+      },
+    })
+    // B 的雲端檔也要帶 retired（那是 B 現在會上傳的）
+    await writeCloudFile(davDir, dataB)
+    // 舊代號的檔：內容是換代號前的（少一筆筆記）
+    const stale = dataFile({ ...baseContent(), notes: [] }, OLD_B, 3, '000000009')
+    await writeCloudFile(davDir, stale)
+    let r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: PASSWORD })
+    expect(r.problems).toEqual([])
+    expect(r.cloud?.files.map((f) => [f.deviceId, f.owner, f.decoded])).toEqual([
+      [DEV_A, 'A', true],
+      [DEV_B, 'B', true],
+      [OLD_B, 'retired', true],
+    ])
+    // 解不開的舊代號檔照樣報出來
+    r = await compareSandboxes(dirA, dirB, { cloudDavDir: davDir, masterPassword: 'wrong-password' })
+    expect(r.problems).toContain(`cloud ${OLD_B}.lsync: not decoded (LSYNC_WRONG_PASSWORD)`)
+  })
+
   it('還沒轉換（沒有 _sync）時報出來', async () => {
     const dirA = writeSandbox('lifesync-sandbox-a', baseContent())
     const dirB = writeSandbox('lifesync-sandbox-b', baseContent())
