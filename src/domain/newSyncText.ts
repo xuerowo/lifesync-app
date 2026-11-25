@@ -1,6 +1,8 @@
-// 新同步（第 9 部分，沙盒限定）畫面上的白話文字：同步結果、提醒、擋下的原因、存檔點、欠券。
-// 只在新同步打開時（沙盒加 --new-sync）才會用到；新同步沒開時畫面完全不變。
-// 純函式，不碰 React；tests/newSyncUi.test.tsx 有對照。
+// 新同步畫面上的白話文字：同步結果、提醒、擋下的原因、存檔點、欠券。
+// 電腦版只在新同步打開時（沙盒加 --new-sync）才會用到；新同步沒開時畫面完全不變。
+// 手機（Android App）的設定頁「雲端同步」也用這一份：有不一樣說法的函式多一個 device 參數（SyncTextDevice），
+// 不給時是沙盒的說法，和原本逐字一樣。
+// 純函式，不碰 React；tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 有對照。
 
 import type { BlockReason, SyncOutcome } from '../sync/engine.ts';
 import type { SyncNotice } from '../sync/notices.ts';
@@ -8,6 +10,16 @@ import { PRE_RESTORE_SAVEPOINT_NAME as PRE_RESTORE_NAME } from '../sync/savepoin
 import type { RestorePoint } from '../sync/savepoints.ts';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * 文字是給哪裡看的：
+ * - sandbox：電腦上測試用的電腦版（沙盒加 --new-sync），預設，和原本的說法一樣
+ * - phoneTest：手機測試版（「LifeSync 測試版」，只連電腦上的模擬雲端，設定是建置時內建的）
+ * - phoneUser：手機正式版（用戶自己填雲端設定）
+ */
+export type SyncTextDevice = 'sandbox' | 'phoneTest' | 'phoneUser';
+
+const isPhone = (device: SyncTextDevice) => device !== 'sandbox';
 
 /** 毫秒 → 「2026/11/24 14:03」（這台電腦的時間）；沒有時間時是「不知道時間」 */
 export function formatSyncTime(ms: number | null | undefined): string {
@@ -34,13 +46,18 @@ export const FORMAT_TOO_NEW_LOAD_WARNING =
 export const INVALID_SYNC_META_WARNING =
   '資料檔裡的同步資訊看起來壞掉了，這次先不同步（資料照常可以看、可以改、會存檔）。';
 
-/** 新同步目前的狀態（設定頁「新同步（測試中）」最上面那一行） */
-export function describeSyncMode(mode: 'loading' | 'unconverted' | 'active' | 'unavailable', reason: string | null): string {
+/** 新同步目前的狀態（設定頁「新同步（測試中）」、手機「雲端同步」最上面那一行） */
+export function describeSyncMode(
+  mode: 'loading' | 'unconverted' | 'active' | 'unavailable',
+  reason: string | null,
+  device: SyncTextDevice = 'sandbox',
+): string {
   switch (mode) {
     case 'loading':
       return '正在讀取資料……';
     case 'unconverted':
-      return '還沒開始（第一次同步時會自動開始）';
+      // 手機不會自己開始一份新的同步資料，只會加入雲端上已經有的那一份（第 2 階段計畫修訂 B5）
+      return isPhone(device) ? '還沒加入雲端上的資料' : '還沒開始（第一次同步時會自動開始）';
     case 'active':
       return '已開啟';
     default:
@@ -50,23 +67,42 @@ export function describeSyncMode(mode: 'loading' | 'unconverted' | 'active' | 'u
   }
 }
 
+/** 手機還沒加入雲端上的資料時（狀態那一行下面的說明）：同步成功時會發生什麼事 */
+export const PHONE_UNCONVERTED_HINT =
+  '第一次同步成功時，這支手機會加入雲端上的資料：手機上目前的資料會換成雲端上的（換之前會先在手機上另外備份一份）。';
+
 /**
- * 雲端還沒有資料、這台只能加入（手機，引擎的 allowConvert: false）時的說明。
- * 手機不會自己開始一份新的同步資料，要等電腦先放一份上雲端。階段 2 的手機只有測試版，所以說的是電腦上的測試版
- * （沙盒加 --new-sync，設定頁有「新同步（測試中）」）；正式版的說法在 WP10 依手機的面板調整。
+ * 雲端還沒有資料、這台只能加入（手機，引擎的 allowConvert: false）時的說明：手機測試版的說法。
+ * 手機不會自己開始一份新的同步資料，要等電腦先放一份上雲端。測試版連的是電腦上的模擬雲端，
+ * 要先在電腦上測試用的電腦版（沙盒加 --new-sync，設定頁有「新同步（測試中）」）同步一次。
  */
 export const CLOUD_EMPTY_TEXT =
   '雲端上還沒有任何資料，這次先不同步（手機上的資料不會傳上去）。手機不會自己開一份新的資料，只會加入電腦已經放上雲端的那一份。\n' +
-  '請先在電腦上打開測試版（設定頁有「新同步（測試中）」的那個），按一次「立即同步」；同步完成後，再回到手機按「立即同步」。';
+  '請先在電腦上打開測試用的電腦版（設定頁有「新同步（測試中）」的那一個），按一次「立即同步」；同步完成後，再回到手機按「立即同步」。';
+
+/** 同上，手機正式版的說法：電腦版要先「啟用新同步」（階段 6 的電腦版才有這個按鈕） */
+export const PHONE_USER_CLOUD_EMPTY_TEXT =
+  '雲端上還沒有 LifeSync 的同步資料，這次先不同步（手機上的資料不會傳上去）。手機不會自己開一份新的資料，只會加入電腦版已經放上雲端的那一份。\n' +
+  '請先在電腦版的設定頁按「啟用新同步」，等它同步完成，再回到手機按「立即同步」。如果電腦版已經在同步了，請確認手機填的雲端網址和帳號跟電腦版一樣。';
 
 /** 擋下同步的原因 */
-export function describeBlockReason(reason: BlockReason, conversionCode?: string): string {
+export function describeBlockReason(reason: BlockReason, conversionCode?: string, device: SyncTextDevice = 'sandbox'): string {
   switch (reason) {
     case 'localUnavailable':
       return '這台目前不能同步（資料檔的同步資訊有問題，或是比較新版本的程式存的）。';
     case 'differentDataSet':
-      return '雲端上有另一組資料，和這台的不是同一組。要先在下面選用哪一組，才能繼續同步。';
+      // 手機只能用雲端的那組（沒有「用這台的」）
+      return isPhone(device)
+        ? '雲端上有另一組資料，和這台的不是同一組。要先在下面按「用雲端的」，才能繼續同步。'
+        : '雲端上有另一組資料，和這台的不是同一組。要先在下面選用哪一組，才能繼續同步。';
     case 'wrongPassword':
+      // 測試版的主密碼是建置時內建的：解不開多半是電腦上的測試用設定重新產生過，要重新建置（plan D6）
+      if (device === 'phoneTest') {
+        return '雲端上的資料用這個測試版內建的主密碼解不開，可能是電腦上的測試用雲端設定換過了。請在電腦上用 npm run android:apk 重新建置，再重新安裝這個 App。';
+      }
+      if (device === 'phoneUser') {
+        return '雲端上的資料用這支手機存的主密碼解不開。請在下面的「雲端設定」重新輸入主密碼（要和電腦版用的一樣），再按「儲存並同步」。';
+      }
       return '雲端上的資料用這台的主密碼解不開。請確認這台的主密碼和另一台一樣。';
     case 'cloudUnreadable':
       return '雲端上有檔案讀不出來（可能壞掉，或另一台還在上傳），這次先不同步，等一下會再試。';
@@ -79,11 +115,11 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
     case 'busy':
       return '你一直在修改資料，同步先等一下，稍後會再試。';
     case 'commitFailed':
-      return '同步後的資料沒能存進這台電腦，所以這次沒有上傳。請看畫面上方的存檔錯誤。';
+      return `同步後的資料沒能存進這${isPhone(device) ? '支手機' : '台電腦'}，所以這次沒有上傳。請看畫面上方的存檔錯誤。`;
     case 'cloudBusy':
       return '另一台裝置正在上傳它的第一份資料，等一下再試。';
     case 'cloudEmpty':
-      return CLOUD_EMPTY_TEXT;
+      return device === 'phoneUser' ? PHONE_USER_CLOUD_EMPTY_TEXT : CLOUD_EMPTY_TEXT;
     default:
       return '這次同步被擋下來了。';
   }
@@ -106,6 +142,19 @@ export function joinedText(backupPath: string | null | undefined): string {
   );
 }
 
+/**
+ * 手機加入雲端那組資料之後的說明。加入前的快照存在 App 裡面（backups 資料夾），手機上還沒有打開它的方法
+ * （要等階段 5 的匯出），所以不提路徑、也不叫用戶去匯入檔案（plan 風險 6）
+ */
+export const PHONE_JOINED_TEXT =
+  '已經加入雲端上的資料，這支手機現在和另一台用同一份資料。\n' +
+  '這支手機原本的資料先在手機上另外備份了一份（存在 App 裡面；目前還不能在手機上打開它，之後的版本會加上匯出的方法）。';
+
+const PHONE_OFFLINE_TEXT = '連不上雲端，等連得上時會再同步。這支手機的修改都有存在手機裡。';
+
+/** 手機測試版連不上時補一句：模擬雲端在電腦上，電腦沒開著它就連不上（手機版計畫） */
+export const PHONE_TEST_CLOUD_NOTE = '\n測試版只會連到電腦上的模擬雲端，電腦沒開著模擬雲端時連不上是正常的。';
+
 /** 一般同步成功時說這次做了什麼：拿到另一台的變動（changed）、把這台的資料傳上雲端（stats.uploaded） */
 function syncedText(outcome: Extract<SyncOutcome, { status: 'synced' }>): string {
   const uploaded = outcome.stats?.uploaded === true;
@@ -125,16 +174,18 @@ function syncedText(outcome: Extract<SyncOutcome, { status: 'synced' }>): string
  */
 export function describeSyncOutcome(
   outcome: SyncOutcome,
-  { joinBackupPath = null }: { joinBackupPath?: string | null } = {},
+  { joinBackupPath = null, device = 'sandbox' }: { joinBackupPath?: string | null; device?: SyncTextDevice } = {},
 ): { tone: 'ok' | 'warning' | 'error'; text: string } {
   switch (outcome.status) {
     case 'synced':
       if (outcome.started === 'convert') return { tone: 'ok', text: '已經開始新同步，這台的資料已經上傳到雲端。' };
-      if (outcome.started === 'join') return { tone: 'ok', text: joinedText(joinBackupPath) };
+      if (outcome.started === 'join') return { tone: 'ok', text: isPhone(device) ? PHONE_JOINED_TEXT : joinedText(joinBackupPath) };
       return { tone: 'ok', text: syncedText(outcome) };
     case 'blocked':
-      return { tone: 'warning', text: describeBlockReason(outcome.reason, outcome.conversionCode) };
+      return { tone: 'warning', text: describeBlockReason(outcome.reason, outcome.conversionCode, device) };
     case 'offline':
+      if (device === 'phoneTest') return { tone: 'warning', text: `${PHONE_OFFLINE_TEXT}${PHONE_TEST_CLOUD_NOTE}` };
+      if (device === 'phoneUser') return { tone: 'warning', text: PHONE_OFFLINE_TEXT };
       return { tone: 'warning', text: '連不上雲端，等連得上時會再同步。這台的修改都有存在電腦裡。' };
     default:
       return { tone: 'error', text: `同步時發生錯誤，等一下會再試。（技術細節：${outcome.step}／${outcome.code}：${outcome.message}）` };
@@ -145,7 +196,7 @@ export function describeSyncOutcome(
 const megabytes = (bytes: number) => String(Math.round((bytes / (1024 * 1024)) * 10) / 10);
 
 /** 一則同步提醒的白話說明 */
-export function describeNotice(notice: SyncNotice): string {
+export function describeNotice(notice: SyncNotice, device: SyncTextDevice = 'sandbox'): string {
   switch (notice.kind) {
     case 'keptAfterRemoteDelete':
       return `另一台裝置刪掉了${notice.title ? `「${notice.title}」` : '一筆資料'}，但這台在那之後還改過它，所以先保留下來。不需要的話可以再刪一次。`;
@@ -153,8 +204,12 @@ export function describeNotice(notice: SyncNotice): string {
       return `同一個任務${notice.date ? `在 ${notice.date} ` : ''}被兩台裝置各完成了一次，兩筆紀錄都留著。如果其實只做了一次，可以在多的那一筆按「撤銷這一筆」。`;
     case 'goalsOverLimit':
       return `有一個維度的目標太多了（共 ${notice.count} 個），請刪掉一些。`;
-    case 'clockSkew':
-      return `這台電腦的時間和雲端差了大約 ${Math.round(Math.abs(notice.offsetMs) / 60000)} 分鐘，請檢查電腦的時間設定。同步還是會照常進行。`;
+    case 'clockSkew': {
+      const minutes = Math.round(Math.abs(notice.offsetMs) / 60000);
+      return isPhone(device)
+        ? `這支手機的時間和雲端差了大約 ${minutes} 分鐘，請檢查手機的時間設定。同步還是會照常進行。`
+        : `這台電腦的時間和雲端差了大約 ${minutes} 分鐘，請檢查電腦的時間設定。同步還是會照常進行。`;
+    }
     case 'absurdClockFile':
       return '雲端上有一台裝置的檔案時間不合理（在很遠的未來），這次先不採用它。請檢查那台裝置的時間設定。';
     case 'undecryptableFile':
@@ -177,8 +232,8 @@ export function describeNotice(notice: SyncNotice): string {
 }
 
 /** 同一種提醒只留一則（例如好幾個檔案都是另一組資料） */
-export function noticeLines(notices: readonly SyncNotice[]): string[] {
-  return [...new Set(notices.map(describeNotice))];
+export function noticeLines(notices: readonly SyncNotice[], device: SyncTextDevice = 'sandbox'): string[] {
+  return [...new Set(notices.map((n) => describeNotice(n, device)))];
 }
 
 // ── 重複完成（撤銷其中一筆）──────────────────────────────────────────────────
@@ -318,12 +373,16 @@ export function confirmRestorePointMessage(point: RestorePoint): string {
   );
 }
 
-/** 讀回成功後的說明：萬一讀錯了怎麼回去；snapshotPath 是讀回前拍的快照（backups 資料夾裡的檔） */
-export function restoredText(snapshotPath: string | null): string {
+/**
+ * 讀回成功後的說明：萬一讀錯了怎麼回去；snapshotPath 是讀回前拍的快照（backups 資料夾裡的檔）。
+ * 手機上那份快照存在 App 裡面、用戶找不到，不寫路徑
+ */
+export function restoredText(snapshotPath: string | null, device: SyncTextDevice = 'sandbox'): string {
+  const snapshotNote = !snapshotPath ? '' : isPhone(device) ? '\n讀回前的資料也在手機上另外備份了一份。' : `\n讀回前的資料也另外備份到：\n${snapshotPath}`;
   return (
     '已經讀回。另一台裝置下次同步時也會回到這份資料。\n' +
     `萬一讀錯了：在下面清單的「${RESTORE_GROUP_TEXT.auto.heading}」讀回最新的那一個，就會回到讀回前的樣子。` +
-    (snapshotPath ? `\n讀回前的資料也另外備份到：\n${snapshotPath}` : '')
+    snapshotNote
   );
 }
 
@@ -349,6 +408,12 @@ export const CONFIRM_USE_CLOUD_SET =
   '這台目前的資料會先備份一份（程式資料夾裡的 backups 資料夾），然後整個換成雲端那組。\n' +
   '這台原本那組在雲端上的檔案會移到舊版區保留，不會直接刪掉。';
 
+/** 手機版的「用雲端的」確認（手機只能選這個；備份存在 App 裡面） */
+export const PHONE_CONFIRM_USE_CLOUD_SET =
+  '確定要改用雲端上的那組資料嗎？\n\n' +
+  '這支手機目前的資料會先在手機上備份一份，然後整個換成雲端那組。\n' +
+  '這台原本那組在雲端上的檔案會移到舊版區保留，不會直接刪掉。';
+
 /** 選了「用這台的」之後 */
 export const KEPT_LOCAL_SET_TEXT = '已保留這台的資料。雲端上另一組資料已經移到舊版區保留，之後雲端只用這台這組。';
 
@@ -370,10 +435,15 @@ export const OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
 export const WHOLE_RESTORE_SYNC_NOTE =
   '新同步已經打開：還原之後，另一台裝置同步時也會跟著回到這份資料，在那之後兩邊做的修改都會被復原（另一台還沒同步上來的新紀錄會保留）。';
 
-/** 在原本的確認文字後面加上新同步的說明 */
-export const withWholeRestoreSyncNote = (message: string): string => `${message}\n\n${WHOLE_RESTORE_SYNC_NOTE}`;
+/** 手機版的說法：手機的同步一直都是開著的，不用說「新同步已經打開」 */
+export const PHONE_WHOLE_RESTORE_SYNC_NOTE =
+  '還原之後，另一台裝置同步時也會跟著回到這份資料，在那之後兩邊做的修改都會被復原（另一台還沒同步上來的新紀錄會保留）。';
 
-// ── 手機的雲端設定讀不到（src/platform/phoneSyncApi.ts 的 configError；WP10 依手機的面板再調整說法）──
+/** 在原本的確認文字後面加上新同步的說明 */
+export const withWholeRestoreSyncNote = (message: string, device: SyncTextDevice = 'sandbox'): string =>
+  `${message}\n\n${isPhone(device) ? PHONE_WHOLE_RESTORE_SYNC_NOTE : WHOLE_RESTORE_SYNC_NOTE}`;
+
+// ── 手機的雲端設定讀不到（src/platform/phoneSyncApi.ts 的 configError；手機的面板用 phoneConfigErrorText 顯示）──
 
 /** 測試版建置時沒帶到測試用的雲端設定（NO_CLOUD_CONFIG） */
 export const PHONE_TEST_CONFIG_MISSING_TEXT =
@@ -384,3 +454,108 @@ export const PHONE_USER_CONFIG_MISSING_TEXT = '還沒設定雲端。請在下面
 
 /** 正式版存的雲端設定讀不出來（CLOUD_CONFIG_UNREADABLE） */
 export const PHONE_USER_CONFIG_UNREADABLE_TEXT = '這台存的雲端設定讀不出來了（可能是手機的安全金鑰換掉了）。請重新輸入一次雲端設定。';
+
+// ── 手機的「雲端同步」區塊（設定頁；NewSyncPanel 的 variant 'phone'、PhoneCloudSettings.tsx）──────────
+
+export const PHONE_PANEL_TITLE = '雲端同步';
+
+/** 測試版的標籤（正式版沒有） */
+export const PHONE_TEST_BADGE = '測試版：連到電腦上的模擬雲端';
+
+/** 什麼時候會自動同步（手機版計畫「同步會怎麼運作」） */
+export const PHONE_AUTO_SYNC_HINT = '打開 App、切回 App、改完資料過 30 秒，以及離開 App 時，都會自動同步。';
+
+/** 雲端上有另一組資料：手機只能改用雲端那組（沒有「用這台的」，plan D11） */
+export const PHONE_CONFLICT_TEXT =
+  '雲端上有另一組資料，和這支手機的不是同一組。手機只能改用雲端上的那組：按「用雲端的」之後，這支手機目前的資料會先在手機上備份一份，再整個換成雲端那組。';
+
+/** 還沒加入雲端上的資料時按「建立存檔點」 */
+export const PHONE_SAVEPOINT_UNAVAILABLE_TEXT = '現在還不能建立存檔點：要先和雲端同步成功一次（先按「立即同步」）。';
+
+/** 雲端設定讀不到（configError 已經是完整的一句話，見 phoneSyncApi.ts） */
+export const phoneConfigErrorText = (configError: string): string => `沒辦法同步：${configError}`;
+
+/** 手機的同步控制器沒建起來（phoneSync.ts 的 getPhoneSyncStartupError()） */
+export const phoneSyncStartupErrorText = (error: string): string =>
+  `雲端同步沒有啟動，這次不會同步。請把 App 完全關掉（從最近使用的 App 畫面滑掉）再打開一次。\n（技術細節：${error}）`;
+
+export const PHONE_SYNC_STARTING_TEXT = '正在準備雲端同步……';
+
+// 雲端設定（PhoneCloudSettings.tsx）
+
+export const PHONE_CLOUD_SETTINGS_HEADING = '雲端設定';
+
+/** 測試版：設定是建置時內建的，只能看 */
+export const PHONE_TEST_CLOUD_INTRO =
+  '這個測試版只會連到電腦上的模擬雲端。網址、帳號、密碼和主密碼都是建置時放進來的測試用設定，不能修改。';
+
+/** 測試版：密碼和主密碼那一列 */
+export const PHONE_TEST_CLOUD_SECRETS = '已內建（測試用，不顯示）';
+
+/** 正式版：密碼存在哪裡、主密碼為什麼重要（一句話） */
+export const PHONE_SECRETS_NOTE =
+  '網址、帳號和兩組密碼只加密存在這支手機的安全儲存區，不會放進備份；主密碼是用來把資料加密後才放上雲端的，忘記的話雲端上的資料就再也打不開，請另外記好。';
+
+export const PHONE_URL_HINT = '和電腦版填的一樣，例如 Koofr 是 https://app.koofr.net/dav/Koofr。';
+export const PHONE_PASSWORD_HINT = '到雲端服務網站的設定裡，建立一組給 LifeSync 用的「應用程式密碼」（不是你的登入密碼）。';
+export const PHONE_MASTER_HINT = '要和電腦版用的主密碼一樣。';
+/** 已經存了密碼時，密碼欄的提示文字（不會把存的密碼顯示出來） */
+export const PHONE_SAVED_SECRET_PLACEHOLDER = '已經存好了，不改的話留空';
+
+/** 測試連線成功 */
+export function phoneConnectionOkText(folderExists: boolean, device: SyncTextDevice): string {
+  if (folderExists) return '連線成功，雲端上已經有 LifeSync 的資料夾。';
+  if (device === 'phoneTest') {
+    return '連線成功，但模擬雲端上還沒有 LifeSync 的資料。要先在電腦上測試用的電腦版按一次「立即同步」，手機才能加入。';
+  }
+  return '連線成功，但雲端上還沒有 LifeSync 的資料夾。要等電腦版啟用新同步、放一份資料上去，手機才能加入；如果電腦版已經在同步了，請確認網址和使用者名稱跟電腦版一樣。';
+}
+
+/** 雲端連線、存設定失敗的白話說明（代號來自 phoneSync.ts 的 phoneCloud：WebDav 外掛、雲端設定外掛） */
+const PHONE_CLOUD_ERROR_REASONS: Record<string, string> = {
+  AUTH_FAILED: '使用者名稱或應用程式密碼不對，請再確認一次（應用程式密碼不是你的登入密碼）。',
+  FORBIDDEN: '雲端拒絕了這個帳號，請確認這個帳號可以用 WebDAV 連線。',
+  NETWORK: '連不上伺服器，請檢查網址和網路。',
+  TIMEOUT: '伺服器太久沒有回應，請檢查網路，或等一下再試。',
+  TLS_ERROR: '伺服器的安全憑證有問題，連線被擋下來了。請確認網址有沒有打錯。',
+  HOST_NOT_ALLOWED: '這個版本是測試用的，只准連到電腦上的測試伺服器，不能連這個網址。',
+  CLEARTEXT_NOT_ALLOWED: '這個網址是 http:// 開頭、連線沒有加密，手機不准用。請改用 https:// 開頭的網址。',
+  REDIRECT: '伺服器要求轉到別的網址，請確認網址有沒有打完整（例如 Koofr 是 https://app.koofr.net/dav/Koofr）。',
+  HTTP_ERROR: '雲端伺服器回了錯誤，請確認這是 WebDAV 的網址，或等一下再試。',
+  SERVER_ERROR: '雲端伺服器回了錯誤，請確認這是 WebDAV 的網址，或等一下再試。',
+  BAD_RESPONSE: '雲端伺服器的回應看不懂，請確認這是 WebDAV 的網址。',
+  RATE_LIMITED: '雲端暫時拒絕太頻繁的連線，請等幾分鐘再試。',
+  INVALID_ARGUMENT: '填的內容格式不對：網址要是 https:// 或 http:// 開頭、前後不能有空白，也不能把帳號密碼寫在網址裡。',
+  KEYSTORE_ERROR: '手機的安全儲存區出了問題，這次沒存成。請再試一次；一直不行的話，把手機重新開機後再試。',
+  NO_SPACE: '手機空間不夠，這次沒存成（原本的設定不受影響）。',
+  IO_ERROR: '存設定時出了問題，這次沒存成（原本的設定不受影響）。請再試一次。',
+};
+
+/** 錯誤訊息本身就是給用戶看的白話（phoneCloud、phoneSyncApi.ts 寫好的），原樣顯示 */
+const PHONE_CLOUD_PLAIN_CODES: ReadonlySet<string> = new Set([
+  'PASSWORD_REQUIRED',
+  'MASTER_PASSWORD_REQUIRED',
+  'NO_CLOUD_CONFIG',
+  'CLOUD_CONFIG_UNREADABLE',
+  'BAD_TEST_CONFIG',
+]);
+
+/** 測試連線、儲存失敗時的說明：白話原因在前，原本的訊息接在後面當技術細節 */
+export function phoneCloudFailureText(failure: { code: string; error: string }, device: SyncTextDevice): string {
+  if (PHONE_CLOUD_PLAIN_CODES.has(failure.code)) return failure.error;
+  const reason = PHONE_CLOUD_ERROR_REASONS[failure.code];
+  const detail = `（技術細節：${failure.code}：${failure.error}）`;
+  if (!reason) return `沒有成功。\n${detail}`;
+  const testNote = device === 'phoneTest' && (failure.code === 'NETWORK' || failure.code === 'TIMEOUT') ? PHONE_TEST_CLOUD_NOTE : '';
+  return `${reason}${testNote}\n${detail}`;
+}
+
+/** 按「儲存並同步」之後：存好了，接著那次同步的結果（outcome 是 null：還不能同步，例如資料還沒讀完） */
+export function phoneCloudSavedText(
+  outcome: SyncOutcome | null,
+  device: SyncTextDevice,
+): { tone: 'ok' | 'warning' | 'error'; text: string } {
+  if (!outcome) return { tone: 'warning', text: '已經儲存雲端設定。這次還沒能同步，等一下會自動再試，也可以按上面的「立即同步」。' };
+  const result = describeSyncOutcome(outcome, { device });
+  return { tone: result.tone, text: `已經儲存雲端設定。${result.text}` };
+}

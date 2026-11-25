@@ -30,7 +30,13 @@ const KEEP_NOTE = '覆蓋前會先自動把目前的資料備份一份（程式�
 const NO_SNAPSHOT_NOTE =
   '注意：瀏覽器模式不會在覆蓋前自動備份目前的資料。想保留的話，請先自己把資料檔（lifesync-data.json）複製一份。';
 
-// 手機版還沒有覆蓋前的自動備份，也還不能匯出資料，覆蓋後就救不回來
+// 手機有同步控制器時，覆蓋前會先拍快照，但快照存在 App 裡面、手機版還不能打開或匯出它（階段 5 才做）。
+// 所以不說「救得回來」，改請用戶先建立存檔點（存檔點在手機上就能讀回）
+const PHONE_KEEP_NOTE =
+  '覆蓋前會先自動把目前的資料在手機上備份一份（存在 App 裡面，目前還不能在手機上打開它）。' +
+  '想保險一點，可以先在上面的「雲端同步」按「建立存檔點」，按錯時再讀回來。';
+
+// 手機版沒有同步控制器時（第 0 階段的讀檔存檔方式），沒有覆蓋前的自動備份，也還不能匯出資料，覆蓋後就救不回來
 const PHONE_NO_SNAPSHOT_NOTE =
   '注意：手機版目前不會在覆蓋前自動備份，也還不能把手機上的資料匯出保存，覆蓋之後就救不回來。' +
   '確定手機上目前的資料都不需要了，再按「確定」。';
@@ -54,7 +60,8 @@ export const CONFIRM_BACKUP_RESTORE =
 /**
  * 匯入單一 JSON 檔的確認文字。
  * options.canSnapshot：覆蓋前能不能自動拍快照（用 canSnapshot(window.electronAPI) 判斷）
- * options.device：'phone' 時說「這支手機」，並提醒手機版沒有自動備份（不看 canSnapshot）
+ * options.device：'phone' 時說「這支手機」；canSnapshot 是 true（手機有同步控制器）時說備份存在 App 裡面，
+ *   false 時提醒手機版沒有自動備份
  */
 export const confirmJsonImportMessage = (
   fileName: string | null | undefined,
@@ -64,7 +71,7 @@ export const confirmJsonImportMessage = (
   return `確定要匯入${fileName ? `「${fileName}」` : '這個資料檔'}，取代${phone ? '這支手機' : '這台電腦'}上目前的資料嗎？\n\n` +
     '檔案裡有的項目（例如計畫、任務、完成紀錄、抽卡券、筆記）會整個換成檔案裡的內容。\n' +
     (phone ? PHONE_CLOUD_CONFIG_NOTE : CLOUD_CONFIG_NOTE) + '\n\n' +
-    (phone ? PHONE_NO_SNAPSHOT_NOTE : snapshotPossible ? KEEP_NOTE : NO_SNAPSHOT_NOTE);
+    (phone ? (snapshotPossible ? PHONE_KEEP_NOTE : PHONE_NO_SNAPSHOT_NOTE) : snapshotPossible ? KEEP_NOTE : NO_SNAPSHOT_NOTE);
 };
 
 /**
@@ -121,6 +128,14 @@ export function snapshotFailedMessage(failure: { ok?: boolean; error?: string; c
   return `${head}\n\n原因：${reason}\n\n（技術細節：${raw}）`;
 }
 
-/** 覆蓋成功後，告訴使用者原本的資料備份到哪裡（瀏覽器模式或沒有拍快照時回傳空字串） */
-export const snapshotSavedNote = (snapshot: OverwriteSnapshot | null | undefined): string =>
-  snapshot?.ok && snapshot.path ? `\n\n原本的資料已備份到：\n${snapshot.path}` : '';
+/**
+ * 覆蓋成功後，告訴使用者原本的資料備份到哪裡（瀏覽器模式或沒有拍快照時回傳空字串）。
+ * 手機上快照存在 App 裡面、用戶找不到，不寫路徑
+ */
+export const snapshotSavedNote = (
+  snapshot: OverwriteSnapshot | null | undefined,
+  { device = 'computer' }: { device?: 'computer' | 'phone' } = {},
+): string => {
+  if (!(snapshot?.ok && snapshot.path)) return '';
+  return device === 'phone' ? '\n\n原本的資料已經在手機上另外備份了一份。' : `\n\n原本的資料已備份到：\n${snapshot.path}`;
+};

@@ -15,8 +15,10 @@ import {
 import { backupRestoreSuccessMessage, backupRestoreAbortedMessage } from '../../domain/backupRestore.ts';
 import type { OverwriteSnapshot } from '../../domain/overwriteGuard.ts';
 import { withWholeRestoreSyncNote } from '../../domain/newSyncText.ts';
+import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
+import PhoneCloudSettings, { PhoneSyncFallback } from './PhoneCloudSettings.tsx';
 import { describeCloudError } from '../../shared/errorMessages.ts';
 import {
   evaluateMasterPassword, masterPasswordBlockMessage, isInsecureWebdavUrl, INSECURE_URL_WARNING,
@@ -26,13 +28,20 @@ import {
 // catch 到的錯誤（TypeScript 裡是 unknown）讀 message：只改型別、不改值，和原本直接寫 err.message 一樣
 const errMessage = (err: unknown): string | undefined => (err as { message?: string }).message;
 
-// 手機版還沒做的功能（本機完整備份、雲端備份、雲端圖庫）：按鈕在手機上停用，並顯示這句說明。
+// 手機版還沒做的功能（完整備份的匯出、還原，雲端圖庫）：按鈕在手機上停用，並顯示這句說明（階段 5 才做）。
 // 這些功能要用電腦版主程序（window.electronAPI），手機上按了原本會什麼都不發生。電腦版不受影響。
+// 手機上的雲端由「雲端同步」區塊（NewSyncPanel 的 variant 'phone'）管，舊的「雲端加密備份」區塊整個不顯示（plan D11）。
 const PhoneNotYetNote = () => (
   <p className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs md:text-sm font-bold text-center">
     手機版還不能用，之後的版本會加上。
   </p>
 );
+
+// 雲端圖庫備份的說明（電腦版、手機各一句）
+const COMPUTER_GALLERY_NOTE =
+  '上傳只補傳雲端還沒有的圖片，下載只補這台電腦還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
+const PHONE_GALLERY_NOTE =
+  '上傳只補傳雲端還沒有的圖片，下載只補這支手機還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
 
 // 鬧鐘小測試只有 Android 測試版用得到，要打開時才載入
 const AlarmTestPanel = lazy(() => import('../AlarmTest/AlarmTestPanel.tsx'));
@@ -42,8 +51,9 @@ const SettingsView = () => {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [testBuild, setTestBuild] = useState(false);
-  // 手機版還不能用的按鈕（見 PhoneNotYetNote）
-  const phoneNotYet = detectPlatform() === 'capacitor';
+  // 在 Android App 裡：雲端改由「雲端同步」區塊管；手機版還不能用的按鈕停用（見 PhoneNotYetNote）
+  const onPhone = detectPlatform() === 'capacitor';
+  const phoneNotYet = onPhone;
   const [showAlarmTest, setShowAlarmTest] = useState(false);
 
   useEffect(() => {
@@ -51,6 +61,8 @@ const SettingsView = () => {
     void isTestBuild().then(value => { if (alive) setTestBuild(value); });
     return () => { alive = false; };
   }, []);
+  // 同步相關文字的說法：電腦版是沙盒的說法；手機分測試版、正式版
+  const syncDevice: SyncTextDevice = onPhone ? (testBuild ? 'phoneTest' : 'phoneUser') : 'sandbox';
   
   // 密碼顯示開關狀態
   const [showAppPassword, setShowAppPassword] = useState(false);
@@ -106,7 +118,7 @@ const SettingsView = () => {
   // --- 整份還原（完整備份、匯入 JSON、從雲端還原）共用 ---
   // 新同步沒開時（平常）：和原本一樣，拍快照（先存好畫面上的資料）、再用 mergeIncomingData 換上。
   // 新同步打開時（沙盒限定）：先同步一次 → 存好 → 拍快照 → 換上 → 存檔 → 同步（另一台同步時也會跟著回到這份資料）
-  const confirmWholeRestore = (message: string) => confirm(newSync ? withWholeRestoreSyncNote(message) : message);
+  const confirmWholeRestore = (message: string) => confirm(newSync ? withWholeRestoreSyncNote(message, syncDevice) : message);
   const snapshotForRestore = async (reason: string): Promise<OverwriteSnapshot> => {
     if (!newSync) return snapshotBeforeOverwrite(window.electronAPI, { reason, data });
     const begun = await newSync.beginWholeRestore(reason);
@@ -209,9 +221,10 @@ const SettingsView = () => {
         alert('匯入失敗：這個檔案不是 LifeSync 匯出的資料檔。目前的資料沒有變動。');
         return;
       }
-      // 瀏覽器模式、手機不能拍快照，確認文字不能承諾會自動備份
+      // 瀏覽器模式不能拍快照，確認文字不能承諾會自動備份。手機有同步控制器時，覆蓋前由控制器拍快照（存在 App 裡面）；
+      // 沒有控制器時（第 0 階段的讀檔存檔方式）不會拍
       const confirmText = confirmJsonImportMessage(file.name, {
-        canSnapshot: canSnapshot(window.electronAPI),
+        canSnapshot: Boolean(newSync) || canSnapshot(window.electronAPI),
         device: phoneNotYet ? 'phone' : 'computer',
       });
       if (!confirmWholeRestore(confirmText)) return;
@@ -228,7 +241,7 @@ const SettingsView = () => {
         alert(`匯入時發生錯誤：${errMessage(err)}`);
         return;
       }
-      alert(`資料匯入成功！${snapshotSavedNote(snapshot)}`);
+      alert(`資料匯入成功！${snapshotSavedNote(snapshot, { device: onPhone ? 'phone' : 'computer' })}`);
     };
     reader.readAsText(file);
   };
@@ -387,11 +400,57 @@ const SettingsView = () => {
     }
   };
 
+  // 雲端圖庫備份（電腦版放在「雲端加密備份」區塊裡；手機上單獨一塊、按鈕停用）
+  const renderGalleryBlock = (device: 'computer' | 'phone') => (
+            <div className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-sky-900/5 border-2 border-dashed border-sky-200 text-sky-950">
+                <div className="flex items-center gap-2 md:gap-3 mb-4 md:mb-6">
+                    <ImageIcon className="w-5 h-5 md:w-6 md:h-6 text-sky-500" />
+                    <h3 className="text-base md:text-lg font-black text-sky-900 text-sky-950">雲端圖庫備份</h3>
+                </div>
+                <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
+                    <button
+                        disabled={isSyncing || phoneNotYet}
+                        onClick={handleSyncGallery}
+                        className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-700 font-bold hover:bg-sky-100 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
+                    >
+                        {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Upload className="w-4 h-4 md:w-5 md:h-5" />}
+                        上傳圖庫
+                    </button>
+                    <button
+                        disabled={isSyncing || phoneNotYet}
+                        onClick={handleRestoreGallery}
+                        className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-emerald-400 text-emerald-600 font-bold hover:bg-emerald-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
+                    >
+                        {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Download className="w-4 h-4 md:w-5 md:h-5" />}
+                        下載圖庫
+                    </button>
+                </div>
+                <p className="mt-3 md:mt-4 text-[8px] md:text-[10px] text-sky-400 font-bold uppercase tracking-widest text-sky-950">
+                    {device === 'phone' ? PHONE_GALLERY_NOTE : COMPUTER_GALLERY_NOTE}
+                </p>
+                {device === 'phone' && <PhoneNotYetNote />}
+            </div>
+  );
+
   return (
     <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
       
-      {/* 新同步（測試中）：只在沙盒加 --new-sync 時出現 */}
-      {newSync && newSyncStatus && <NewSyncPanel sync={newSync} status={newSyncStatus} />}
+      {/* 新同步：電腦版只在沙盒加 --new-sync 時出現；手機上一定有（「雲端同步」，控制器沒建好時顯示原因） */}
+      {onPhone ? (
+        newSync && newSyncStatus ? (
+          <NewSyncPanel
+            sync={newSync}
+            status={newSyncStatus}
+            variant="phone"
+            testBuild={testBuild}
+            cloudSettings={<PhoneCloudSettings testBuild={testBuild} />}
+          />
+        ) : (
+          <PhoneSyncFallback testBuild={testBuild} />
+        )
+      ) : (
+        newSync && newSyncStatus && <NewSyncPanel sync={newSync} status={newSyncStatus} />
+      )}
 
       {/* 本機完整備份 */}
       <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-center text-sky-950">
@@ -427,7 +486,8 @@ const SettingsView = () => {
         </div>
       </div>
 
-      {/* 雲端加密備份 */}
+      {/* 雲端加密備份（手機上不顯示：手機的雲端由上面的「雲端同步」管） */}
+      {!onPhone && (
       <div className="bg-gradient-to-br from-sky-50/50 to-white/50 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-sky-100 shadow-xl text-sky-950">
         <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 md:mb-8 gap-4 text-sky-950">
           <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3 md:gap-4 text-sky-950">
@@ -737,33 +797,7 @@ const SettingsView = () => {
             </div>
 
             {/* 雲端圖庫 */}
-            <div className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-sky-900/5 border-2 border-dashed border-sky-200 text-sky-950">
-                <div className="flex items-center gap-2 md:gap-3 mb-4 md:mb-6">
-                    <ImageIcon className="w-5 h-5 md:w-6 md:h-6 text-sky-500" />
-                    <h3 className="text-base md:text-lg font-black text-sky-900 text-sky-950">雲端圖庫備份</h3>
-                </div>
-                <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
-                    <button
-                        disabled={isSyncing || phoneNotYet}
-                        onClick={handleSyncGallery}
-                        className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-sky-400 text-sky-700 font-bold hover:bg-sky-100 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
-                    >
-                        {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Upload className="w-4 h-4 md:w-5 md:h-5" />}
-                        上傳圖庫
-                    </button>
-                    <button
-                        disabled={isSyncing || phoneNotYet}
-                        onClick={handleRestoreGallery}
-                        className="flex-1 md:flex-none px-6 md:px-8 py-3 md:py-4 rounded-2xl md:rounded-3xl bg-white border-2 border-emerald-400 text-emerald-600 font-bold hover:bg-emerald-50 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm text-sm text-sky-950"
-                    >
-                        {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Download className="w-4 h-4 md:w-5 md:h-5" />}
-                        下載圖庫
-                    </button>
-                </div>
-                <p className="mt-3 md:mt-4 text-[8px] md:text-[10px] text-sky-400 font-bold uppercase tracking-widest text-sky-950">
-                    上傳只補傳雲端還沒有的圖片，下載只補這台電腦還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。
-                </p>
-            </div>
+            {renderGalleryBlock('computer')}
           </div>
 
           {testResult && (
@@ -777,6 +811,10 @@ const SettingsView = () => {
           </p>
         </div>
       </div>
+      )}
+
+      {/* 雲端圖庫備份（手機：階段 5 才做，按鈕停用） */}
+      {onPhone && renderGalleryBlock('phone')}
 
       {/* 鬧鐘小測試（只有 Android 測試版有） */}
       {testBuild && (

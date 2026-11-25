@@ -1,6 +1,11 @@
-// 設定頁的「新同步（測試中）」區塊：只在新同步打開時（沙盒加 --new-sync）出現，平常完全看不到。
-// 狀態、立即同步、提醒（重複完成可以撤銷其中一筆）、另一組資料的選擇、存檔點（建立、讀回、刪除）。文字都在 src/domain/newSyncText.ts。
+// 設定頁的新同步區塊：狀態、立即同步、提醒（重複完成可以撤銷其中一筆）、另一組資料的選擇、存檔點（建立、讀回、刪除）。
+// 文字都在 src/domain/newSyncText.ts。兩種樣子（variant）：
+// - 'sandbox'（預設）：電腦版的「新同步（測試中）」，只在新同步打開時（沙盒加 --new-sync）出現，平常完全看不到。
+//   畫面和加入手機版之前逐字一樣（tests/newSyncUi.test.tsx 的快照）。
+// - 'phone'：Android App 的「雲端同步」（第 2 階段計畫 D11）。手機只會加入雲端上的資料，所以沒有「用這台的」；
+//   測試版有「測試版：連到電腦上的模擬雲端」標籤；雲端設定（PhoneCloudSettings）放在存檔點上面。
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
 import type { RestorePoint, SavepointRestorePoint } from '../../sync/savepoints.ts';
@@ -10,6 +15,13 @@ import {
   CONFIRM_USE_CLOUD_SET,
   CONFIRM_USE_LOCAL_SET,
   KEPT_LOCAL_SET_TEXT,
+  PHONE_AUTO_SYNC_HINT,
+  PHONE_CONFIRM_USE_CLOUD_SET,
+  PHONE_CONFLICT_TEXT,
+  PHONE_PANEL_TITLE,
+  PHONE_SAVEPOINT_UNAVAILABLE_TEXT,
+  PHONE_TEST_BADGE,
+  PHONE_UNCONVERTED_HINT,
   RESTORE_GROUP_TEXT,
   SAVEPOINTS_FULL_TEXT,
   confirmDeleteSavepointMessage,
@@ -20,14 +32,22 @@ import {
   formatSyncTime,
   groupRestorePoints,
   noticeLines,
+  phoneConfigErrorText,
   restoredText,
   restorePointRow,
   restorePointTitle,
 } from '../../domain/newSyncText.ts';
+import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 
 interface NewSyncPanelProps {
   sync: DesktopSync;
   status: DesktopSyncStatus;
+  /** 'sandbox'（預設）：電腦上測試用的電腦版；'phone'：Android App */
+  variant?: 'sandbox' | 'phone';
+  /** 手機測試版（「LifeSync 測試版」）；variant 是 'phone' 時才看 */
+  testBuild?: boolean;
+  /** 手機的雲端設定（放在存檔點上面）；variant 是 'phone' 時才顯示 */
+  cloudSettings?: ReactNode;
 }
 
 type Message = { tone: 'ok' | 'warning' | 'error'; text: string };
@@ -41,7 +61,9 @@ const TONE_CLASS: Record<Message['tone'], string> = {
 const buttonClass =
   'px-4 py-2 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 text-xs md:text-sm font-black hover:bg-sky-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 
-const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
+const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null }: NewSyncPanelProps) => {
+  const phone = variant === 'phone';
+  const device: SyncTextDevice = phone ? (testBuild ? 'phoneTest' : 'phoneUser') : 'sandbox';
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [name, setName] = useState('');
@@ -51,10 +73,10 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
   const [fullList, setFullList] = useState<SavepointRestorePoint[] | null>(null);
 
   const disabled = busy || status.mode === 'loading';
-  const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome, { joinBackupPath: status.joinBackupPath }) : null;
+  const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome, { joinBackupPath: status.joinBackupPath, device }) : null;
   // 重複完成另外列出那幾筆、各有「撤銷這一筆」（DuplicateCompletionList）；其他提醒只顯示一句話
   const duplicates = status.notices.filter((n): n is DuplicateCompletionNotice => n.kind === 'duplicateCompletion');
-  const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'));
+  const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'), device);
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -70,7 +92,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
 
   const notReady = (): Message =>
     status.configError
-      ? { tone: 'error', text: `讀不到測試用的雲端設定，沒辦法同步：${status.configError}` }
+      ? { tone: 'error', text: phone ? phoneConfigErrorText(status.configError) : `讀不到測試用的雲端設定，沒辦法同步：${status.configError}` }
       : { tone: 'warning', text: '現在還不能同步（資料還沒讀完，或資料檔有問題）。' };
 
   const refreshPoints = async () => {
@@ -87,12 +109,12 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
     run(async () => {
       const outcome = await sync.syncNow('manual');
       // 加入雲端那組時，備份的路徑在同步後才寫進 status，直接問控制器拿最新的
-      setMessage(outcome ? describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath }) : notReady());
+      setMessage(outcome ? describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath, device }) : notReady());
     });
 
   const handleResolve = (choice: 'useCloud' | 'useLocal') =>
     run(async () => {
-      if (!confirm(choice === 'useCloud' ? CONFIRM_USE_CLOUD_SET : CONFIRM_USE_LOCAL_SET)) return;
+      if (!confirm(choice === 'useCloud' ? (phone ? PHONE_CONFIRM_USE_CLOUD_SET : CONFIRM_USE_CLOUD_SET) : CONFIRM_USE_LOCAL_SET)) return;
       const outcome = await sync.resolveConflict(choice);
       if (!outcome) {
         setMessage(notReady());
@@ -101,7 +123,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
       setMessage(
         choice === 'useLocal' && outcome.status === 'synced'
           ? { tone: 'ok', text: KEPT_LOCAL_SET_TEXT }
-          : describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath }),
+          : describeSyncOutcome(outcome, { joinBackupPath: sync.getStatus().joinBackupPath, device }),
       );
     });
 
@@ -113,7 +135,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
       return;
     }
     if (result.status === 'unavailable') {
-      setMessage({ tone: 'warning', text: '現在還不能建立存檔點：新同步要先開始（先按「立即同步」）。' });
+      setMessage({ tone: 'warning', text: phone ? PHONE_SAVEPOINT_UNAVAILABLE_TEXT : '現在還不能建立存檔點：新同步要先開始（先按「立即同步」）。' });
       return;
     }
     if (result.status === 'full') {
@@ -181,7 +203,7 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
         setMessage({ tone: 'error', text: `讀回失敗，資料沒有變動。原因：${result.error}` });
         return;
       }
-      setMessage({ tone: 'ok', text: restoredText(result.snapshotPath) });
+      setMessage({ tone: 'ok', text: restoredText(result.snapshotPath, device) });
       await refreshPoints();
     });
 
@@ -189,24 +211,34 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
     <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border-2 border-dashed border-violet-300 shadow-xl text-sky-950 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-          <CloudCog className="w-6 h-6 md:w-8 md:h-8 text-violet-500" /> 新同步（測試中）
+          <CloudCog className="w-6 h-6 md:w-8 md:h-8 text-violet-500" /> {phone ? PHONE_PANEL_TITLE : '新同步（測試中）'}
         </h2>
-        <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>
+        {!phone && <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>}
+        {phone && testBuild && (
+          <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">{PHONE_TEST_BADGE}</span>
+        )}
       </div>
+      {phone && <p className="text-[11px] md:text-xs font-bold text-sky-700">{PHONE_AUTO_SYNC_HINT}</p>}
 
       {/* 狀態 */}
       <div className="p-4 md:p-5 rounded-2xl bg-white/70 border border-sky-100 space-y-1.5 text-xs md:text-sm font-bold">
         <p>
-          狀態：{describeSyncMode(status.mode, status.unavailableReason)}
+          狀態：{describeSyncMode(status.mode, status.unavailableReason, device)}
           {status.syncing && <span className="ml-2 text-sky-500">同步中……</span>}
         </p>
+        {phone && status.mode === 'unconverted' && <p className="text-sky-700">{PHONE_UNCONVERTED_HINT}</p>}
         <p>上次同步成功：{status.lastSuccessAt === null ? '還沒有成功同步過' : formatSyncTime(status.lastSuccessAt)}</p>
         {latest && status.lastOutcomeAt !== null && (
           <p className={`whitespace-pre-line break-all ${latest.tone === 'ok' ? 'text-emerald-700' : latest.tone === 'warning' ? 'text-amber-700' : 'text-rose-600'}`}>
             最近一次（{formatSyncTime(status.lastOutcomeAt)}）：{latest.text}
           </p>
         )}
-        {status.configError && <p className="text-rose-600">讀不到測試用的雲端設定：{status.configError}</p>}
+        {status.configError &&
+          (phone ? (
+            <p className="text-rose-600 whitespace-pre-line break-all">{phoneConfigErrorText(status.configError)}</p>
+          ) : (
+            <p className="text-rose-600">讀不到測試用的雲端設定：{status.configError}</p>
+          ))}
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -239,18 +271,24 @@ const NewSyncPanel = ({ sync, status }: NewSyncPanelProps) => {
         <div className="p-4 md:p-5 rounded-2xl bg-rose-50 border-2 border-rose-200 space-y-3">
           <p className="flex items-start gap-2 text-xs md:text-sm font-black text-rose-700">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            雲端上有另一組資料，和這台的不是同一組。要用哪一組？選了之後，沒被選的那組會移到雲端的舊版區保留。
+            {phone ? PHONE_CONFLICT_TEXT : '雲端上有另一組資料，和這台的不是同一組。要用哪一組？選了之後，沒被選的那組會移到雲端的舊版區保留。'}
           </p>
           <div className="flex flex-wrap gap-3">
             <button type="button" onClick={() => handleResolve('useCloud')} disabled={disabled} className={buttonClass}>
               用雲端的
             </button>
-            <button type="button" onClick={() => handleResolve('useLocal')} disabled={disabled} className={buttonClass}>
-              用這台的
-            </button>
+            {/* 手機只會加入雲端上的資料（plan D11） */}
+            {!phone && (
+              <button type="button" onClick={() => handleResolve('useLocal')} disabled={disabled} className={buttonClass}>
+                用這台的
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      {/* 手機的雲端設定 */}
+      {phone && cloudSettings}
 
       {/* 存檔點 */}
       <div className="space-y-3">
