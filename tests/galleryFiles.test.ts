@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fsPromises from 'fs/promises';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -6,8 +7,9 @@ import crypto from 'crypto';
 import {
   toSafeLocalName, resolveInsideDir, pushError, MAX_ERROR_DETAILS,
   resolveImageReadPath, hasImageExtension, IMAGE_EXTENSIONS, copyImageIntoGallery, sha256File,
-  resolveDevServerImagePath, collectReferencedImageLocations,
+  resolveDevServerImagePath, collectReferencedImageLocations, copyImageIntoGalleryByContent, placeFileExclusive,
 } from '../electron/galleryFiles.ts';
+import { contentHashName } from '../src/shared/galleryNames.ts';
 import type { GalleryError } from '../src/types/electronApi.ts';
 
 describe('toSafeLocalName', () => {
@@ -331,6 +333,122 @@ describe('copyImageIntoGallery', () => {
   it('來源不存在時丟出錯誤', async () => {
     await expect(copyImageIntoGallery(path.join(source, 'none.png'), gallery)).rejects.toThrow();
     expect(fs.readdirSync(gallery)).toEqual([]);
+  });
+});
+
+describe('copyImageIntoGalleryByContent（新同步打開時用內容雜湊命名，D4、D14）', () => {
+  let root: string;
+  let gallery: string;
+  let source: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-gallery-hash-test-'));
+    gallery = path.join(root, 'gallery');
+    source = path.join(root, 'source');
+    fs.mkdirSync(gallery);
+    fs.mkdirSync(source);
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const write = (dir: string, name: string, content: string | Buffer) => {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, content);
+    return p;
+  };
+  const sha = (content: string | Buffer) => crypto.createHash('sha256').update(content).digest('hex');
+
+  it('檔名是 <原檔名>-<SHA-256 前 16 碼><小寫副檔名>，內容和原圖一樣，不留暫存檔', async () => {
+    const content = crypto.randomBytes(70_000);
+    const src = write(source, 'IMG_20261125.JPG', content);
+    const result = await copyImageIntoGalleryByContent(src, gallery);
+    const expected = `IMG_20261125-${sha(content).slice(0, 16)}.jpg`;
+    expect(result).toEqual({ name: expected, targetPath: path.join(gallery, expected), reused: false });
+    expect(result.name).toBe(contentHashName('IMG_20261125', sha(content), '.JPG'));
+    expect(Buffer.compare(fs.readFileSync(result.targetPath), content)).toBe(0);
+    expect(fs.readdirSync(gallery)).toEqual([expected]);
+  });
+
+  it('原檔名照 D4 整理（特殊字元換底線、去掉前後的點和空白、空的用 image）', async () => {
+    expect((await copyImageIntoGalleryByContent(write(source, ' a#b%c~d .png', 'A'), gallery)).name).toBe(`a_b_c_d-${sha('A').slice(0, 16)}.png`);
+    expect((await copyImageIntoGalleryByContent(write(source, '...png', 'B'), gallery)).name).toBe(`image-${sha('B').slice(0, 16)}.png`);
+  });
+
+  it('同一張圖再加一次：沿用，不再複製', async () => {
+    const src = write(source, 'cat.png', 'AAA');
+    const first = await copyImageIntoGalleryByContent(src, gallery);
+    const before = fs.statSync(first.targetPath).mtimeMs;
+    const second = await copyImageIntoGalleryByContent(src, gallery);
+    expect(second).toEqual({ ...first, reused: true });
+    expect(fs.statSync(first.targetPath).mtimeMs).toBe(before);
+    expect(fs.readdirSync(gallery)).toEqual([first.name]);
+  });
+
+  it('同名不同內容的兩張圖得到兩個名字，都不被蓋掉', async () => {
+    const a = await copyImageIntoGalleryByContent(write(source, 'cat.png', 'AAA'), gallery);
+    fs.mkdirSync(path.join(source, 'other'));
+    const b = await copyImageIntoGalleryByContent(write(path.join(source, 'other'), 'cat.png', 'BBB'), gallery);
+    expect(a.name).not.toBe(b.name);
+    expect(fs.readFileSync(a.targetPath, 'utf8')).toBe('AAA');
+    expect(fs.readFileSync(b.targetPath, 'utf8')).toBe('BBB');
+  });
+
+  it('圖庫裡同名但大小不同（那個檔壞了）：不覆蓋，丟 NAME_CONFLICT', async () => {
+    const name = contentHashName('cat', sha('AAA'), '.png');
+    write(gallery, name, 'A');
+    await expect(copyImageIntoGalleryByContent(write(source, 'cat.png', 'AAA'), gallery)).rejects.toMatchObject({ code: 'NAME_CONFLICT' });
+    expect(fs.readFileSync(path.join(gallery, name), 'utf8')).toBe('A');
+    expect(fs.readdirSync(gallery)).toEqual([name]);
+  });
+
+  it('只收圖片副檔名；來源不存在時丟錯；都不留暫存檔', async () => {
+    for (const name of ['evil.exe', 'data.json', 'noext', 'photo.png.exe']) {
+      await expect(copyImageIntoGalleryByContent(write(source, name, 'X'), gallery)).rejects.toMatchObject({ code: 'NOT_IMAGE' });
+    }
+    // @ts-expect-error 故意傳壞資料：沒有路徑
+    await expect(copyImageIntoGalleryByContent(undefined, gallery)).rejects.toMatchObject({ code: 'NOT_IMAGE' });
+    await expect(copyImageIntoGalleryByContent(path.join(source, 'none.png'), gallery)).rejects.toThrow();
+    expect(fs.readdirSync(gallery)).toEqual([]);
+  });
+});
+
+describe('placeFileExclusive', () => {
+  it('正式檔不存在才放，存在時回 false 而且不改它', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-place-test-'));
+    try {
+      const tmp = path.join(dir, 'a.tmp');
+      fs.writeFileSync(tmp, 'new');
+      expect(await placeFileExclusive(tmp, path.join(dir, 'a.png'))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, 'a.png'), 'utf8')).toBe('new');
+      fs.writeFileSync(path.join(dir, 'b.png'), 'old');
+      expect(await placeFileExclusive(tmp, path.join(dir, 'b.png'))).toBe(false);
+      expect(fs.readFileSync(path.join(dir, 'b.png'), 'utf8')).toBe('old');
+      // 暫存檔由呼叫端刪；刪了也不影響已經放好的正式檔
+      fs.rmSync(tmp);
+      expect(fs.readFileSync(path.join(dir, 'a.png'), 'utf8')).toBe('new');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('磁碟不支援硬連結時改用「已存在就失敗」的複製，照樣不覆蓋', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifesync-place-test-'));
+    const link = vi.spyOn(fsPromises, 'link').mockRejectedValue(Object.assign(new Error('no links'), { code: 'EPERM' }));
+    try {
+      const tmp = path.join(dir, 'a.tmp');
+      fs.writeFileSync(tmp, 'new');
+      expect(await placeFileExclusive(tmp, path.join(dir, 'a.png'))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, 'a.png'), 'utf8')).toBe('new');
+      fs.writeFileSync(path.join(dir, 'b.png'), 'old');
+      expect(await placeFileExclusive(tmp, path.join(dir, 'b.png'))).toBe(false);
+      expect(fs.readFileSync(path.join(dir, 'b.png'), 'utf8')).toBe('old');
+      expect(link).toHaveBeenCalledTimes(2);
+    } finally {
+      link.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
