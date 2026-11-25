@@ -12,7 +12,16 @@ vi.mock('../src/platform/detect.ts', () => ({ detectPlatform: () => 'capacitor' 
 
 import SettingsView from '../src/components/Settings/SettingsView.tsx';
 import NewSyncPanel from '../src/components/Settings/NewSyncPanel.tsx';
-import { PhoneCloudSettingsView } from '../src/components/Settings/PhoneCloudSettings.tsx';
+import { AppPasswordHelp, PhoneCloudSettingsView } from '../src/components/Settings/PhoneCloudSettings.tsx';
+import {
+  APP_PASSWORD_HELP_INTRO,
+  APP_PASSWORD_HELP_SAME_AS_DESKTOP,
+  APP_PASSWORD_HELP_SEPARATE,
+  APP_PASSWORD_HELP_STEPS,
+  APP_PASSWORD_HELP_TITLE,
+  KOOFR_WEBSITE_LINK_TEXT,
+  KOOFR_WEBSITE_URL,
+} from '../src/domain/phoneCloudHelpText.ts';
 import { loadPhoneCloudState, savePhoneCloud, testPhoneCloud } from '../src/components/Settings/phoneCloudFlow.ts';
 import LoadErrorScreen from '../src/components/Shared/LoadErrorScreen.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
@@ -497,6 +506,43 @@ describe('雲端設定的畫面（PhoneCloudSettingsView）', () => {
     const html = view({ state: { kind: 'user', stored: null, unreadable: false }, busy: 'save' });
     expect(html).toContain('儲存並同步中……');
     expect(html.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
+  });
+
+  it('正式版：「怎麼建立應用程式密碼？」平常收起來，放在應用程式密碼欄下面；測試版沒有', () => {
+    const html = view({ state: { kind: 'user', stored: null, unreadable: false } });
+    expect(html).toContain(APP_PASSWORD_HELP_TITLE);
+    expect(html).toMatch(/<button type="button" aria-expanded="false" aria-controls="phone-app-password-help"/);
+    expect(html).not.toContain(APP_PASSWORD_HELP_STEPS[0]);
+    expect(html).not.toContain(KOOFR_WEBSITE_URL);
+    const at = html.indexOf(APP_PASSWORD_HELP_TITLE);
+    expect(at).toBeGreaterThan(html.indexOf('id="phone-cloud-password"'));
+    expect(at).toBeLessThan(html.indexOf('資料加密主密碼'));
+    expect(view({ state: { kind: 'test', config: { status: 'ok', url: 'http://10.0.2.2:8765/', username: 'lifesync-test' } } })).not.toContain(APP_PASSWORD_HELP_TITLE);
+  });
+
+  it('展開後：步驟（Koofr 的選單名稱）、另外一組「LifeSync 手機」、網址和主密碼和電腦一樣、只有一個外部連結', () => {
+    const html = renderToStaticMarkup(<AppPasswordHelp defaultOpen />);
+    expect(html).toContain('aria-expanded="true"');
+    for (const text of [APP_PASSWORD_HELP_INTRO, ...APP_PASSWORD_HELP_STEPS, APP_PASSWORD_HELP_SEPARATE, APP_PASSWORD_HELP_SAME_AS_DESKTOP]) {
+      expect(html, text).toContain(text);
+    }
+    const steps = APP_PASSWORD_HELP_STEPS.join('');
+    for (const menu of ['Preferences', 'Password', 'App passwords', 'Generate new password', 'Generate', 'LifeSync 手機']) expect(steps, menu).toContain(menu);
+    expect(APP_PASSWORD_HELP_SEPARATE).toContain('LifeSync 手機');
+    expect(APP_PASSWORD_HELP_SAME_AS_DESKTOP).toMatch(/網址和主密碼/);
+    const links = html.match(/<a [^>]*>/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]).toContain('href="https://koofr.eu"');
+    expect(links[0]).toContain('target="_blank"');
+    expect(html).toContain(KOOFR_WEBSITE_LINK_TEXT);
+  });
+
+  it('手機上好按、看得清楚：按鈕和連結至少 44 px 高，字至少 12 px', () => {
+    const html = renderToStaticMarkup(<AppPasswordHelp defaultOpen />);
+    expect(html.match(/<button[^>]*>/)?.[0]).toContain('min-h-[44px]');
+    expect(html.match(/<a [^>]*>/)?.[0]).toContain('min-h-[44px]');
+    // 沒有比 12 px（text-xs）小的字
+    expect(html).not.toMatch(/text-\[(?:[0-9]|1[01])px\]/);
   });
 });
 
