@@ -109,6 +109,7 @@ export const CLEANUP_GALLERY_SKIPPED_NOTE =
 export const CLEANUP_KEPT_REASON_TEXT: Record<LegacyCleanupKept['reason'], string> = {
   notInNewGallery: '新同步的圖庫裡沒有這張圖（可能還沒複製過去），先留著',
   sizeMismatch: '新同步圖庫裡那份的大小對不上，不確定有沒有複製完整，先留著',
+  keptSeparately: '你在啟用時選了「分開保留」：新同步圖庫裡同名的那張和這張不一樣，所以這張舊的不會刪',
   unsafeName: '檔名裡有特殊符號，為了不刪錯檔，先留著',
   notTarget: '不是 LifeSync 舊版的檔案，不會碰',
 };

@@ -6,6 +6,7 @@
 // 順序：圖庫檔 → 舊版本 → 最後才刪 /lifesync_backup_e2ee.dat。
 
 import { galleryCloudName } from './galleryNames.ts';
+import { galleryCopyComplete } from './newSyncSetting.ts';
 import type { ActivationRecord } from './newSyncSetting.ts';
 import { LEGACY_GALLERY_DIR, normalizeLegacyGalleryPath } from './syncDav.ts';
 import { GALLERY_ENCRYPTED_EXT, deviceFileName, galleryFilePath, parseSavepointFileName } from '../sync/cloudLayout.ts';
@@ -53,6 +54,8 @@ export interface LegacyCleanupKept {
     | 'notInNewGallery'
     /** 新圖庫裡的大小不對（加密後應該一樣大） */
     | 'sizeMismatch'
+    /** 啟用時用戶選了「分開保留」：新圖庫裡同名的那張是另一個檔（大小不一樣），舊的這張不刪 */
+    | 'keptSeparately'
     /** 名稱不安全，不碰 */
     | 'unsafeName'
     /** 不是這三種檔 */
@@ -264,12 +267,10 @@ export function cleanupBlockers(input: CleanupPlanInput, now: number): LegacyCle
 
   // 2. 舊圖庫複製完：done 或 nothingToCopy，沒有失敗、沒有大小不合；
   //    或用戶選了不複製舊圖庫（skipped，例如伺服器不給大小時）。skipped 不擋和圖庫無關的根目錄 .dat、舊版本；
-  //    舊圖庫的檔照樣在 buildCleanupPlan 一個一個核對，沒確認複製到 /LifeSync/gallery/ 的都留著
+  //    舊圖庫的檔照樣在 buildCleanupPlan 一個一個核對，沒確認複製到 /LifeSync/gallery/ 的都留著。
+  //    新圖庫本來就有、大小不一樣的，用戶選了「分開保留」也算複製完（那幾張的大小對不上，照樣留著）
   const copy = input.activation?.galleryCopy;
-  const copyOk =
-    !!copy &&
-    (copy.status === 'skipped' ||
-      ((copy.status === 'done' || copy.status === 'nothingToCopy') && (copy.failed ?? 0) === 0 && (copy.sizeMismatch ?? []).length === 0));
+  const copyOk = !!copy && (copy.status === 'skipped' || galleryCopyComplete(copy));
   if (!copyOk) blockers.push('galleryCopyIncomplete');
 
   // 3. 雲端上有這台的裝置檔，而且檔頭的資料組代號和本機相同
@@ -306,6 +307,9 @@ export function buildCleanupPlan(input: CleanupPlanInput, now: number): CleanupP
     if (!e.isDir) newGallery.set(e.name, e.size);
   }
 
+  // 啟用時選了分開保留的（圖庫檔名，不含 .e2ee）
+  const keptSeparately = new Set(input.activation?.galleryCopy?.keptSeparately ?? []);
+
   // 舊圖庫
   for (const e of uniqueByName(input.listings.legacyGallery)) {
     const path = LEGACY_GALLERY_DIR + e.name;
@@ -326,7 +330,7 @@ export function buildCleanupPlan(input: CleanupPlanInput, now: number): CleanupP
     const newSize = newGallery.get(newName);
     // 任一邊沒給大小也算對不上：沒辦法確定新圖庫那份是完整的
     if (!isKnownSize(e.size) || !isKnownSize(newSize) || newSize !== e.size) {
-      kept.push({ path, reason: 'sizeMismatch' });
+      kept.push({ path, reason: keptSeparately.has(e.name.slice(0, -GALLERY_ENCRYPTED_EXT.length)) ? 'keptSeparately' : 'sizeMismatch' });
       continue;
     }
     gallery.push({ path, kind: 'gallery', size: e.size });

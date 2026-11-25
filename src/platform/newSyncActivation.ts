@@ -8,7 +8,8 @@
 // ③ 檢查圖庫（runGalleryProbe）：probeGallery。PROPFIND 不給大小 → 不複製、告訴用戶、停在這步；
 //    伺服器不理 Overwrite: F（overwrote）→ 照樣複製（複製前一定先看目的地在不在），記下來（S7）
 // ④ 複製舊圖庫（runLegacyGalleryCopy）：copyLegacyGallery，有進度、可以取消；再跑一次會接著做（已經有的略過）。
-//    第一次同步成功、圖庫檢查過了才做
+//    第一次同步成功、圖庫檢查過了才做。新圖庫本來就有同名、大小不一樣的（existingDiffers）不會蓋掉，
+//    再跑幾次都一樣：用戶可以選「分開保留」（keepLegacyCopiesSeparately），這幾張不算失敗、往下走
 // ⑤ 建立存檔點「啟用新同步」（createActivationSavepoint）
 // 每一步做完經過 recordActivation（主程序的 new-sync-activation-record，合併進開關檔的 activation）記一次。
 // 記不進去不會讓步驟失敗（下次開 App 會從沒記到的那步再做一次，每一步都可以重做）。
@@ -18,6 +19,7 @@ import type { GalleryProbeResult, LegacyCopyProgress, LegacyCopyResult } from '.
 import type { GalleryControllerAccess } from './galleryTypes.ts';
 import type { DesktopSyncStatus } from './desktopSync.ts';
 import type { CreateSavepointResult, ProbeResult, SyncEngine, SyncOutcome, SyncStats } from '../sync/engine.ts';
+import { galleryCopyComplete, galleryCopyUndecided } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, ActivationRecordPatch, ActivationRecordResult, ActivationSupport, NewSyncSettingResult } from '../shared/newSyncSetting.ts';
 import type { CloudConfig } from '../types/data.ts';
 
@@ -87,11 +89,13 @@ export type ActivationStep = 'probe' | 'firstSync' | 'galleryProbe' | 'galleryCo
 
 export const ACTIVATION_STEPS: readonly ActivationStep[] = ['probe', 'firstSync', 'galleryProbe', 'galleryCopy', 'savepoint', 'completed'];
 
-/** 舊圖庫複製完成了嗎：沒東西要複製、或全部複製好（沒有失敗、大小都對）、或用戶選了略過 */
+/**
+ * 舊圖庫複製完成了嗎：沒東西要複製、或全部複製好（沒有失敗、大小都對；新圖庫本來就有、大小不一樣的都選了分開保留）、
+ * 或用戶選了略過
+ */
 export function galleryCopyFinished(copy: ActivationRecord['galleryCopy']): boolean {
   if (!copy) return false;
-  if (copy.status === 'nothingToCopy' || copy.status === 'skipped') return true;
-  return copy.status === 'done' && (copy.failed ?? 0) === 0 && (copy.sizeMismatch?.length ?? 0) === 0;
+  return copy.status === 'skipped' || galleryCopyComplete(copy);
 }
 
 /**
@@ -259,7 +263,15 @@ export async function runGalleryProbe(ctx: ActivationContext, options: { tag?: s
 
 // ── ④ 複製舊圖庫 ────────────────────────────────────────────────────────────
 
-export type LegacyCopyRun = { status: 'ran'; result: LegacyCopyResult; overwroteServer: boolean } | { status: 'notReady'; reason: NotReadyReason };
+export type LegacyCopyRun =
+  | {
+      status: 'ran';
+      result: LegacyCopyResult;
+      overwroteServer: boolean;
+      /** 記進 activation.galleryCopy 的那份（含之前選了分開保留、這次照樣大小不一樣的 keptSeparately） */
+      record: NonNullable<ActivationRecord['galleryCopy']>;
+    }
+  | { status: 'notReady'; reason: NotReadyReason };
 
 /** 圖庫檢查時發現伺服器不理 Overwrite: F */
 const serverOverwrote = (record: ActivationRecord | null): boolean => {
@@ -291,6 +303,9 @@ export async function runLegacyGalleryCopy(
     ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
+  // 之前選了分開保留、這次照樣大小不一樣的，不用再問一次（這次才出現的要再問）
+  const previouslyKept = new Set(ctx.record.galleryCopy?.keptSeparately ?? []);
+  const keptSeparately = result.existingDiffers.filter((name) => previouslyKept.has(name));
   const galleryCopy: NonNullable<ActivationRecord['galleryCopy']> = {
     at: now(),
     ok: false,
@@ -300,12 +315,40 @@ export async function runLegacyGalleryCopy(
     already: result.already,
     failed: result.failed,
     sizeMismatch: [...result.sizeMismatch],
+    ...(result.existingDiffers.length ? { existingDiffers: [...result.existingDiffers] } : {}),
+    ...(keptSeparately.length ? { keptSeparately } : {}),
     ...(overwroteServer ? { overwroteServer: true } : {}),
     ...(result.errors.length ? { detail: result.errors.slice(0, 3).map((e) => `${e.name ? `${e.name}：` : ''}${e.code}`).join('；') } : {}),
   };
   galleryCopy.ok = galleryCopyFinished(galleryCopy);
   await ctx.controller.recordActivation({ galleryCopy });
-  return { status: 'ran', result, overwroteServer };
+  return { status: 'ran', result, overwroteServer, record: galleryCopy };
+}
+
+export type KeepSeparatelyRun =
+  | { status: 'kept'; names: string[]; record: NonNullable<ActivationRecord['galleryCopy']> }
+  /** 沒有要決定的（紀錄裡沒有本來就有、大小不一樣的，或還有失敗、大小不對的要先「再試一次」） */
+  | { status: 'nothingToDecide' };
+
+/**
+ * 用戶選了「分開保留，繼續下一步」：新圖庫本來就有同名、大小不一樣的那幾張（existingDiffers）不複製、不蓋掉，
+ * 舊圖庫的留在原本的地方（清掉舊版雲端檔案時也不會刪，因為大小對不上）。記成 keptSeparately，這一步就算做完。
+ * 只有其他都好了（做完、沒有失敗、這次複製的大小都對）才做：其他問題要先「再試一次」
+ */
+export async function keepLegacyCopiesSeparately(ctx: ActivationContext): Promise<KeepSeparatelyRun> {
+  const copy = ctx.record?.galleryCopy;
+  if (!copy || !galleryCopyNeedsDecision(copy)) return { status: 'nothingToDecide' };
+  const undecided = galleryCopyUndecided(copy);
+  const now = ctx.now ?? Date.now;
+  const galleryCopy: NonNullable<ActivationRecord['galleryCopy']> = { ...copy, at: now(), keptSeparately: [...(copy.keptSeparately ?? []), ...undecided] };
+  galleryCopy.ok = galleryCopyFinished(galleryCopy);
+  await ctx.controller.recordActivation({ galleryCopy });
+  return { status: 'kept', names: undecided, record: galleryCopy };
+}
+
+/** 這份複製紀錄是不是只差用戶決定「分開保留」（其他都好了） */
+export function galleryCopyNeedsDecision(copy: ActivationRecord['galleryCopy'] | null | undefined): boolean {
+  return Boolean(copy && copy.status === 'done' && (copy.failed ?? 0) === 0 && (copy.sizeMismatch?.length ?? 0) === 0 && galleryCopyUndecided(copy).length > 0);
 }
 
 /** 用戶選擇不複製舊圖庫（例如圖庫檢查說不能複製時，仍要繼續後面的步驟）：記成 skipped */

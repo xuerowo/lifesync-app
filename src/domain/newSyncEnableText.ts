@@ -4,7 +4,8 @@
 //   （NewSyncActivationProgress.tsx、NewSyncPanel.tsx 的 variant 'desktopUser'、SettingsView.tsx）
 // 啟用步驟每一步的名稱和說明、檢查圖庫和複製舊圖庫的結果在 newSyncText.ts（WP2）。純文字，不碰 React。
 
-import { formatSyncTime } from './newSyncText.ts';
+import { formatSyncTime, galleryNameList, legacyExistingDiffersText, legacyKeptSeparatelyText } from './newSyncText.ts';
+import { galleryCopyUndecided } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult } from '../shared/newSyncSetting.ts';
 
 // ── 新同步關著：「雲端同步（新）」卡片 ─────────────────────────────────────────
@@ -279,6 +280,17 @@ export const ACTIVATION_SKIP_COPY_HINT =
   '之後用「清掉舊版雲端檔案」時，這些舊圖片也會留著不刪。';
 export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步';
 
+/**
+ * 新同步圖庫裡本來就有同名、大小不一樣的圖片（existingDiffers）時，讓用戶選「分開保留」、繼續往下（F14）。
+ * 兩邊都不刪、不蓋掉：選了之後不會少任何一張圖
+ */
+export const ACTIVATION_KEEP_SEPARATELY_HINT =
+  '選「分開保留」的話，兩邊的圖都不會刪、也不會被蓋掉：新同步圖庫裡的那張保持原樣（手機看到的是那一張），' +
+  '舊圖庫的這張留在雲端原本的 gallery 資料夾，之後用「清掉舊版雲端檔案」時也不會刪，想要的話還找得到。';
+export const ACTIVATION_KEEP_SEPARATELY_BUTTON = '分開保留，繼續下一步';
+/** 按了「分開保留」，但找不到上次複製的紀錄（很少見，例如紀錄被別的動作換掉了） */
+export const ACTIVATION_COPY_RECORD_MISSING = '找不到上次複製舊圖庫的紀錄，請按「再試一次」重新複製（已經複製好的不會重複複製）。';
+
 export const ACTIVATION_RETRY_BUTTON = '再試一次';
 export const ACTIVATION_CANCEL_BUTTON = '取消';
 
@@ -296,11 +308,20 @@ export function galleryCopyRecordText(copy: NonNullable<ActivationRecord['galler
       return { tone: 'error', text: `上次（${when}）舊圖庫的圖片用這台的主密碼解不開，一張都沒有複製。請確認以前上傳圖庫時用的主密碼。` };
     case 'unsupported':
       return { tone: 'error', text: '這個版本沒辦法複製舊圖庫。' };
-    case 'done':
+    case 'done': {
+      const undecided = galleryCopyUndecided(copy);
+      const kept = new Set(copy.keptSeparately ?? []);
+      const keptNames = (copy.existingDiffers ?? []).filter((name) => kept.has(name));
       if ((copy.failed ?? 0) > 0 || (copy.sizeMismatch?.length ?? 0) > 0) {
-        return { tone: 'warning', text: `上次（${when}）複製完了，但有圖片沒有複製好。${counts}請按「再試一次」。` };
+        const mismatch = copy.sizeMismatch?.length ? `複製過去之後大小不對的：${galleryNameList(copy.sizeMismatch)}。` : '';
+        const differsNote = undecided.length > 0 ? `\n另外，${legacyExistingDiffersText(undecided)}` : '';
+        return { tone: 'warning', text: `上次（${when}）複製完了，但有圖片沒有複製好。${counts}${mismatch}請按「再試一次」。${differsNote}` };
       }
-      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}` };
+      if (undecided.length > 0) {
+        return { tone: 'warning', text: `上次（${when}）舊圖庫的其他圖片都複製好了，${legacyExistingDiffersText(undecided)}\n${counts}` };
+      }
+      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${keptNames.length > 0 ? `\n${legacyKeptSeparatelyText(keptNames)}` : ''}` };
+    }
     case 'skipped':
       return { tone: 'ok', text: '你選了不複製舊圖庫。' };
     default:

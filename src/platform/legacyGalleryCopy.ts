@@ -65,8 +65,13 @@ export interface LegacyCopyResult {
   skippedUnsafe: number;
   /** 主程序列清單時就碰不到的檔名（legacyGallery.list() 的 skippedNames，例如開頭有空白），原樣列出 */
   skippedNames: string[];
-  /** 做完比對大小，新舊不一樣的（圖庫檔名） */
+  /** 做完比對大小：這次複製過去（或複製失敗）的，新舊不一樣、或複製了卻不見的（圖庫檔名） */
   sizeMismatch: string[];
+  /**
+   * 新圖庫本來就有同名的檔（這次沒複製、也不會蓋掉），但大小和舊圖庫的不一樣（圖庫檔名）。
+   * 可能是別台放了另一張同名的圖片，也可能是以前複製到一半；再跑幾次都一樣，要用戶決定要不要「分開保留」（F14）
+   */
+  existingDiffers: string[];
   /** 用了哪種做法（還沒複製任何一張時 null） */
   method: 'copy' | 'fallback' | null;
   errors: { name: string; code: string; message: string }[];
@@ -140,6 +145,7 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
     skippedUnsafe: 0,
     skippedNames: [],
     sizeMismatch: [],
+    existingDiffers: [],
     method: null,
     errors: [],
   };
@@ -254,6 +260,7 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
 
   let done = 0;
   const copiedNames = new Set<string>();
+  const failedNames = new Set<string>();
   for (const f of files) {
     if (signal?.aborted) return { ...result, status: 'cancelled' };
     onProgress?.({ phase: 'copying', done, total: files.length, current: f.name });
@@ -287,6 +294,7 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
         } else result.already += 1;
       } catch (e) {
         result.failed += 1;
+        failedNames.add(f.name);
         result.errors.push({ name: f.name, code: codeOf(e) ?? 'UNKNOWN', message: messageOf(e) });
         // 連不上了：後面的也不會成功，先停（再跑一次會接著做）
         const code = codeOf(e);
@@ -310,7 +318,10 @@ export async function copyLegacyGallery(options: LegacyCopyOptions): Promise<Leg
       if (copiedNames.has(f.name)) result.sizeMismatch.push(f.name);
       continue;
     }
-    if (size !== null && f.size !== null && size !== f.size) result.sizeMismatch.push(f.name);
+    if (size === null || f.size === null || size === f.size) continue;
+    // 這次沒有放、本來就在新圖庫的那張大小不一樣：再跑幾次都不會變（不蓋掉已有的檔），另外列出來給用戶決定
+    if (copiedNames.has(f.name) || failedNames.has(f.name)) result.sizeMismatch.push(f.name);
+    else result.existingDiffers.push(f.name);
   }
   return result;
 }

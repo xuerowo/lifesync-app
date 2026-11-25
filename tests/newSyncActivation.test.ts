@@ -30,6 +30,7 @@ import {
   restoredText,
   withWholeRestoreSyncNote,
 } from '../src/domain/newSyncText.ts';
+import { galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
 import { createDesktopSync, detectDesktopSync, pickConfigSource } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps } from '../src/platform/desktopSync.ts';
 import type { GalleryProbeResult, LegacyCopyResult } from '../src/platform/legacyGalleryCopy.ts';
@@ -40,6 +41,8 @@ import {
   cloudTransportChanged,
   createActivationSavepoint,
   createMemoryActivationStore,
+  galleryCopyNeedsDecision,
+  keepLegacyCopiesSeparately,
   PROBE_RESET_DETAIL,
   isProbeBlock,
   isProbeReset,
@@ -593,6 +596,21 @@ describe('nextActivationStep', () => {
     ['複製完但大小不對', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'done', failed: 0, sizeMismatch: ['a.png'] } }, 'galleryCopy'],
     ['主密碼解不開舊圖庫', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...bad, status: 'passwordMismatch' } }, 'galleryCopy'],
     ['複製好了', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'done', failed: 0, sizeMismatch: [] } }, 'savepoint'],
+    [
+      '新圖庫本來就有、大小不一樣，還沒決定',
+      { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'done', failed: 0, sizeMismatch: [], existingDiffers: ['a.png', 'b.png'], keptSeparately: ['a.png'] } },
+      'galleryCopy',
+    ],
+    [
+      '新圖庫本來就有、大小不一樣，都選了分開保留',
+      { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'done', failed: 0, sizeMismatch: [], existingDiffers: ['a.png'], keptSeparately: ['a.png'] } },
+      'savepoint',
+    ],
+    [
+      '分開保留了，但還有複製失敗的',
+      { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'done', failed: 1, existingDiffers: ['a.png'], keptSeparately: ['a.png'] } },
+      'galleryCopy',
+    ],
     ['沒有舊圖庫', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' } }, 'savepoint'],
     ['略過複製', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'skipped' } }, 'savepoint'],
     ['存檔點好了', { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' }, savepoint: ok }, 'completed'],
@@ -723,6 +741,56 @@ describe('啟用步驟 ③④⑤：檢查圖庫、複製舊圖庫（取消、接
     expect(nextActivationStep(store.current)).toBe('completed');
     const list = await dev.sync.listRestorePoints();
     expect(list?.points.some((p) => p.type === 'savepoint' && p.kind === 'manual' && p.name === '啟用新同步')).toBe(true);
+  }, T);
+
+  it('新圖庫本來就有同名、大小不一樣的（F14）：不會一直卡住，選「分開保留」就往下走；再複製一次不用再問；兩邊的檔都沒動', async () => {
+    const s = await startServer();
+    for (const n of ['pic-0.png', 'pic-1.png', 'pic-2.png']) await putLegacy(s, n, 150);
+    const newGallery = path.join(s.server.davDir, 'LifeSync', 'gallery');
+    fs.mkdirSync(newGallery, { recursive: true });
+    const other = new Uint8Array(crypto.randomBytes(55));
+    fs.writeFileSync(path.join(newGallery, 'pic-1.png.e2ee'), other);
+    const rootBefore = rootGalleryFingerprint(s);
+    const store = createMemoryActivationStore();
+    const dev = userDevice(fakeDesktop(withCloud(smallData(13), userCloudConfig(s))), store);
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    const ctx = () => ({ controller: dev.sync, record: store.current });
+    expect((await runGalleryProbe(ctx())).status).toBe('ok');
+
+    const run = await runLegacyGalleryCopy(ctx());
+    expect(run).toMatchObject({ status: 'ran', result: { status: 'done', copied: 2, already: 1, failed: 0, sizeMismatch: [], existingDiffers: ['pic-1.png'] } });
+    expect(store.current.galleryCopy).toMatchObject({ ok: false, status: 'done', sizeMismatch: [], existingDiffers: ['pic-1.png'] });
+    expect(store.current.galleryCopy?.keptSeparately).toBeUndefined();
+    expect(nextActivationStep(store.current)).toBe('galleryCopy');
+    expect(galleryCopyNeedsDecision(store.current.galleryCopy)).toBe(true);
+    const text = legacyCopyResultText(run);
+    expect(text.tone).toBe('warning');
+    expect(text.text).toContain('有 1 張沒有複製：pic-1.png。');
+    expect(text.text).toContain('按幾次「再試一次」結果都一樣');
+    expect(galleryCopyRecordText(store.current.galleryCopy!).text).toContain('有 1 張沒有複製：pic-1.png。');
+
+    // 選分開保留
+    const kept = await keepLegacyCopiesSeparately(ctx());
+    expect(kept).toMatchObject({ status: 'kept', names: ['pic-1.png'] });
+    expect(store.current.galleryCopy).toMatchObject({ ok: true, existingDiffers: ['pic-1.png'], keptSeparately: ['pic-1.png'] });
+    expect(nextActivationStep(store.current)).toBe('savepoint');
+    expect(galleryCopyRecordText(store.current.galleryCopy!)).toMatchObject({ tone: 'ok' });
+    expect(galleryCopyRecordText(store.current.galleryCopy!).text).toContain('有 1 張你選了分開保留（pic-1.png）');
+    // 再按一次沒有要決定的
+    expect(await keepLegacyCopiesSeparately(ctx())).toEqual({ status: 'nothingToDecide' });
+
+    // 再複製一次：之前選了分開保留的不用再問
+    const again = await runLegacyGalleryCopy(ctx());
+    expect(again).toMatchObject({ status: 'ran', record: { ok: true, keptSeparately: ['pic-1.png'] } });
+    expect(nextActivationStep(store.current)).toBe('savepoint');
+    expect(legacyCopyResultText(again)).toMatchObject({ tone: 'ok' });
+    expect(legacyCopyResultText(again).text).toContain('有 1 張你選了分開保留（pic-1.png）');
+
+    // 兩邊的檔都沒動
+    expect(new Uint8Array(fs.readFileSync(path.join(newGallery, 'pic-1.png.e2ee')))).toEqual(other);
+    expect(rootGalleryFingerprint(s)).toEqual(rootBefore);
   }, T);
 
   it('伺服器不理 Overwrite: F（overwrote）：照樣複製、記下 overwroteServer，已經有的不會被蓋掉', async () => {

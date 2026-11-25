@@ -95,11 +95,11 @@ const STEP_CHECKS: Record<Exclude<keyof ActivationRecord, 'completedAt'>, (o: Ob
   firstSync: (o) => onlyKeys(o, STEP_KEYS) && isStepBase(o),
   galleryProbe: (o) => onlyKeys(o, [...STEP_KEYS, 'result']) && isStepBase(o) && isOptional(o.result, isGalleryProbeResult),
   galleryCopy: (o) =>
-    onlyKeys(o, [...STEP_KEYS, 'status', 'total', 'copied', 'already', 'failed', 'sizeMismatch', 'overwroteServer']) &&
+    onlyKeys(o, [...STEP_KEYS, 'status', 'total', 'copied', 'already', 'failed', 'sizeMismatch', 'existingDiffers', 'keptSeparately', 'overwroteServer']) &&
     isStepBase(o) &&
     GALLERY_COPY_STATUSES.has(o.status as string) &&
     ['total', 'copied', 'already', 'failed'].every((k) => isOptional(o[k], isCount)) &&
-    isOptional(o.sizeMismatch, isStringArray) &&
+    ['sizeMismatch', 'existingDiffers', 'keptSeparately'].every((k) => isOptional(o[k], isStringArray)) &&
     isOptional(o.overwroteServer, (x) => typeof x === 'boolean'),
   savepoint: (o) => onlyKeys(o, [...STEP_KEYS, 'name']) && isStepBase(o) && isOptional(o.name, (x) => typeof x === 'string'),
 };

@@ -113,6 +113,26 @@ describe('copyLegacyGallery', () => {
     expect(rootFingerprint(s)).toEqual(before);
   });
 
+  it('新圖庫本來就有同名、大小不一樣的（F14）：不蓋掉，列在 existingDiffers（不算 sizeMismatch）；再跑一次結果一樣', async () => {
+    const s = await startServer();
+    await putLegacy(s, 'cat.jpg', 300);
+    await putLegacy(s, 'dog.png', 100);
+    fs.mkdirSync(s.newDir, { recursive: true });
+    const other = new Uint8Array(crypto.randomBytes(77));
+    fs.writeFileSync(path.join(s.newDir, 'dog.png.e2ee'), other);
+    const before = rootFingerprint(s);
+
+    const result = await copyLegacyGallery({ transport: s.transport, masterPassword: MASTER, deviceId: newDeviceId() });
+    expect(result).toMatchObject({ status: 'done', total: 2, copied: 1, already: 1, failed: 0, sizeMismatch: [], existingDiffers: ['dog.png'] });
+    // 新圖庫那張沒被蓋掉；根目錄沒動
+    expect(newBytes(s, 'dog.png.e2ee')).toEqual(other);
+    expect(rootFingerprint(s)).toEqual(before);
+
+    const again = await copyLegacyGallery({ transport: s.transport, masterPassword: MASTER, deviceId: newDeviceId() });
+    expect(again).toMatchObject({ status: 'done', copied: 0, already: 2, sizeMismatch: [], existingDiffers: ['dog.png'] });
+    expect(newBytes(s, 'dog.png.e2ee')).toEqual(other);
+  });
+
   it('新圖庫資料夾還沒有：先 MKCOL 再複製', async () => {
     const s = await startServer();
     await putLegacy(s, 'a.png', 50);

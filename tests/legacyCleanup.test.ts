@@ -16,7 +16,7 @@ import { createSyncDavClient } from '../electron/guardedWebdav.ts';
 import { CLEANUP_MAX_HEADER_FILE_BYTES, CLEANUP_SKIP_REASONS, createLegacyCleanup } from '../electron/legacyCleanupMain.ts';
 import type { LegacyCleanupConfig } from '../electron/legacyCleanupMain.ts';
 import { performSyncDav } from '../electron/syncDavHandlers.ts';
-import { cleanupSkipReasonText } from '../src/domain/legacyCleanupText.ts';
+import { CLEANUP_KEPT_REASON_TEXT, cleanupSkipReasonText } from '../src/domain/legacyCleanupText.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockRequestEntry, MockWebDavServer } from '../scripts/mock-webdav.ts';
 import {
@@ -307,6 +307,25 @@ describe('buildCleanupPlan：條件', () => {
     expect(plan.items.filter((i) => i.kind === 'gallery').map((i) => i.path)).toEqual(['/gallery/a#b.jpg.e2ee', '/gallery/cat.jpg.e2ee']);
     // 平常（複製完）的計畫不會標 galleryCopySkipped
     expect(buildCleanupPlan(okInput(), NOW).galleryCopySkipped).toBe(false);
+  });
+
+  it('新圖庫本來就有同名、大小不一樣的（F14）：還沒選分開保留時擋；選了之後不擋，那幾張舊圖照樣留著（原因是 keptSeparately）', () => {
+    const input = okInput();
+    input.listings.legacyGallery = [...input.listings.legacyGallery!, { name: 'dog.png.e2ee', isDir: false, size: 80 }];
+    input.listings.newGallery = [...input.listings.newGallery!, { name: 'dog.png.e2ee', isDir: false, size: 33 }];
+    input.activation!.galleryCopy = { ...input.activation!.galleryCopy!, existingDiffers: ['dog.png'] };
+    expect(buildCleanupPlan(input, NOW).blockers).toEqual(['galleryCopyIncomplete']);
+
+    input.activation!.galleryCopy!.keptSeparately = ['dog.png'];
+    const plan = buildCleanupPlan(input, NOW);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.items.filter((i) => i.kind === 'gallery').map((i) => i.path)).toEqual(['/gallery/a#b.jpg.e2ee', '/gallery/cat.jpg.e2ee']);
+    expect(plan.kept).toEqual([{ path: '/gallery/dog.png.e2ee', reason: 'keptSeparately' }]);
+    expect(CLEANUP_KEPT_REASON_TEXT.keptSeparately).toContain('分開保留');
+
+    // 大小後來變得一樣（例如手機把那張換回來了）：和平常一樣，確認複製過去了才刪
+    input.listings.newGallery = input.listings.newGallery!.map((e) => (e.name === 'dog.png.e2ee' ? { ...e, size: 80 } : e));
+    expect(buildCleanupPlan(input, NOW).items.map((i) => i.path)).toContain('/gallery/dog.png.e2ee');
   });
 
   it('剛好滿 7 天就可以', () => {

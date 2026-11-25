@@ -768,20 +768,44 @@ export function legacyCopyResultText(run: LegacyCopyRun): { tone: 'ok' | 'warnin
         text: `複製到一半出了問題（可能是連不上雲端），先停下來。這次複製了 ${r.copied} 張；已經複製好的會留著，之後按「再試一次」會接著做。${copyErrorDetail(r.errors)}`,
       };
     default: {
+      const counts = `共 ${r.total} 張：這次複製了 ${r.copied} 張，${r.already} 張之前就有了。`;
+      const kept = new Set(run.record.keptSeparately ?? []);
+      const undecided = r.existingDiffers.filter((name) => !kept.has(name));
+      const keptNow = r.existingDiffers.filter((name) => kept.has(name));
       const problems: string[] = [];
       if (r.failed > 0) problems.push(`有 ${r.failed} 張沒有複製成功`);
-      if (r.sizeMismatch.length > 0) {
-        problems.push(`有 ${r.sizeMismatch.length} 張複製過去的大小不對（${r.sizeMismatch.slice(0, 5).join('、')}${r.sizeMismatch.length > 5 ? ' 等' : ''}）`);
-      }
-      const counts = `共 ${r.total} 張：這次複製了 ${r.copied} 張，${r.already} 張之前就有了。`;
+      if (r.sizeMismatch.length > 0) problems.push(`有 ${r.sizeMismatch.length} 張複製過去之後大小不對，可能沒有複製完整（${galleryNameList(r.sizeMismatch)}）`);
       if (problems.length > 0) {
-        return { tone: 'warning', text: `舊圖庫複製完了，但${problems.join('，')}。請按「再試一次」。\n${counts}${skippedNote}${copyErrorDetail(r.errors)}` };
+        const differsNote = undecided.length > 0 ? `\n另外，${legacyExistingDiffersText(undecided)}` : '';
+        return { tone: 'warning', text: `舊圖庫複製完了，但${problems.join('，')}。請按「再試一次」。\n${counts}${differsNote}${skippedNote}${copyErrorDetail(r.errors)}` };
+      }
+      if (undecided.length > 0) {
+        return { tone: 'warning', text: `舊圖庫的其他圖片都複製好了，${legacyExistingDiffersText(undecided)}\n${counts}${skippedNote}` };
       }
       const overwroteNote = run.overwroteServer ? '（這個雲端會蓋掉已有的檔案，所以每張都先確認過才放。）' : '';
-      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${overwroteNote}${skippedNote}` };
+      const keptNote = keptNow.length > 0 ? `\n${legacyKeptSeparatelyText(keptNow)}` : '';
+      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${overwroteNote}${keptNote}${skippedNote}` };
     }
   }
 }
+
+/** 列出圖片的檔名（最多 5 個，多的寫「等 N 張」） */
+export const galleryNameList = (names: readonly string[]): string =>
+  names.length > 5 ? `${names.slice(0, 5).join('、')} 等 ${names.length} 張` : names.join('、');
+
+/**
+ * 新同步圖庫裡本來就有同名、大小不一樣的圖片（LegacyCopyResult.existingDiffers）：哪幾張、為什麼沒複製、為什麼再試也一樣。
+ * 下面接著「分開保留，繼續下一步」的按鈕和說明（ACTIVATION_KEEP_SEPARATELY_HINT）
+ */
+export const legacyExistingDiffersText = (names: readonly string[]): string =>
+  `有 ${names.length} 張沒有複製：${galleryNameList(names)}。\n` +
+  '原因：新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣。' +
+  '可能是手機或另一台電腦放了一張不同的圖片剛好同名，也可能是以前複製到一半留下的。' +
+  '為了不蓋掉任何一張圖，LifeSync 不會自己覆蓋，所以按幾次「再試一次」結果都一樣，要請你決定。';
+
+/** 用戶已經選了「分開保留」的那幾張（看結果、看紀錄時） */
+export const legacyKeptSeparatelyText = (names: readonly string[]): string =>
+  `有 ${names.length} 張你選了分開保留（${galleryNameList(names)}）：新同步圖庫裡同名的那張沒動，舊圖庫的這張留在雲端原本的地方，清掉舊版雲端檔案時也不會刪。`;
 
 /** ⑤ 建立「啟用新同步」存檔點的結果（ActivationSavepointRun 的 status；created 但還沒上傳時用 pendingUpload） */
 export function activationSavepointText(status: 'created' | 'pendingUpload' | 'full' | 'unavailable'): { tone: 'ok' | 'warning'; text: string } {

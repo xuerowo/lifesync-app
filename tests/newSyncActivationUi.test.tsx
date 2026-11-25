@@ -45,6 +45,8 @@ import {
   ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
   ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
+  ACTIVATION_KEEP_SEPARATELY_BUTTON,
+  ACTIVATION_KEEP_SEPARATELY_HINT,
   enableStepStateText,
   preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
@@ -608,6 +610,7 @@ const copyResult = (patch: Partial<LegacyCopyResult> = {}): LegacyCopyResult =>
     skippedUnsafe: 0,
     skippedNames: [],
     sizeMismatch: [],
+    existingDiffers: [],
     errors: [],
     ...patch,
   }) as LegacyCopyResult;
@@ -661,16 +664,18 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
         signal = options.signal;
         return new Promise((resolve) => {
           finishFirst = () => {
+            const record = { ...ok, ok: false, status: 'cancelled' as const, total: 3, copied: 1, already: 0, failed: 0 };
             void ctx.controller
-              .recordActivation({ galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 3, copied: 1, already: 0, failed: 0 } })
-              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 1 }), overwroteServer: false }));
+              .recordActivation({ galleryCopy: record })
+              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 1 }), overwroteServer: false, record }));
           };
         });
       },
     );
     steps.runLegacyGalleryCopy.mockImplementationOnce(async (ctx: { controller: DesktopSync }) => {
-      await ctx.controller.recordActivation({ galleryCopy: { ...ok, status: 'done', total: 3, copied: 2, already: 1, failed: 0, sizeMismatch: [] } });
-      return { status: 'ran', result: copyResult({ copied: 2, already: 1 }), overwroteServer: false };
+      const record = { ...ok, status: 'done' as const, total: 3, copied: 2, already: 1, failed: 0, sizeMismatch: [] };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ copied: 2, already: 1 }), overwroteServer: false, record };
     });
     steps.createActivationSavepoint.mockImplementation(async (ctx: { controller: DesktopSync }) => {
       await ctx.controller.recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at });
@@ -745,6 +750,52 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     expect(hasButton(stepItem(m.container, 'savepoint'), '再試一次')).toBe(true);
     m.unmount();
   });
+
+  it('新圖庫本來就有同名、大小不一樣的（F14）：說出是哪幾張、為什麼；可以選「分開保留」往下做，不會一直卡住', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok });
+    steps.runLegacyGalleryCopy.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      const record = { ...ok, ok: false, status: 'done' as const, total: 4, copied: 2, already: 2, failed: 0, sizeMismatch: [], existingDiffers: ['cat.jpg', 'dog.png'] };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ total: 4, copied: 2, already: 2, existingDiffers: ['cat.jpg', 'dog.png'] }), overwroteServer: false, record };
+    });
+    steps.createActivationSavepoint.mockResolvedValue({ status: 'unavailable', reason: 'notReady' });
+    const m = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    const item = () => stepItem(m.container, 'galleryCopy');
+    expect(stepState(m, 'galleryCopy')).toBe('current');
+    expect(textOf(item())).toContain('有 2 張沒有複製：cat.jpg、dog.png');
+    expect(textOf(item())).toContain('新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
+    expect(textOf(item())).toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
+    expect(hasButton(item(), '再試一次')).toBe(true);
+    expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
+
+    await press(button(item(), ACTIVATION_KEEP_SEPARATELY_BUTTON));
+    expect(c.status.activation?.galleryCopy).toMatchObject({ ok: true, status: 'done', existingDiffers: ['cat.jpg', 'dog.png'], keptSeparately: ['cat.jpg', 'dog.png'] });
+    expect(nextActivationStep(c.status.activation)).toBe('savepoint');
+    expect(stepState(m, 'galleryCopy')).toBe('done');
+    expect(textOf(item())).toContain('有 2 張你選了分開保留（cat.jpg、dog.png）');
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    m.unmount();
+  });
+
+  it('重開 App 時紀錄只差「分開保留」：看紀錄說是哪幾張，也有「分開保留」的按鈕', async () => {
+    const c = fakeController({
+      probe: ok,
+      firstSync: ok,
+      galleryProbe: ok,
+      galleryCopy: { ...ok, ok: false, status: 'done', total: 2, copied: 1, already: 1, failed: 0, sizeMismatch: [], existingDiffers: ['fox.gif'] },
+    });
+    const m = mountProgress(c);
+    await settle();
+    // 有紀錄：不自己再跑一次
+    expect(steps.runLegacyGalleryCopy).not.toHaveBeenCalled();
+    const item = stepItem(m.container, 'galleryCopy');
+    expect(textOf(item)).toContain('有 1 張沒有複製：fox.gif');
+    expect(hasButton(item, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
+    expect(hasButton(item, '再試一次')).toBe(true);
+    m.unmount();
+  });
 });
 
 describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正在跑的那一步（F12 第 3 點）', () => {
@@ -759,9 +810,10 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
         signal = options.signal;
         return new Promise((resolve) => {
           finish = () => {
+            const record = { ...ok, ok: false, status: 'cancelled' as const, total: 3, copied: 2, already: 0, failed: 0 };
             void ctx.controller
-              .recordActivation({ galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 3, copied: 2, already: 0, failed: 0 } })
-              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 2 }), overwroteServer: false }));
+              .recordActivation({ galleryCopy: record })
+              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 2 }), overwroteServer: false, record }));
           };
         });
       },
