@@ -112,16 +112,23 @@ describe('手機的設定頁', () => {
     expect(html).not.toContain('設定教學');
   });
 
-  it('雲端圖庫、完整備份的匯出和還原停用，並說之後的版本會加上', () => {
-    expect(html).toContain('雲端圖庫備份');
-    expect(html).toContain('這支手機還沒有的圖片');
-    expect(html).not.toContain('這台電腦還沒有的圖片');
-    for (const label of ['上傳圖庫', '下載圖庫', '匯出完整備份', '還原完整備份']) {
+  it('完整備份是 zip 檔：匯出、還原可以用，沒有「手機版還不能用」；沒有舊的上傳圖庫／下載圖庫', () => {
+    for (const label of ['匯出完整備份', '還原完整備份']) {
       const button = html.slice(html.lastIndexOf('<button', html.indexOf(label)), html.indexOf(label));
-      expect(button, label).toContain('disabled=""');
+      expect(button, label).not.toContain('disabled=""');
     }
-    // 完整備份一句、圖庫一句
-    expect(html.split('手機版還不能用，之後的版本會加上。').length - 1).toBe(2);
+    expect(html).toContain('所有資料和圖庫圖片存成一個 zip 檔（沒有加密）');
+    expect(html).not.toContain('手機版還不能用');
+    expect(html).not.toContain('上傳圖庫');
+    expect(html).not.toContain('下載圖庫');
+    expect(html).not.toContain('備份資料夾');
+    // 「還原以前的資料夾備份」只有電腦版有
+    expect(html).not.toContain('還原以前的資料夾備份');
+  });
+
+  it('雲端圖庫卡片：圖庫同步還沒建好時說還沒開始', () => {
+    expect(html).toContain('雲端圖庫');
+    expect(html).toContain('圖庫同步還沒開始');
   });
 
   it('只匯入資料檔（JSON）照樣可以用', () => {
@@ -129,9 +136,9 @@ describe('手機的設定頁', () => {
     expect(html).toMatch(/<input type="file" accept=".json,application\/json" class="hidden"\/>/);
   });
 
-  it('區塊順序：雲端同步 → 本機完整備份 → 雲端圖庫備份', () => {
+  it('區塊順序：雲端同步 → 本機完整備份 → 雲端圖庫', () => {
     expect(html.indexOf('雲端同步')).toBeLessThan(html.indexOf('本機完整備份'));
-    expect(html.indexOf('本機完整備份')).toBeLessThan(html.indexOf('雲端圖庫備份'));
+    expect(html.indexOf('本機完整備份')).toBeLessThan(html.indexOf('雲端圖庫'));
   });
 
   it('同步控制器還沒建好或建不起來時，「雲端同步」先顯示準備中（之後顯示原因）', () => {

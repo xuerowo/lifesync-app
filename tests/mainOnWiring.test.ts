@@ -105,6 +105,36 @@ describe('新同步打開時 main.ts 的接線', () => {
     expect(fs.readFileSync(path.join(galleryDir, 'new.png'), 'utf-8')).toBe('NEW');
   });
 
+  it('資料夾還原分兩步（D17）：先只讀資料（圖庫不動），第二步才放圖片、不蓋掉同名的', async () => {
+    const backupDir = path.join(tmpRoot, 'LifeSync_Backup_20261125_101500');
+    fs.mkdirSync(path.join(backupDir, 'gallery', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'lifesync-data.json'), JSON.stringify({ majorTasks: [{ id: 'm1' }] }));
+    fs.writeFileSync(path.join(backupDir, 'gallery', 'step-new.png'), 'STEP-NEW');
+    fs.writeFileSync(path.join(backupDir, 'gallery', 'step-differs.png'), 'FROM-BACKUP');
+    fs.writeFileSync(path.join(galleryDir, 'step-differs.png'), 'LOCAL');
+
+    const read = await invoke('full-backup-read-data', backupDir);
+    expect(read.result).toEqual({ success: true, data: { majorTasks: [{ id: 'm1' }] }, imageCount: 2 });
+    expect(fs.existsSync(path.join(galleryDir, 'step-new.png'))).toBe(false);
+
+    const copied = await invoke('full-backup-restore-gallery', backupDir);
+    expect(copied.result).toMatchObject({
+      success: true,
+      aborted: false,
+      gallery: { found: true, total: 2, copied: 1, failed: 0, skippedSame: 0, conflicts: ['step-differs.png'] },
+    });
+    expect(fs.readFileSync(path.join(galleryDir, 'step-differs.png'), 'utf-8')).toBe('LOCAL');
+    expect(fs.readFileSync(path.join(galleryDir, 'step-new.png'), 'utf-8')).toBe('STEP-NEW');
+
+    // 不是 LifeSync 的資料、沒選資料夾：第一步就擋下
+    const notOurs = path.join(tmpRoot, 'not-ours');
+    fs.mkdirSync(notOurs, { recursive: true });
+    fs.writeFileSync(path.join(notOurs, 'lifesync-data.json'), JSON.stringify({ hello: 1 }));
+    expect((await invoke('full-backup-read-data', notOurs)).result).toMatchObject({ success: false });
+    expect((await invoke('full-backup-read-data', '')).result).toMatchObject({ success: false });
+    expect((await invoke('full-backup-restore-gallery', null)).result).toMatchObject({ success: false });
+  });
+
   it('sync-gallery 上傳到這台裝置代號的暫存檔（大小 = 原圖 + 44）；別台的代號被擋', async () => {
     const identity = (await invoke<SyncIdentityGetResult>('sync-identity-get')).result;
     expect(identity.ok).toBe(true);

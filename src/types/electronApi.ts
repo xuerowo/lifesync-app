@@ -271,6 +271,23 @@ export type ImportFullBackupResult =
   | { success: true; data: unknown; aborted: boolean; gallery: BackupGalleryRestore }
   | { success: false; error: string };
 
+/**
+ * 新同步打開時「還原以前的資料夾備份」的第一步：只讀出資料並檢查（什麼都不改，第 5 階段計畫 D17）。
+ * imageCount：備份裡 gallery 資料夾有幾個檔案（沒有這個資料夾時 0）。
+ * 新同步沒打開時這兩步一律回 { success: false, code: 'NEW_SYNC_DISABLED' }（沒開時照舊用 importFullBackup）
+ */
+export type ReadFullBackupDataResult =
+  | { success: true; data: unknown; imageCount: number }
+  | { success: false; error: string; code?: string };
+
+/**
+ * 第二步（整份還原的第一步做完之後）：把備份裡的圖片放回圖庫，一律不蓋掉（gallery 有 skippedSame、conflicts）。
+ * aborted：按了取消（已經放進去的圖片留著）
+ */
+export type RestoreFullBackupGalleryResult =
+  | { success: true; aborted: boolean; gallery: BackupGalleryRestore }
+  | { success: false; error: string; code?: string };
+
 // ---------------------------------------------------------------------------
 // 整個介面
 // ---------------------------------------------------------------------------
@@ -300,6 +317,10 @@ export interface ElectronAPI {
   selectDirectory(): Promise<string | null>;
   exportFullBackup(payload: ExportFullBackupPayload): Promise<ExportFullBackupResult>;
   importFullBackup(backupDir: string): Promise<ImportFullBackupResult>;
+  /** 新同步打開時的資料夾還原，第一步：讀出資料並檢查（沒開時回 NEW_SYNC_DISABLED） */
+  readFullBackupData(backupDir: string): Promise<ReadFullBackupDataResult>;
+  /** 新同步打開時的資料夾還原，第二步：放回圖片，不蓋掉（沒開時回 NEW_SYNC_DISABLED）；進度走 onCloudProgress */
+  restoreFullBackupGallery(backupDir: string): Promise<RestoreFullBackupGalleryResult>;
   onCloudProgress(callback: (progress: CloudProgress) => void): Unsubscribe;
   /** 取消雲端圖庫同步、完整備份的匯出與還原 */
   cancelCloudSync(): Promise<{ success: true }>;

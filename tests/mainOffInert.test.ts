@@ -1,5 +1,5 @@
 // 電腦版新同步沒打開（安裝版的預設）時，第 5 階段加進 electron/main.ts 的東西一律不起作用（第 5 階段計畫第 3 節）：
-// - 新的 IPC（sync-gallery、完整備份 zip）有註冊，但每個都只回 NEW_SYNC_DISABLED：不開對話框、不碰圖庫、不連網路
+// - 新的 IPC（sync-gallery、完整備份 zip、資料夾還原的兩步）有註冊，但每個都只回 NEW_SYNC_DISABLED：不開對話框、不碰圖庫、不連網路
 // - sync-images 照舊保留原檔名；import-full-backup 照舊蓋掉同名的圖（回傳格式和以前一樣，沒有多的欄位）
 // - 不建立身分檔、啟動時不清圖庫裡的暫存檔、本機假雲端收不到任何請求
 // 真的載入 main.ts（electron 換成 tests/fakeElectron.ts），測的是實際接線，不是另外抄一份。
@@ -102,6 +102,20 @@ describe('新同步沒打開時 main.ts 的新功能不起作用', () => {
     }
     expect(fakeElectron.dialog.showSaveDialog).not.toHaveBeenCalled();
     expect(fakeElectron.dialog.showOpenDialog).not.toHaveBeenCalled();
+  });
+
+  it('新同步打開時用的資料夾還原兩步（讀資料、放圖片）有註冊，但都回 NEW_SYNC_DISABLED，不讀也不碰圖庫', async () => {
+    const backupDir = path.join(tmpRoot, 'LifeSync_Backup_20261125_101500');
+    fs.mkdirSync(path.join(backupDir, 'gallery'), { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'lifesync-data.json'), JSON.stringify({ majorTasks: [] }));
+    fs.writeFileSync(path.join(backupDir, 'gallery', 'step.png'), 'STEP');
+    for (const channel of ['full-backup-read-data', 'full-backup-restore-gallery']) {
+      expect(fakeElectron.handlers.has(channel), channel).toBe(true);
+      const { result, sent } = await invoke(channel, backupDir);
+      expect(result, channel).toEqual({ success: false, code: 'NEW_SYNC_DISABLED', error: '新同步沒有打開' });
+      expect(sent).toEqual([]);
+    }
+    expect(fs.existsSync(path.join(galleryDir, 'step.png'))).toBe(false);
   });
 
   it('sync-images 照舊保留原檔名；同名不同內容時加 8 碼', async () => {
