@@ -33,20 +33,20 @@ const RulesView = () => {
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in">
-      <div className="flex justify-between items-center px-2">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-sky-400/20 rounded-2xl flex items-center justify-center text-sky-500">
-            <ListChecks className="w-7 h-7" />
+    <div className="space-y-8 max-md:space-y-6 animate-in fade-in">
+      <div className="flex justify-between items-center px-2 max-sm:flex-col max-sm:items-start max-sm:gap-4">
+        <div className="flex items-center gap-4 max-md:gap-3">
+          <div className="w-12 h-12 max-md:w-10 max-md:h-10 bg-sky-400/20 rounded-2xl flex items-center justify-center text-sky-500">
+            <ListChecks className="w-7 h-7 max-md:w-6 max-md:h-6" />
           </div>
           <div>
-            <h2 className="text-3xl font-black text-sky-900">行動準則</h2>
+            <h2 className="text-3xl max-md:text-2xl font-black text-sky-900">行動準則</h2>
             <p className="text-[10px] font-black text-sky-600 uppercase tracking-widest">寫下你想遵守的行動準則</p>
           </div>
         </div>
         <button
           onClick={addRule}
-          className="group relative px-6 py-3.5 bg-white/40 backdrop-blur-md border border-white/60 text-sky-600 rounded-2xl hover:bg-white/60 hover:-translate-y-2 hover:scale-[1.05] active:scale-95 transition-all duration-300 flex items-center gap-2 font-black text-sm shadow-sm overflow-hidden"
+          className="group relative px-6 py-3.5 max-sm:w-full max-sm:justify-center max-md:py-3 bg-white/40 backdrop-blur-md border border-white/60 text-sky-600 rounded-2xl hover:bg-white/60 hover:-translate-y-2 hover:scale-[1.05] active:scale-95 transition-all duration-300 flex items-center gap-2 font-black text-sm shadow-sm overflow-hidden"
         >
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full group-hover:animate-shine pointer-events-none" />
           <Plus className="w-5 h-5 group-hover:rotate-90 transition-transform duration-500" />
@@ -64,14 +64,14 @@ const RulesView = () => {
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ layout: { type: "spring", stiffness: 300, damping: 30 } }}
-              className="group relative flex items-center bg-white/40 backdrop-blur-xl pl-6 pr-2 py-5 rounded-[32px] border border-white/60 shadow-xl hover:bg-white/60"
+              className="group relative flex items-center max-md:flex-wrap bg-white/40 backdrop-blur-xl pl-6 pr-2 py-5 max-md:pl-4 max-md:pr-3 max-md:py-4 rounded-[32px] max-md:rounded-3xl border border-white/60 shadow-xl hover:bg-white/60"
             >
-              <div className="flex-shrink-0 w-10 h-10 rounded-2xl bg-sky-500/10 flex items-center justify-center text-sky-600 font-black text-lg mr-5 border border-sky-500/20">
+              <div className="flex-shrink-0 w-10 h-10 max-md:w-8 max-md:h-8 rounded-2xl max-md:rounded-xl bg-sky-500/10 flex items-center justify-center text-sky-600 font-black text-lg max-md:text-base mr-5 max-md:mr-3 border border-sky-500/20">
                 {idx + 1}
               </div>
-            <div className="flex-grow min-w-0">
+            <div className="flex-grow min-w-0 max-md:basis-[calc(100%-2.75rem)]">
               <textarea
-                className="w-full bg-transparent font-bold text-sky-900 outline-none focus:text-sky-600 text-lg resize-none overflow-hidden leading-relaxed block break-words whitespace-pre-wrap"
+                className="w-full bg-transparent font-bold text-sky-900 outline-none focus:text-sky-600 text-lg max-md:text-base resize-none overflow-hidden leading-relaxed block break-words whitespace-pre-wrap"
                 placeholder="請輸入準則內容"
                 value={rule.content}
                 rows={1}
@@ -91,14 +91,15 @@ const RulesView = () => {
                 }}
               />
             </div>
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity ml-4 bg-white/40 backdrop-blur-md rounded-2xl p-1 border border-white/40">
-              <button onClick={() => moveRule(idx, -1)} className="p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all" title="上移" aria-label="上移">
+            {/* 上移、下移、刪除：滑鼠移到這列才出現；手指點按時一直顯示。手機寬度時排到文字下面靠右，文字才有整列寬 */}
+            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 no-hover:opacity-100 transition-opacity ml-4 max-md:ml-auto max-md:mt-2 bg-white/40 backdrop-blur-md rounded-2xl p-1 border border-white/40">
+              <button onClick={() => moveRule(idx, -1)} className="touch-target p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all" title="上移" aria-label="上移">
                 <ArrowUp className="w-4 h-4" />
               </button>
-              <button onClick={() => moveRule(idx, 1)} className="p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all" title="下移" aria-label="下移">
+              <button onClick={() => moveRule(idx, 1)} className="touch-target p-2 text-sky-300 hover:text-sky-500 hover:bg-sky-50 rounded-xl transition-all" title="下移" aria-label="下移">
                 <ArrowDown className="w-4 h-4" />
               </button>
-              <button onClick={() => deleteRule(rule.id)} className="p-2 text-sky-200 hover:text-red-400 hover:bg-red-50 rounded-xl transition-all" title="刪除準則" aria-label="刪除準則">
+              <button onClick={() => deleteRule(rule.id)} className="touch-target p-2 text-sky-200 hover:text-red-400 hover:bg-red-50 rounded-xl transition-all" title="刪除準則" aria-label="刪除準則">
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
