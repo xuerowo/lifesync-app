@@ -4,30 +4,16 @@
 // （每一步這次開 App 只自動做一次；沒成功時有「再試一次」，取消了也要按「再試一次」才接著做）。
 // ③ 說伺服器不給大小（noSize）時可以選擇不複製舊圖庫（skipLegacyGalleryCopy）、繼續往下。
 // 全部做完後收起來，只留 ⑥「現在可以在手機安裝正式版」和「看每一步的紀錄」。
+// ③④⑤ 由 newSyncActivationRunner.ts 的執行者做（每個控制器一個、放在模組裡）：離開設定頁時複製不會停，
+// 回到設定頁時接上正在跑的那一步（看得到進度、「取消」照樣有用），不會再開第二個。
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { CheckCircle2, Circle, Loader2, XCircle } from 'lucide-react';
-import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
-import {
-  ACTIVATION_STEPS,
-  createActivationSavepoint,
-  galleryCopyFinished,
-  isProbeReset,
-  nextActivationStep,
-  runGalleryProbe,
-  runLegacyGalleryCopy,
-  skipLegacyGalleryCopy,
-} from '../../platform/newSyncActivation.ts';
+import type { DesktopSyncStatus } from '../../platform/desktopSync.ts';
+import { ACTIVATION_STEPS, galleryCopyFinished, isProbeReset, nextActivationStep } from '../../platform/newSyncActivation.ts';
 import type { ActivationStep, GalleryProbeRun } from '../../platform/newSyncActivation.ts';
 import type { ActivationRecord } from '../../shared/newSyncSetting.ts';
-import {
-  ACTIVATION_STEP_TEXT,
-  activationSavepointText,
-  activationStepStateText,
-  galleryProbeText,
-  legacyCopyProgressText,
-  legacyCopyResultText,
-} from '../../domain/newSyncText.ts';
+import { ACTIVATION_STEP_TEXT, activationStepStateText, galleryProbeText } from '../../domain/newSyncText.ts';
 import {
   ACTIVATION_CANCEL_BUTTON,
   ACTIVATION_DONE_HEADING,
@@ -48,14 +34,16 @@ import {
   activationStepTimeText,
   galleryCopyRecordText,
 } from '../../domain/newSyncEnableText.ts';
+import { activationRunnerFor } from './newSyncActivationRunner.ts';
+import type {
+  ActivationMessage as Message,
+  ActivationProgressSync,
+  ActivationStepResult as StepResult,
+  ActivationTone as Tone,
+} from './newSyncActivationRunner.ts';
 
-/** 啟用步驟要的控制器功能（電腦版的 DesktopSync 都有） */
-export type ActivationProgressSync = Pick<DesktopSync, 'getStatus' | 'getCloudAccess' | 'createSavepoint' | 'recordActivation' | 'getActivation'>;
+export type { ActivationProgressSync };
 
-type Tone = 'ok' | 'warning' | 'error' | 'info';
-type Message = { tone: Tone; text: string };
-/** 這次開 App 某一步自己跑出來的結果；action：結果下面放哪個按鈕 */
-type StepResult = { message: Message; action?: 'retry' | 'skip' };
 type StepState = 'done' | 'current' | 'pending' | 'failed';
 
 const TONE_CLASS: Record<Tone, string> = {
@@ -129,14 +117,10 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
   const record = status.activation ?? null;
   const step = nextActivationStep(record);
   const currentIndex = ACTIVATION_STEPS.indexOf(step);
-  const [running, setRunning] = useState<ActivationStep | null>(null);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [results, setResults] = useState<Partial<Record<ActivationStep, StepResult>>>({});
   const [expanded, setExpanded] = useState(false);
-  // 每一步這次開 App 只自動做一次（StrictMode 重跑 effect 也不會做兩次）
-  const autoRan = useRef(new Set<ActivationStep>());
-  const abortRef = useRef<{ aborted: boolean } | null>(null);
-  const runningRef = useRef(false);
+  // ③④⑤ 的執行者：每個控制器一個，離開設定頁再回來還是同一個（正在跑的那一步、進度、結果都還在）
+  const runner = activationRunnerFor(sync);
+  const { running, progress, results } = useSyncExternalStore(runner.subscribe, runner.getState, runner.getState);
 
   // 啟用紀錄只有在建立同步引擎時才會讀；雲端設定沒填好時不會建，這裡先讀一次
   useEffect(() => {
@@ -145,79 +129,17 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sync]);
 
-  const latestRecord = () => sync.getStatus().activation ?? null;
-  const setResult = (s: ActivationStep, result: StepResult) => setResults((prev) => ({ ...prev, [s]: result }));
-
-  const runStep = async (s: ActivationStep, fn: () => Promise<StepResult>) => {
-    if (runningRef.current) return;
-    runningRef.current = true;
-    setRunning(s);
-    try {
-      setResult(s, await fn());
-    } catch (error) {
-      setResult(s, { message: { tone: 'error', text: `發生錯誤：${(error as { message?: string })?.message ?? String(error)}` }, action: 'retry' });
-    } finally {
-      runningRef.current = false;
-      setRunning(null);
-      setProgress(null);
-      abortRef.current = null;
-    }
-  };
-
-  const doGalleryProbe = () =>
-    runStep('galleryProbe', async () => {
-      const run = await runGalleryProbe({ controller: sync, record: latestRecord() });
-      const ok = run.status === 'ok' || run.status === 'overwrote';
-      return { message: galleryProbeText(run), ...(ok ? {} : { action: run.status === 'noSize' ? ('skip' as const) : ('retry' as const) }) };
-    });
-
-  const doCopy = () =>
-    runStep('galleryCopy', async () => {
-      const signal = { aborted: false };
-      abortRef.current = signal;
-      setProgress(ACTIVATION_GALLERY_COPY_STARTING);
-      const run = await runLegacyGalleryCopy({ controller: sync, record: latestRecord() }, { onProgress: (p) => setProgress(legacyCopyProgressText(p)), signal });
-      const r = run.status === 'ran' ? run.result : null;
-      const finished = Boolean(r && (r.status === 'nothingToCopy' || (r.status === 'done' && r.failed === 0 && r.sizeMismatch.length === 0)));
-      return { message: legacyCopyResultText(run), ...(finished ? {} : { action: 'retry' as const }) };
-    });
-
-  const doSavepoint = () =>
-    runStep('savepoint', async () => {
-      const run = await createActivationSavepoint({ controller: sync });
-      const key = run.status === 'created' ? (run.uploaded ? 'created' : 'pendingUpload') : run.status;
-      return { message: activationSavepointText(key), ...(run.status === 'created' ? {} : { action: 'retry' as const }) };
-    });
-
-  const doSkip = () =>
-    runStep('galleryCopy', async () => {
-      await skipLegacyGalleryCopy({ controller: sync });
-      return { message: galleryCopyRecordText({ at: Date.now(), ok: true, status: 'skipped' }) };
-    });
-
-  // ③④⑤ 輪到時自動做（第一次同步成功、新同步開始了才會輪到）
+  // ③④⑤ 輪到時自動做（第一次同步成功、新同步開始了才會輪到）；已經有一步在跑、或這次開 App 自動做過了就不做
   useEffect(() => {
-    if (running || status.mode !== 'active' || autoRan.current.has(step)) return;
-    if (step === 'galleryProbe' && !record?.galleryProbe) {
-      autoRan.current.add(step);
-      void doGalleryProbe();
-    } else if (step === 'galleryCopy' && !record?.galleryCopy) {
-      autoRan.current.add(step);
-      void doCopy();
-    } else if (step === 'savepoint' && !record?.savepoint) {
-      autoRan.current.add(step);
-      void doSavepoint();
-    }
-    // doGalleryProbe 等每次重畫都是新的函式，只看步驟和狀態
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, running, status.mode, record]);
+    runner.autoRun(step, record, status.mode);
+  }, [runner, step, running, status.mode, record]);
 
   if (status.activation === null || status.activation === undefined) return null;
 
   const retryFor = (s: ActivationStep) => {
-    if (s === 'galleryProbe') return doGalleryProbe;
-    if (s === 'galleryCopy') return doCopy;
-    return doSavepoint;
+    if (s === 'galleryProbe') return runner.galleryProbe;
+    if (s === 'galleryCopy') return runner.copy;
+    return runner.savepoint;
   };
 
   /** 正在做（或卡住）的那一步下面的說明和按鈕 */
@@ -228,13 +150,7 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
         <div className="space-y-2">
           <Box message={{ tone: 'info', text }} />
           {s === 'galleryCopy' && (
-            <button
-              type="button"
-              onClick={() => {
-                if (abortRef.current) abortRef.current.aborted = true;
-              }}
-              className={buttonClass}
-            >
+            <button type="button" onClick={() => runner.cancel()} className={buttonClass}>
               {ACTIVATION_CANCEL_BUTTON}
             </button>
           )}
@@ -265,7 +181,7 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
             </button>
           )}
           {result.action === 'skip' && (
-            <button type="button" onClick={() => void doSkip()} disabled={running !== null} className={buttonClass}>
+            <button type="button" onClick={() => void runner.skip()} disabled={running !== null} className={buttonClass}>
               {ACTIVATION_SKIP_COPY_BUTTON}
             </button>
           )}

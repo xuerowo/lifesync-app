@@ -29,7 +29,7 @@ export type LegacyCleanupKind = 'gallery' | 'oldVersion' | 'mainBackup';
 export type LegacyCleanupBlocker =
   /** 啟用還不到 7 天 */
   | 'tooSoon'
-  /** 舊圖庫還沒複製完，或有失敗、大小不合的 */
+  /** 舊圖庫還沒複製完，或有失敗、大小不合的（用戶選了不複製舊圖庫時不算） */
   | 'galleryCopyIncomplete'
   /** 雲端上找不到這台的裝置檔，或資料組代號和本機不同 */
   | 'deviceFileMissing'
@@ -70,6 +70,11 @@ export interface CleanupPlan {
   /** 啟用的時間和最早可以清的時間（毫秒），給畫面顯示 */
   enabledAt: number | null;
   earliestAt: number | null;
+  /**
+   * 啟用時用戶選了「不複製舊圖庫，繼續下一步」（activation.galleryCopy.status 'skipped'）。
+   * 這時不擋清理，但舊圖庫照樣一個一個核對：沒有確認複製到新圖庫（而且大小一樣）的都留著，畫面要說明為什麼
+   */
+  galleryCopySkipped: boolean;
 }
 
 export type CleanupPlanResult =
@@ -253,13 +258,14 @@ export function cleanupBlockers(input: CleanupPlanInput, now: number): LegacyCle
   const { enabledAt } = input;
   if (!isKnownSize(enabledAt) || !Number.isFinite(now) || now < enabledAt + LEGACY_CLEANUP_WAIT_MS) blockers.push('tooSoon');
 
-  // 2. 舊圖庫複製完：done 或 nothingToCopy，沒有失敗、沒有大小不合
+  // 2. 舊圖庫複製完：done 或 nothingToCopy，沒有失敗、沒有大小不合；
+  //    或用戶選了不複製舊圖庫（skipped，例如伺服器不給大小時）。skipped 不擋和圖庫無關的根目錄 .dat、舊版本；
+  //    舊圖庫的檔照樣在 buildCleanupPlan 一個一個核對，沒確認複製到 /LifeSync/gallery/ 的都留著
   const copy = input.activation?.galleryCopy;
   const copyOk =
     !!copy &&
-    (copy.status === 'done' || copy.status === 'nothingToCopy') &&
-    (copy.failed ?? 0) === 0 &&
-    (copy.sizeMismatch ?? []).length === 0;
+    (copy.status === 'skipped' ||
+      ((copy.status === 'done' || copy.status === 'nothingToCopy') && (copy.failed ?? 0) === 0 && (copy.sizeMismatch ?? []).length === 0));
   if (!copyOk) blockers.push('galleryCopyIncomplete');
 
   // 3. 雲端上有這台的裝置檔，而且檔頭的資料組代號和本機相同
@@ -283,6 +289,7 @@ export function cleanupBlockers(input: CleanupPlanInput, now: number): LegacyCle
  *   /LifeSync/gallery/ 有複製過去的那個檔（newGalleryPathFor）、兩邊都有大小而且一樣大（加密的內容原樣複製）
  * - 順序：圖庫檔（照名稱）→ 舊版（舊的先）→ 主備份
  * 還不能清（blockers 不是空的）時照樣列出 items，讓畫面顯示「會刪哪些」。
+ * 用戶選了不複製舊圖庫（galleryCopySkipped）時規則一樣：舊圖庫只刪確認複製過去的，伺服器不給大小時就全部留著。
  */
 export function buildCleanupPlan(input: CleanupPlanInput, now: number): CleanupPlan {
   const blockers = cleanupBlockers(input, now);
@@ -350,5 +357,6 @@ export function buildCleanupPlan(input: CleanupPlanInput, now: number): CleanupP
     totalBytes: items.reduce((sum, i) => sum + i.size, 0),
     enabledAt,
     earliestAt: enabledAt === null ? null : enabledAt + LEGACY_CLEANUP_WAIT_MS,
+    galleryCopySkipped: input.activation?.galleryCopy?.status === 'skipped',
   };
 }

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import LegacyCleanupCard from '../src/components/Settings/LegacyCleanupCard.tsx';
 import {
   CLEANUP_CANCELLED_TEXT,
+  CLEANUP_GALLERY_SKIPPED_NOTE,
   CLEANUP_NOTHING_TEXT,
   CLEANUP_NOT_AVAILABLE_TEXT,
   cleanupBlockerText,
@@ -61,6 +62,7 @@ const readyPlan = (patch: Partial<CleanupPlan> = {}): CleanupPlan => ({
   totalBytes: 4 * MB,
   enabledAt: ENABLED_AT,
   earliestAt: ENABLED_AT + LEGACY_CLEANUP_WAIT_MS,
+  galleryCopySkipped: false,
   ...patch,
 });
 
@@ -128,6 +130,7 @@ describe('LegacyCleanupCard', () => {
     expect(html).toContain('/gallery/c.png.e2ee：新同步的圖庫裡沒有這張圖');
     expect(html).toContain('gallery 資料夾本身不會刪');
     expect(html).not.toContain('現在還不能清');
+    expect(html).not.toContain(CLEANUP_GALLERY_SKIPPED_NOTE);
 
     await press(button(m.container, '刪除這些檔案…'));
     expect(asked).toHaveLength(1);
@@ -164,6 +167,33 @@ describe('LegacyCleanupCard', () => {
     expect(html).toContain('找不到這台電腦的同步資料');
     expect(html).toContain('條件都符合之後，會刪掉雲端上 4 個舊版檔案');
     expect(findButton(m.container, '刪除這些檔案…')).toBeNull();
+  });
+
+  it('啟用時選了不複製舊圖庫：說明 gallery 裡的圖片為什麼留著，舊版本和主備份照樣可以刪', async () => {
+    const f = fakeApi();
+    f.plan = {
+      ok: true,
+      plan: readyPlan({
+        galleryCopySkipped: true,
+        items: readyPlan().items.filter((i) => i.kind !== 'gallery'),
+        kept: [
+          { path: '/gallery/a.png.e2ee', reason: 'sizeMismatch' },
+          { path: '/gallery/c.png.e2ee', reason: 'notInNewGallery' },
+        ],
+        totalBytes: MB,
+      }),
+    };
+    const m = mountCard(f);
+    await press(button(m.container, '清掉舊版雲端檔案…'));
+    const html = m.html();
+    expect(html).toContain(CLEANUP_GALLERY_SKIPPED_NOTE);
+    expect(CLEANUP_GALLERY_SKIPPED_NOTE).toContain('不複製舊圖庫');
+    expect(CLEANUP_GALLERY_SKIPPED_NOTE).toContain('舊的整份備份和它的舊版本');
+    expect(html).toContain('會刪掉雲端上 2 個舊版檔案，共 1.0 MB');
+    expect(html).not.toContain('舊圖庫的圖片（gallery 資料夾裡');
+    expect(html).toContain('會留著、不刪的 2 個');
+    expect(html).not.toContain('現在還不能清');
+    expect(findButton(m.container, '刪除這些檔案…')).not.toBeNull();
   });
 
   it('沒有要刪的檔：說沒有了，不給刪除按鈕', async () => {

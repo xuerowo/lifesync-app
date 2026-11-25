@@ -63,7 +63,7 @@ export function cleanupBlockerText(blocker: LegacyCleanupBlocker | string, earli
         ? '找不到這台啟用新同步的時間，所以還不能清。'
         : `啟用新同步還不到 7 天。先用一陣子、確定新同步沒問題，${cleanupTimeText(earliestAt)} 之後才能清。`;
     case 'galleryCopyIncomplete':
-      return '舊圖庫還沒全部複製到新同步的圖庫（上面「啟用的步驟」裡的「複製舊圖庫」要全部成功）。選了不複製舊圖庫的話，不能用這裡清。';
+      return '舊圖庫還沒全部複製到新同步的圖庫。請先到上面「啟用的步驟」把「複製舊圖庫」做完（要全部成功），再按「重新檢查」。';
     case 'deviceFileMissing':
       return '雲端上找不到這台電腦的同步資料，或它屬於另一組資料。請先按上面的「立即同步」，成功之後再按「重新檢查」。';
     case 'noSavepoint':
@@ -95,6 +95,15 @@ export const CLEANUP_NOTHING_TEXT = '雲端上沒有可以清的舊版檔案了�
 /** 一定會留著的東西（不管有沒有要刪的檔） */
 export const CLEANUP_GALLERY_FOLDER_NOTE =
   'gallery 資料夾本身不會刪（裡面沒刪的圖片也都留著）。資料夾空了之後想刪掉，可以自己到雲端的網站上刪。';
+
+/**
+ * 啟用時選了「不複製舊圖庫，繼續下一步」（plan.galleryCopySkipped）：說明為什麼 gallery 資料夾裡的圖片會留著。
+ * 規則和平常一樣（只刪確認複製到新同步圖庫、而且大小一樣的），只是這時大多沒有複製過去
+ */
+export const CLEANUP_GALLERY_SKIPPED_NOTE =
+  '你在啟用時選了「不複製舊圖庫」，所以 gallery 資料夾裡的舊圖片沒有確認複製到新同步的圖庫。' +
+  '為了不刪掉找不回來的圖，這裡只刪確認已經在新同步圖庫、而且大小一樣的圖片，其他的都留著' +
+  '（雲端不告訴我們檔案大小時沒辦法確認，就會全部留著）。舊的整份備份和它的舊版本和圖庫無關，照樣可以清。';
 
 /** 不刪、留著的檔案的原因 */
 export const CLEANUP_KEPT_REASON_TEXT: Record<LegacyCleanupKept['reason'], string> = {

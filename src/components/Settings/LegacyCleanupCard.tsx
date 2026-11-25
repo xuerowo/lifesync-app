@@ -3,6 +3,7 @@
 //
 // 流程：按「清掉舊版雲端檔案…」→ 主程序列出雲端、算計畫（legacyCleanupPlan）→ 顯示
 //   ① 還不能清的原因（tooSoon 附最早可以清的時間）② 會刪幾個、多大、每一種各幾個 ③ 會留著的檔和原因
+//   （啟用時選了不複製舊圖庫的話，另外說明 gallery 裡的圖片為什麼大多留著）
 // → 條件都符合時按「刪除這些檔案…」→ 畫面確認（預設不刪）→ 主程序再跳 Windows 視窗最後確認（預設取消）
 // → 一個一個刪 → 顯示結果（刪了、這次不刪、失敗；只清一部分時說明原因）。
 // 權杖只能用一次：刪完（或取消）之後要再按「重新檢查」才會有新的計畫。
@@ -11,7 +12,7 @@ import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   CLEANUP_BLOCKED_HEADING, CLEANUP_CANCELLED_TEXT, CLEANUP_CLOSE_BUTTON, CLEANUP_DELETE_BUTTON, CLEANUP_EXECUTE_RUNNING,
-  CLEANUP_GALLERY_FOLDER_NOTE, CLEANUP_INTRO, CLEANUP_KEPT_REASON_TEXT, CLEANUP_NOT_AVAILABLE_TEXT, CLEANUP_NOTHING_TEXT,
+  CLEANUP_GALLERY_FOLDER_NOTE, CLEANUP_GALLERY_SKIPPED_NOTE, CLEANUP_INTRO, CLEANUP_KEPT_REASON_TEXT, CLEANUP_NOT_AVAILABLE_TEXT, CLEANUP_NOTHING_TEXT,
   CLEANUP_OPEN_BUTTON, CLEANUP_PLAN_RUNNING, CLEANUP_RECHECK_BUTTON, CLEANUP_TITLE,
   cleanupBlockerText, cleanupErrorText, cleanupFailedLine, cleanupKeptHeading, cleanupKeptMoreText, cleanupKindLines,
   cleanupResultHeadline, cleanupSkippedLine, cleanupSummaryText, confirmCleanupMessage,
@@ -168,6 +169,12 @@ const LegacyCleanupCard = ({ api, disabled = false, confirmAction = (message) =>
                 ))}
               </ul>
             </div>
+          )}
+
+          {plan.galleryCopySkipped && (
+            <p className="p-3 rounded-2xl border bg-sky-50 border-sky-200 text-sky-800" data-testid="legacy-cleanup-gallery-skipped">
+              {CLEANUP_GALLERY_SKIPPED_NOTE}
+            </p>
           )}
 
           {plan.kept.length > 0 && (

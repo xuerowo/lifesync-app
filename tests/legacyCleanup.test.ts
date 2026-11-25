@@ -1,6 +1,7 @@
 // 清掉舊版雲端檔案（第 6 階段 S8，WP3）：src/shared/legacyCleanup.ts 的純規則，
 // 和 electron/legacyCleanupMain.ts 真的連本機測試伺服器（scripts/mock-webdav.ts）的動作。重點：
 // - 四個硬性條件（7 天、舊圖庫複製完、這台的裝置檔、這組資料的存檔點）每個都擋得住
+// - 選了「不複製舊圖庫」（skipped）不擋清理，但舊圖庫照樣一個一個核對：沒確認複製過去的都留著
 // - 新圖庫沒有、名稱不安全、大小不合的舊圖庫檔留著
 // - 請求紀錄裡只有「檔案」的 DELETE；/gallery/ 資料夾本身還在；/LifeSync/ 一個位元組都沒變
 // - 再跑一次什麼都不刪；中途失敗時主備份一定還在；過期、用過的權杖不收；取消什麼都不刪
@@ -229,7 +230,6 @@ describe('buildCleanupPlan：條件', () => {
     ['複製被取消', (i) => (i.activation!.galleryCopy!.status = 'cancelled'), 'galleryCopyIncomplete'],
     ['複製失敗', (i) => (i.activation!.galleryCopy!.status = 'failed'), 'galleryCopyIncomplete'],
     ['主密碼不合', (i) => (i.activation!.galleryCopy!.status = 'passwordMismatch'), 'galleryCopyIncomplete'],
-    ['跳過了', (i) => (i.activation!.galleryCopy!.status = 'skipped'), 'galleryCopyIncomplete'],
     ['有失敗的', (i) => (i.activation!.galleryCopy!.failed = 1), 'galleryCopyIncomplete'],
     ['有大小不合的', (i) => (i.activation!.galleryCopy!.sizeMismatch = ['cat.jpg']), 'galleryCopyIncomplete'],
     ['雲端沒有這台的裝置檔', (i) => (i.listings.sync = []), 'deviceFileMissing'],
@@ -262,6 +262,50 @@ describe('buildCleanupPlan：條件', () => {
     input.listings.savepoints = [{ name: OTHER_SAVEPOINT, isDir: false, size: 1 }];
     input.savepointHeaders = [{ name: OTHER_SAVEPOINT, dataSetId: DATA_SET }];
     expect(buildCleanupPlan(input, NOW).blockers).toEqual([]);
+  });
+
+  it('選了不複製舊圖庫（skipped）：不擋清理；伺服器不給大小時舊圖庫全部留著，根目錄的 .dat 和舊版本照樣可以清', () => {
+    const input = okInput();
+    input.activation = { galleryCopy: { at: ENABLED_AT + 1000, ok: true, status: 'skipped' } };
+    // 伺服器不給大小（noSize）：新圖庫裡就算有同名的檔，也確認不了大小
+    input.listings.newGallery = [
+      { name: 'cat.jpg.e2ee', isDir: false, size: null },
+      { name: 'a~23b.jpg.e2ee', isDir: false, size: null },
+    ];
+    input.listings.legacyGallery = [
+      { name: 'cat.jpg.e2ee', isDir: false, size: null },
+      { name: 'a#b.jpg.e2ee', isDir: false, size: null },
+      { name: 'dog.png.e2ee', isDir: false, size: null },
+    ];
+    const plan = buildCleanupPlan(input, NOW);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.galleryCopySkipped).toBe(true);
+    expect(plan.items.map((i) => [i.kind, i.path])).toEqual([
+      ['oldVersion', '/lifesync_backup_e2ee.prev-20261101-000000Z.dat'],
+      ['oldVersion', '/lifesync_backup_e2ee.prev-20261101-000000Z-2.dat'],
+      ['oldVersion', '/lifesync_backup_e2ee.prev-20261102-000000Z.dat'],
+      ['mainBackup', LEGACY_BACKUP_PATH],
+    ]);
+    expect(plan.kept).toEqual([
+      { path: '/gallery/cat.jpg.e2ee', reason: 'sizeMismatch' },
+      { path: '/gallery/a#b.jpg.e2ee', reason: 'sizeMismatch' },
+      { path: '/gallery/dog.png.e2ee', reason: 'notInNewGallery' },
+    ]);
+    // skipped 只放寬圖庫這一項：其他條件照樣擋
+    input.listings.savepoints = [];
+    expect(buildCleanupPlan(input, NOW).blockers).toEqual(['noSavepoint']);
+    input.enabledAt = NOW - 1000;
+    expect(buildCleanupPlan(input, NOW).blockers).toEqual(['tooSoon', 'noSavepoint']);
+  });
+
+  it('選了不複製舊圖庫、但新圖庫裡有大小一樣的同名檔：那幾張照樣可以清（逐檔核對，和平常一樣）', () => {
+    const input = okInput();
+    input.activation = { galleryCopy: { at: ENABLED_AT + 1000, ok: true, status: 'skipped' } };
+    const plan = buildCleanupPlan(input, NOW);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.items.filter((i) => i.kind === 'gallery').map((i) => i.path)).toEqual(['/gallery/a#b.jpg.e2ee', '/gallery/cat.jpg.e2ee']);
+    // 平常（複製完）的計畫不會標 galleryCopySkipped
+    expect(buildCleanupPlan(okInput(), NOW).galleryCopySkipped).toBe(false);
   });
 
   it('剛好滿 7 天就可以', () => {
@@ -708,6 +752,29 @@ describe('createLegacyCleanup：條件（連本機測試伺服器）', () => {
   it('舊圖庫還沒複製完', async () => {
     config!.setting!.activation = { galleryCopy: { at: 1, ok: false, status: 'done', failed: 2 } };
     expect(await blockersOf()).toEqual(['galleryCopyIncomplete']);
+  });
+
+  it('選了不複製舊圖庫（skipped）、新圖庫裡一張都沒有：只刪舊版本和主備份，/gallery/ 裡的檔全部留著', async () => {
+    config!.setting!.activation = { galleryCopy: { at: ENABLED_AT + 1000, ok: true, status: 'skipped' } };
+    fs.rmSync(davFile('LifeSync', 'gallery'), { recursive: true, force: true });
+    const legacyBefore = treeHash(davFile('gallery'));
+    const cleanup = makeCleanup();
+    const planned = await cleanup.plan();
+    const token = tokenOf(planned);
+    if (!planned.ok) return;
+    expect(planned.plan.galleryCopySkipped).toBe(true);
+    expect(planned.plan.items.map((i) => i.path)).toEqual([OLD_V1, OLD_V2, LEGACY_BACKUP_PATH]);
+    expect(planned.plan.kept.filter((k) => k.reason === 'notInNewGallery').map((k) => k.path)).toEqual([
+      '/gallery/a#b.jpg.e2ee',
+      '/gallery/big.jpg.e2ee',
+      '/gallery/cat.jpg.e2ee',
+      '/gallery/dog.png.e2ee',
+    ]);
+    const result = okResult(await cleanup.execute(token, yes));
+    expect(result.status).toBe('done');
+    expect(result.deleted).toEqual([OLD_V1, OLD_V2, LEGACY_BACKUP_PATH]);
+    expect(deletes().map((e) => e.path)).toEqual([OLD_V1, OLD_V2, LEGACY_BACKUP_PATH]);
+    expect(treeHash(davFile('gallery'))).toEqual(legacyBefore);
   });
 
   it('雲端上這台的裝置檔屬於另一組資料', async () => {

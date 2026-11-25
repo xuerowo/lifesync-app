@@ -24,10 +24,11 @@ export const ENABLE_NOT_AVAILABLE_TEXT = '只有在電腦版的 LifeSync App 裡
 /** 檢查清單每一項的名稱和說明（照順序；⑤ 可以不做） */
 export const ENABLE_STEP_TEXT = {
   installer: {
-    title: '先留一份現在的安裝檔',
+    title: '先留一份更新前那一版的安裝檔',
     hint:
-      '請把這一版 LifeSync 的安裝檔（「LifeSync Setup ….exe」）另外留一份在你找得到的地方。' +
-      '萬一啟用之後出了問題，可以先關閉新同步；真的不行時，可以用它重新安裝這一版。',
+      '請把更新到這一版之前用的那份 LifeSync 安裝檔（沒有新同步的舊版「LifeSync Setup ….exe」）另外留一份在你找得到的地方，' +
+      '萬一啟用之後出了問題，可以用它裝回舊版。' +
+      '但只裝回舊版不會關掉新同步：要先用設定頁的「關閉新同步…」關掉（或照啟用指南的「退回」步驟做），再裝。',
     checkbox: '我已經留好安裝檔了',
   },
   connection: {
@@ -238,7 +239,8 @@ export const ACTIVATION_SAVEPOINT_RUNNING = '正在建立存檔點「啟用新�
 
 /** 圖庫檢查說伺服器不給大小（noSize）時，讓用戶選擇不複製舊圖庫、繼續往下 */
 export const ACTIVATION_SKIP_COPY_HINT =
-  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進新同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。';
+  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進新同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。' +
+  '之後用「清掉舊版雲端檔案」時，這些舊圖片也會留著不刪。';
 export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步';
 
 export const ACTIVATION_RETRY_BUTTON = '再試一次';
