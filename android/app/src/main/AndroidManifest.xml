@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 不讓 Android 把 App 資料備份到 Google 帳號，也不在換手機時自動搬過去：
          資料要嘛只在這台手機，要嘛加密後放在用戶自己的雲端。
@@ -46,6 +47,27 @@
             android:name=".alarm.AlarmReceiver"
             android:exported="false" />
 
+        <!-- 時間到的響鈴服務（alarm/RingingService.kt）：前景服務，一直響到按停止（第 4 階段計畫 P1）。
+             類型：有準時鬧鐘權限時用 systemExempted（Android 14 起），不行再改 mediaPlayback（播放聲音）。 -->
+        <service
+            android:name=".alarm.RingingService"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted|mediaPlayback" />
+
+        <!-- 時間到、螢幕關著時在鎖定畫面上顯示的「停止鈴聲」畫面（alarm/AlarmRingingActivity.kt，P4）。
+             自己一個工作（taskAffinity 空白、singleInstance），不出現在「最近使用的 App」，不對外開放。 -->
+        <activity
+            android:name=".alarm.AlarmRingingActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:theme="@style/AlarmRingingTheme"
+            tools:targetApi="27" />
+
     </application>
 
     <!-- Permissions -->
@@ -62,4 +84,16 @@
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- 時間到的響鈴服務（第 4 階段計畫 P1、P4、P15）：
+         - FOREGROUND_SERVICE 和兩種類型各自的權限（安裝時自動給）。
+         - WAKE_LOCK：響的時候不讓手機睡著。
+         - USE_FULL_SCREEN_INTENT：螢幕關著時亮起來顯示「停止鈴聲」畫面（Android 14 起用戶可以在設定裡關掉）。
+         - REQUEST_IGNORE_BATTERY_OPTIMIZATIONS：設定步驟可以直接跳出系統的「不受電池最佳化限制」詢問視窗。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 </manifest>

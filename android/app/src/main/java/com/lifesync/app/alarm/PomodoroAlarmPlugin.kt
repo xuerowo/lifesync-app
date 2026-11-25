@@ -153,7 +153,7 @@ class PomodoroAlarmPlugin : Plugin() {
     fun cancel(call: PluginCall) {
         val active = store.active()?.optString("runId")
         AlarmScheduler.cancelAlarm(context)
-        AlarmScheduler.cancelCountdown(context)
+        AlarmScheduler.cancelOngoing(context)
         stopRingingInternal()
         if (active != null) markCancelled(active, System.currentTimeMillis(), "app")
         call.resolve(JSObject().put("cancelled", active != null))
@@ -177,7 +177,7 @@ class PomodoroAlarmPlugin : Plugin() {
         result.put("alarmPending", AlarmScheduler.isAlarmPending(context))
         result.put("nextAlarmClockIsOurs", AlarmScheduler.nextAlarmClockIsOurs(context))
         result.put("ringing", AlarmScheduler.isRinging(context))
-        result.put("countdownShowing", AlarmScheduler.isCountdownShowing(context))
+        result.put("countdownShowing", AlarmScheduler.isOngoingShowing(context))
         result.put("lastSeenMs", store.lastSeenMs)
         result.put("shutdown", store.shutdown)
         result.put("runs", store.runs())
@@ -242,7 +242,7 @@ class PomodoroAlarmPlugin : Plugin() {
                 emptyList()
             }
             "batteryOptimization" -> buildList {
-                // 測試版宣告了 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（src/dev/AndroidManifest.xml），可以直接跳出系統的詢問視窗
+                // manifest 宣告了 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（階段 4 起正式版也有），可以直接跳出系統的詢問視窗
                 if (!ignoringBatteryOptimizations() && hasPermissionGranted(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
                     add("batteryOptimizationRequest" to Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri))
                 }
@@ -321,25 +321,10 @@ class PomodoroAlarmPlugin : Plugin() {
     private fun optString(call: PluginCall, key: String): String? = (call.data.opt(key) as? String)?.takeIf { it.isNotEmpty() }
 
     /**
-     * 停掉鈴聲；回傳原本是不是在響。真的在響時才記到最近一筆響過、還沒停的紀錄上（stoppedBy = app）：
+     * 停掉鈴聲（響鈴服務或備用通知）；回傳原本是不是在響。真的在響時才記到正在響的那一筆上（stoppedBy = app）：
      * schedule、cancel 也會呼叫這裡，沒在響時不能把之前的紀錄改成「在 App 裡按停止」。
      */
-    private fun stopRingingInternal(): Boolean {
-        val wasRinging = AlarmScheduler.isRinging(context)
-        if (!wasRinging) return false
-        AlarmScheduler.cancelRinging(context)
-        latestUnstoppedFiredRun()?.let { AlarmEvents.ringingStopped(context, it, "app") }
-        return true
-    }
-
-    private fun latestUnstoppedFiredRun(): String? {
-        val runs = store.runs()
-        for (i in 0 until runs.length()) {
-            val run = runs.optJSONObject(i) ?: continue
-            if (run.has("firedAtMs") && !run.has("ringStoppedAtMs")) return run.optString("runId")
-        }
-        return null
-    }
+    private fun stopRingingInternal(): Boolean = RingingService.stop(context, AlarmEvents.BY_APP)
 
     private fun markCancelled(runId: String, atMs: Long, by: String) {
         store.updateRun(runId) { run ->
@@ -358,8 +343,7 @@ class PomodoroAlarmPlugin : Plugin() {
         val runId = intent.getStringExtra(AlarmScheduler.EXTRA_RUN_ID)
         // 只記一次（同一個 intent 之後重建畫面時還會在）
         intent.removeExtra(AlarmScheduler.EXTRA_OPENED_FROM_RINGING)
-        AlarmScheduler.cancelRinging(context)
-        AlarmEvents.ringingStopped(context, runId, "notification_tap")
+        RingingService.stop(context, AlarmEvents.BY_NOTIFICATION_TAP, runId)
     }
 
     /**
@@ -444,7 +428,7 @@ class PomodoroAlarmPlugin : Plugin() {
                 // 沒送到的鬧鐘：讓 PendingIntent 失效，之後「鬧鐘還在不在」才查得準；萬一系統晚一點才送到，接收器照樣會記下實際響的時間
                 AlarmScheduler.cancelAlarm(context)
                 // 倒數通知（重開機、強制停止時通常已經被系統一起清掉）
-                AlarmScheduler.cancelCountdown(context)
+                AlarmScheduler.cancelOngoing(context)
             }
         }
         return runId to result
