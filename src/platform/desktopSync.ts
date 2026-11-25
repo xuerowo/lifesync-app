@@ -26,6 +26,7 @@ import { createElectronBackend } from './appData.ts';
 import type { AppLoadResult } from './appData.ts';
 import { detectPlatform } from './detect.ts';
 import { createElectronSyncTransport } from './electronSyncTransport.ts';
+import type { GalleryControllerAccess } from './galleryTypes.ts';
 import type { SyncTransport } from './syncTransport.ts';
 import { routeWindowCloseThroughMain } from './windowCloseRoute.ts';
 import type { ClosableTarget } from './windowCloseRoute.ts';
@@ -241,6 +242,11 @@ export interface DesktopSync {
    * 建新的引擎和連線。已經在跑的動作照舊用原本的引擎跑完。之後通常接著 syncNow()
    */
   reconfigure(): void;
+  /**
+   * 給圖庫同步用的雲端存取（第 5 階段計畫 D1）：和同步引擎用同一個連線（同一個 transport）、同一個主密碼。
+   * 讀不到雲端設定、或沒有主密碼時回 null。只是拿東西，不會連雲端；reconfigure() 之後拿到的是新設定的
+   */
+  getCloudAccess(): Promise<GalleryControllerAccess | null>;
   /** 同步引擎的 host（測試直接呼叫用） */
   readonly engineHost: SyncEngineHost;
 }
@@ -339,6 +345,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   let lastAutoSyncAt = -Infinity;
   let syncingCount = 0;
   let engine: Promise<SyncEngine | null> | null = null;
+  // 每個引擎用的雲端連線（getCloudAccess 給圖庫同步用同一份）
+  const accessOf = new WeakMap<SyncEngine, GalleryControllerAccess>();
   let deviceId: string | null = null;
   // 載入了沒有 _sync 的備份（S2-11）：'armed'＝等第一次同步；加入雲端那組時記下加入前畫面上的資料（備份內容＋之後的修改），
   // 同步完整份還原成它；轉換（雲端是空的）時不必還原
@@ -645,7 +653,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
   };
 
   /** 雲端連線（測試用設定，只准本機假雲端）；讀不到設定時回 null */
-  const getConnection = async (): Promise<{ transport: SyncTransport; masterPassword: string } | null> => {
+  const getConnection = async (): Promise<GalleryControllerAccess | null> => {
     let res;
     try {
       res = await api.syncTestConfigGet();
@@ -658,7 +666,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     }
     const { url, username, password, masterPassword } = res.config;
     publish({ configError: null });
-    return { transport: createTransport({ url, username, password }), masterPassword };
+    const connection: SyncDavConnection = { url, username, password };
+    return { connection, transport: createTransport(connection), masterPassword };
   };
 
   const getEngine = (): Promise<SyncEngine | null> => {
@@ -667,7 +676,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       const connection = await getConnection();
       if (!connection) return null;
       const { transport, masterPassword } = connection;
-      return createSyncEngine({
+      const created = createSyncEngine({
         transport,
         identity: engineIdentity,
         host: engineHost,
@@ -677,6 +686,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         ...(legacyRestore ? { legacyRestorePoints } : {}),
         ...(allowConvert ? {} : { allowConvert: false }),
       });
+      accessOf.set(created, connection);
+      return created;
     })();
     engine = made;
     // 設定讀不到時，下次再試
@@ -959,6 +970,11 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     finishWholeRestore,
     reconfigure() {
       engine = null;
+    },
+    async getCloudAccess() {
+      const e = await getEngine();
+      const access = e ? accessOf.get(e) : undefined;
+      return access && access.masterPassword ? access : null;
     },
   };
 }

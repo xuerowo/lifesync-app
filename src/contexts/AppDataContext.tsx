@@ -14,6 +14,7 @@ import { AppDataContext } from './useAppData.ts';
 import { canRestoreLatestBackup, fetchAppData, messageOf, persistData, restoreLatestBackupOnPlatform, toLoadResult } from '../platform/appData.ts';
 import { createPendingRun, installFlushOnBackground } from '../platform/flushOnBackground.ts';
 import { getDesktopSync } from '../platform/desktopSync.ts';
+import { getGallerySync } from '../platform/gallerySyncInstance.ts';
 import { OLD_BACKUP_WHOLE_RESTORE_CONFIRM } from '../domain/newSyncText.ts';
 import type { DesktopLoadResult, DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
@@ -201,7 +202,11 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     const loaded = await read();
     const ok = finishLoad(loaded.result, loaded.needsSave);
     setLoadWarning(loaded.warning);
-    if (ok) sync.start();
+    if (ok) {
+      sync.start();
+      // 圖庫同步（第 5 階段）：有控制器才建立，接上後跟著資料同步跑；建不起來也不影響其他功能
+      void getGallerySync();
+    }
     return { loaded, ok };
   }, [finishLoad]);
 

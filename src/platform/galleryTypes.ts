@@ -85,6 +85,21 @@ export interface GalleryLocalPort {
     access: GalleryCloudAccess;
     maxBytes?: number;
   }): Promise<GalleryResult<{ size: number }>>;
+  /**
+   * 網路和空間（手機的「下載全部圖片」、autoDownload 'unmetered' 用，D8、D9）。
+   * 電腦不用提供：沒有這個方法時當成連得上、不計流量、空間不限。
+   */
+  environment?(): Promise<GalleryResult<GalleryEnvironment>>;
+}
+
+/** 這台現在的網路和空間（手機由 LifeSyncGallery 外掛的 environment 提供） */
+export interface GalleryEnvironment {
+  /** 有連上網路（Android 的 VALIDATED） */
+  connected: boolean;
+  /** 不計流量（Wi-Fi 等；Android 的 NOT_METERED 或 TEMPORARILY_NOT_METERED） */
+  unmetered: boolean;
+  /** 圖庫所在位置還剩幾個位元組；不知道時 null */
+  freeBytes: number | null;
 }
 
 /** 圖庫同步現在在做什麼 */
@@ -156,4 +171,12 @@ export interface GallerySync {
    * autoDownload：'always' 一律下載；'unmetered' 只在不計流量的網路才下載（否則回 metered）
    */
   ensureLocal(name: string, options?: { autoDownload?: 'always' | 'unmetered' }): Promise<GalleryEnsureResult>;
+  /**
+   * 手機的「下載全部圖片」（D9）：只在不計流量的網路、空間夠（多留 200 MB）時開始，每張下載前再檢查一次，
+   * 換成行動數據、App 進背景時停下（狀態 paused），之後再按一次從剩下的繼續。電腦什麼都不做。
+   * 做完（或被拒絕、停下）時回傳當時的 downloadAll 狀態（電腦是 null）。
+   */
+  downloadAll(): Promise<GalleryDownloadAllStatus | null>;
+  /** 停下「下載全部圖片」（正在下載的那張做完就停） */
+  stopDownloadAll(): void;
 }

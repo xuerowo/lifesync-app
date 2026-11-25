@@ -3,6 +3,7 @@
 //   npm run mock-webdav -- --port 8765        → 指定連接埠（預設 8765）
 //   npm run mock-webdav -- --root <資料夾>     → 沿用之前的資料夾（必須在系統暫存資料夾裡面）
 //   npm run mock-webdav -- --no-copy-move     → COPY、MOVE 一律回 501，用來測「雲端不支援時」的替代做法
+//   npm run mock-webdav -- --ignore-overwrite → COPY、MOVE 不理 Overwrite: F，照樣蓋掉目的地（模擬不守規矩的雲端）
 // 故障注入（測試出錯時 App 怎麼處理；可以重複、混用。程式裡用 faults 選項或 server.faults.add()）：
 //   --cut-put <位元組數>          每次 PUT 收到這麼多內容後就切斷連線（模擬上傳到一半斷線）
 //   --fail <方法>[:once]          這個方法回 500（加 :once 只有第一次），例如 --fail MOVE:once
@@ -38,8 +39,29 @@ export interface MockWebDavOptions {
   allowCopyMove?: boolean;
   /** 每個請求記一行（方法、路徑、狀態碼；不含帳號密碼） */
   log?: (line: string) => void;
+  /** 每個請求一筆結構化的紀錄（測試檢查「從來沒有蓋掉、刪掉不該動的檔」用） */
+  onRequest?: (entry: MockRequestEntry) => void;
+  /** true：COPY、MOVE 不理 Overwrite: F，目的地已存在也照樣蓋掉（模擬不守規矩的雲端） */
+  ignoreOverwrite?: boolean;
   /** 一開始就生效的故障（之後還可以用 server.faults.add() 加） */
   faults?: FaultRule[];
+}
+
+/** onRequest 收到的一筆紀錄 */
+export interface MockRequestEntry {
+  method: string;
+  /** 解碼後的路徑（開頭有斜線、結尾沒有斜線）；路徑不合法時是原本的網址路徑 */
+  path: string;
+  /** COPY、MOVE 的目的地（解碼後的路徑）；其他方法或沒給時 null */
+  destination: string | null;
+  /** Overwrite 標頭原樣；沒送時 null */
+  overwrite: string | null;
+  /** 處理前 path 存不存在 */
+  targetExisted: boolean;
+  /** 處理前目的地存不存在（COPY、MOVE 才有，其他 null） */
+  destinationExisted: boolean | null;
+  /** 狀態碼，或故障切斷連線時的說明 */
+  status: number | string;
 }
 
 /**
@@ -254,6 +276,8 @@ export async function startMockWebDav(options: MockWebDavOptions): Promise<MockW
   const password = options.password ?? MOCK_PASSWORD;
   const allowCopyMove = options.allowCopyMove ?? true;
   const log = options.log ?? (() => {});
+  const onRequest = options.onRequest ?? null;
+  const ignoreOverwrite = options.ignoreOverwrite ?? false;
   const faults = createFaultController(options.faults ?? []);
   const expectedAuth = Buffer.from('Basic ' + Buffer.from(`${username}:${password}`, 'utf8').toString('base64'));
 
@@ -469,7 +493,7 @@ export async function startMockWebDav(options: MockWebDavOptions): Promise<MockW
         if (!isOutside(rel)) return send(409, 'Destination is inside the source');
         const destParent = await statOrNull(path.dirname(destination));
         if (!destParent?.isDirectory()) return send(409, 'Destination parent does not exist');
-        const overwrite = (req.headers.overwrite ?? 'T').toString().toUpperCase() !== 'F';
+        const overwrite = ignoreOverwrite || (req.headers.overwrite ?? 'T').toString().toUpperCase() !== 'F';
         const destExists = !!(await statOrNull(destination));
         if (destExists && !overwrite) return send(412, 'Destination exists and Overwrite is F');
         if (destExists) await fs.promises.rm(destination, { recursive: true, force: true });
@@ -487,10 +511,44 @@ export async function startMockWebDav(options: MockWebDavOptions): Promise<MockW
     }
   };
 
+  /** 處理前先看目標和目的地在不在（給 onRequest） */
+  const describe = async (req: http.IncomingMessage) => {
+    const requestUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? LISTEN_HOST}`);
+    const segments = urlPathToSegments(requestUrl.pathname);
+    const method = (req.method ?? '').toUpperCase();
+    let destination: string | null = null;
+    let destinationExisted: boolean | null = null;
+    if ((method === 'COPY' || method === 'MOVE') && typeof req.headers.destination === 'string') {
+      try {
+        const destSegments = urlPathToSegments(new URL(req.headers.destination, requestUrl).pathname);
+        if (destSegments) {
+          destination = faultPathOf(destSegments);
+          destinationExisted = !!(await statOrNull(toFsPath(destSegments)));
+        }
+      } catch {
+        destination = null;
+      }
+    }
+    const overwriteHeader = req.headers.overwrite;
+    return {
+      method,
+      path: segments ? faultPathOf(segments) : requestUrl.pathname,
+      destination,
+      overwrite: typeof overwriteHeader === 'string' ? overwriteHeader : null,
+      targetExisted: segments ? !!(await statOrNull(toFsPath(segments))) : false,
+      destinationExisted,
+    };
+  };
+
   const server = http.createServer((req, res) => {
     const started = Date.now();
-    handle(req, res)
-      .then((status) => log(`${req.method} ${req.url} -> ${status} (${Date.now() - started} ms)`))
+    const described = onRequest ? describe(req) : null;
+    // 先看完目標在不在才處理（不然 PUT 可能已經寫好了）
+    (described ? described.then(() => handle(req, res)) : handle(req, res))
+      .then(async (status) => {
+        log(`${req.method} ${req.url} -> ${status} (${Date.now() - started} ms)`);
+        if (described && onRequest) onRequest({ ...(await described), status });
+      })
       .catch((error: unknown) => {
         // 用戶端中途斷線（例如手機那邊讀到一半就不要了）不是伺服器的錯
         const aborted = (error as NodeJS.ErrnoException)?.code === 'ERR_STREAM_PREMATURE_CLOSE' || req.destroyed;
@@ -527,6 +585,7 @@ export interface MockWebDavArgs {
   port: number;
   root: string | null;
   allowCopyMove: boolean;
+  ignoreOverwrite: boolean;
   faults: FaultRule[];
 }
 
@@ -535,6 +594,7 @@ export function parseArgs(argv: string[]): MockWebDavArgs {
   let port = DEFAULT_PORT;
   let root: string | null = null;
   let allowCopyMove = true;
+  let ignoreOverwrite = false;
   const faults: FaultRule[] = [];
   const valueOf = (flag: string, i: number) => {
     const value = argv[i];
@@ -556,6 +616,8 @@ export function parseArgs(argv: string[]): MockWebDavArgs {
       if (!root) throw new Error('--root 後面要接資料夾');
     } else if (arg === '--no-copy-move') {
       allowCopyMove = false;
+    } else if (arg === '--ignore-overwrite') {
+      ignoreOverwrite = true;
     } else if (arg === '--cut-put') {
       faults.push({ method: 'PUT', action: { type: 'cut', afterBytes: countOf(arg, valueOf(arg, ++i)) } });
     } else if (arg === '--fail') {
@@ -577,7 +639,7 @@ export function parseArgs(argv: string[]): MockWebDavArgs {
   }
   // 先檢查一次格式（路徑、網址不對時在啟動前就報錯）
   for (const rule of faults) checkFaultRule(rule);
-  return { port, root, allowCopyMove, faults };
+  return { port, root, allowCopyMove, ignoreOverwrite, faults };
 }
 
 const main = async () => {
@@ -587,6 +649,7 @@ const main = async () => {
     root,
     port: args.port,
     allowCopyMove: args.allowCopyMove,
+    ignoreOverwrite: args.ignoreOverwrite,
     faults: args.faults,
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),
   });
@@ -594,6 +657,7 @@ const main = async () => {
   console.log(`帳號 ${MOCK_USERNAME}／密碼 ${MOCK_PASSWORD}（測試值）`);
   console.log(`雲端檔案放在：${server.davDir}`);
   if (!args.allowCopyMove) console.log('COPY、MOVE 已關閉（一律回 501）');
+  if (args.ignoreOverwrite) console.log('COPY、MOVE 不理 Overwrite: F（會蓋掉目的地）');
   if (args.faults.length > 0) console.log(`已開啟 ${args.faults.length} 個故障注入（說明見 scripts/mock-webdav.ts 開頭）`);
   const stop = () => {
     server.close().finally(() => process.exit(0));
