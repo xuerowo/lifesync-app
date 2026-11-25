@@ -29,6 +29,23 @@ export function baseName(fullPath: string | null | undefined): string {
 }
 
 /**
+ * 路徑是不是「App 自己的資料夾裡」的相對路徑（手機：Android App 的存檔層只回傳 lifesync-data.json、backups/… 這種
+ * 相對於 App 私人資料夾的名字）。電腦版、瀏覽器模式的路徑都是完整路徑（C:\…、\\伺服器\…、/…），不算
+ */
+export function isAppPrivatePath(path: string | null | undefined): boolean {
+  if (!path) return false;
+  return !/^([A-Za-z]:[\\/]|[\\/])/.test(path);
+}
+
+/**
+ * 錯誤畫面上「資料檔位置」的寫法：完整路徑照原樣；手機的相對路徑說明它在 App 自己的資料夾裡
+ * （檔案管理員看不到，只有這個 App 讀得到）
+ */
+export function describeFileLocation(path: string): string {
+  return isAppPrivatePath(path) ? `手機上這個 App 自己的資料夾裡的 ${path}（只有這個 App 讀得到，檔案管理員看不到）` : path;
+}
+
+/**
  * 讀檔失敗的白話說明。
  * 回傳 reason：發生了什麼事；suggestRetryFirst：這種錯誤通常等一下按「重試」就會好
  */
@@ -112,7 +129,11 @@ export function describeRestoreSuccess(info: Partial<RestoreInfo> | null | undef
     `已載入${when ? ` ${when} 的` : ''}自動備份${name ? `（${name}）` : ''}。這份備份之後做的修改不在裡面。`,
   ];
   if (info?.preservedAs) {
-    lines.push(`原本讀不出來的資料檔沒有刪除，已改名保留在：${info.preservedAs}`);
+    lines.push(
+      isAppPrivatePath(info.preservedAs)
+        ? `原本讀不出來的資料檔沒有刪除，已改名為 ${info.preservedAs}，保留在手機上這個 App 自己的資料夾裡。`
+        : `原本讀不出來的資料檔沒有刪除，已改名保留在：${info.preservedAs}`,
+    );
   }
   return lines;
 }

@@ -1,5 +1,5 @@
 import { AlertTriangle, RotateCcw, History, RefreshCw } from 'lucide-react';
-import { describeLoadError, describeRestoreFailure, restoreConfirmMessage, LOAD_ERROR_SAFETY_NOTE } from '../../domain/loadError.ts';
+import { describeFileLocation, describeLoadError, describeRestoreFailure, restoreConfirmMessage, LOAD_ERROR_SAFETY_NOTE } from '../../domain/loadError.ts';
 import { formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { LoadErrorInfo } from '../../domain/loadError.ts';
 import type { LoadBusy } from '../../contexts/useAppData.ts';
@@ -109,7 +109,8 @@ const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = 
           <p>錯誤代碼：{loadError?.code || '未知'}</p>
           {formatLocalTime(loadError?.at) && <p>最後一次讀取：{formatLocalTime(loadError.at)}</p>}
           {detail && <p>錯誤訊息：{detail}</p>}
-          {loadError?.dataFile && <p>資料檔位置：{loadError.dataFile}</p>}
+          {/* 手機的存檔層給的是 App 私人資料夾裡的相對路徑：說明它在哪裡（電腦版是完整路徑，照原樣） */}
+          {loadError?.dataFile && <p>資料檔位置：{describeFileLocation(loadError.dataFile)}</p>}
         </div>
       </div>
     </div>

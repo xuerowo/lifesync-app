@@ -15,7 +15,8 @@
 //
 // createPhoneSync() 絕不丟錯：建不起來時回 null（手機照第 0 階段的方式讀檔、存檔），原因記在 getPhoneSyncStartupError()。
 //
-// 另外給設定頁（WP10）用的 phoneCloud：看目前是測試版還是正式版、讀用戶填的設定（不含密碼）、存設定後重新連線並同步、測試連線。
+// 另外給設定頁（WP10，src/components/Settings/PhoneCloudSettings.tsx）用的 phoneCloud：看目前是測試版還是正式版、
+// 讀測試版內建的設定和用戶填的設定（都不含密碼）、存設定後重新連線並同步、測試連線。
 
 import { App } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -199,9 +200,20 @@ export type PhoneCloudSaveResult = { ok: true; outcome: SyncOutcome | null } | P
 /** folderExists：雲端上已經有 /LifeSync/ 資料夾（false＝連得上，只是還沒有任何 LifeSync 的資料） */
 export type PhoneCloudTestResult = { ok: true; folderExists: boolean } | PhoneCloudFailure;
 
+/** 測試版內建的測試用雲端設定，只有網址和帳號（設定頁只顯示、不能改；密碼和主密碼不給） */
+export type PhoneCloudTestConfigResult =
+  | { status: 'ok'; url: string; username: string }
+  /** 建置時沒帶到測試用設定：用 npm run android:apk 重新建置 */
+  | { status: 'missing' }
+  /** 正式版：沒有內建的測試用設定 */
+  | { status: 'notAvailable' }
+  | { status: 'error'; error: string };
+
 export interface PhoneCloud {
   /** 測試版還是正式版、在不在模擬器上（讀不到時 null） */
   info(): Promise<CloudConfigInfo | null>;
+  /** 測試版內建的設定（網址已依模擬器／真機改好），不含密碼 */
+  getTestConfig(): Promise<PhoneCloudTestConfigResult>;
   /** 正式版用戶填的設定（不含密碼） */
   getUserConfig(): Promise<PhoneCloudUserConfigResult>;
   /** 存設定（正式版）→ 控制器丟掉舊的連線（reconfigure）→ 立即同步一次；outcome 是那次同步的結果 */
@@ -282,6 +294,17 @@ export function createPhoneCloud({ cloudConfig, webdav, controller, idleWaitMs =
         return await cloudConfig.getInfo();
       } catch {
         return null;
+      }
+    },
+    async getTestConfig() {
+      try {
+        const { url, username } = await cloudConfig.getTestConfig();
+        return { status: 'ok', url, username };
+      } catch (e) {
+        const code = cloudConfigErrorCode(e);
+        if (code === 'NOT_CONFIGURED') return { status: 'missing' };
+        if (code === 'NOT_AVAILABLE') return { status: 'notAvailable' };
+        return { status: 'error', error: messageOf(e) };
       }
     },
     async getUserConfig() {
