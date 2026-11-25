@@ -19,6 +19,7 @@ import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
 import PhoneCloudSettings, { PhoneSyncFallback } from './PhoneCloudSettings.tsx';
+import PhoneAlarmCard from './PhoneAlarmCard.tsx';
 import { describeCloudError } from '../../shared/errorMessages.ts';
 import {
   evaluateMasterPassword, masterPasswordBlockMessage, isInsecureWebdavUrl, INSECURE_URL_WARNING,
@@ -435,7 +436,7 @@ const SettingsView = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
       {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
-          （手機鬧鐘設定、圖庫和完整備份）也做成一張卡片插在這一層；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
+          （圖庫和完整備份；手機鬧鐘設定已經是 PhoneAlarmCard）也做成一張卡片插在這一層；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
 
       {/* 新同步：電腦版只在沙盒加 --new-sync 時出現；手機上一定有（「雲端同步」，控制器沒建好時顯示原因） */}
       {onPhone ? (
@@ -815,6 +816,9 @@ const SettingsView = () => {
         </div>
       </div>
       )}
+
+      {/* 專注計時的鬧鐘（只有手機）：設定有沒有問題、「重新帶我設定」 */}
+      {onPhone && <PhoneAlarmCard />}
 
       {/* 雲端圖庫備份（手機：階段 5 才做，按鈕停用） */}
       {onPhone && renderGalleryBlock('phone')}
