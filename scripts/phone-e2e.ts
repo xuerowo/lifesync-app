@@ -4,6 +4,8 @@
 //   npm run phone:e2e
 //   npm run phone:e2e -- --skip-build                 不重新建置 APK，用 android/app/build/outputs/apk/dev/debug/app-dev-debug.apk
 //   npm run phone:e2e -- --only S7,S8                 只跑這幾個情境（S1、S2 是準備步驟，一定會跑）
+//   npm run phone:e2e -- --only G1,Z1                 第 5 階段的圖庫（G1～G11）、完整備份 zip（Z1～Z8）情境（第 5 階段計畫 §6，
+//                                                     實作在 scripts/phone-e2e-gallery.ts；要人看的步驟在結果裡標 MANUAL）
 //   npm run phone:e2e -- --serial emulator-5556       指定模擬器（有好幾台時）
 //   npm run phone:e2e -- --serial <序號> --allow-physical   用接上的實體手機（不會清除 App 資料；要先自己清乾淨）
 //   npm run phone:e2e -- --avd <名稱>                 沒有開著的模擬器時要開哪一台（預設 Medium_Phone_API_36.0）
@@ -40,10 +42,13 @@ import { attachToPage } from './cdp.ts';
 import type { CdpSession } from './cdp.ts';
 import { isSandboxDir } from './dev-sandbox.ts';
 import { DEFAULT_PORT as MOCK_PORT, assertInsideTempDir, startMockWebDav } from './mock-webdav.ts';
-import type { MockWebDavServer } from './mock-webdav.ts';
+import type { MockRequestEntry, MockWebDavOptions, MockWebDavServer } from './mock-webdav.ts';
+// 圖庫、zip 情境（循環引用：那個檔只在函式裡用這個檔的東西，這個檔也只在 main 裡用它的）
+import { finalGalleryCheck, galleryScenarios, prepareGallery } from './phone-e2e-gallery.ts';
 import { ADB_TEST_APP_ID, compareSides, defaultAdbPath, formatReport } from './sync-compare.ts';
 import type { AdbRunner, CompareReport, CompareSide } from './sync-compare.ts';
 import { peekHeader } from '../src/sync/cloudFile.ts';
+import { SANDBOX_ZIP_DIALOG_ENV } from '../electron/sandboxZipDialogs.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -57,8 +62,12 @@ export const DEFAULT_AVD = 'Medium_Phone_API_36.0';
 export const APK_REL = path.join('android', 'app', 'build', 'outputs', 'apk', 'dev', 'debug', 'app-dev-debug.apk');
 /** cap sync 會改寫、建置完要改回去的檔（相對專案資料夾，B13） */
 export const GENERATED_GRADLE_FILES = [path.join('android', 'capacitor.settings.gradle'), path.join('android', 'app', 'capacitor.build.gradle')];
-export const SCENARIO_IDS = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15', 'S16'] as const;
+/** 第 5 階段的圖庫（G）、完整備份 zip（Z）情境（第 5 階段計畫 §6；實作在 phone-e2e-gallery.ts） */
+export const GALLERY_SCENARIO_IDS = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6', 'Z7', 'Z8'] as const;
+export type GalleryScenarioId = (typeof GALLERY_SCENARIO_IDS)[number];
+export const SCENARIO_IDS = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15', 'S16', ...GALLERY_SCENARIO_IDS] as const;
 export type ScenarioId = (typeof SCENARIO_IDS)[number];
+export const isGalleryScenario = (id: ScenarioId): id is GalleryScenarioId => (GALLERY_SCENARIO_IDS as readonly string[]).includes(id);
 /** 準備步驟：之後的情境都要它們（--only 時照樣跑） */
 export const SETUP_SCENARIOS: readonly ScenarioId[] = ['S1', 'S2'];
 /** S7：假雲端停掉後，幾秒內要知道連不上（WebDav 外掛的連線逾時 15 秒 + 1 秒給 CDP 來回） */
@@ -107,7 +116,7 @@ export function parseE2eArgs(argv: string[]): E2eOptions {
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
       const bad = ids.filter((id) => !(SCENARIO_IDS as readonly string[]).includes(id));
-      if (bad.length || ids.length === 0) throw new E2eArgsError(`--only 只能填 S1～S16（用逗號分開）：${bad.join(', ') || '(空的)'}`);
+      if (bad.length || ids.length === 0) throw new E2eArgsError(`--only 只能填 S1～S16、G1～G11、Z1～Z8（用逗號分開）：${bad.join(', ') || '(空的)'}`);
       options.only = new Set(ids as ScenarioId[]);
     } else if (arg === '--wait-port') {
       const v = value();
@@ -331,18 +340,20 @@ export class Cleanup {
 
 // ── 小工具 ──────────────────────────────────────────────────────────────────
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const J = (v: unknown) => JSON.stringify(v);
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const J = (v: unknown) => JSON.stringify(v);
+export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-class CheckFailed extends Error {}
-class Skip extends Error {}
+export class CheckFailed extends Error {}
+export class Skip extends Error {}
+/** 整個情境都要人來做（自動化做不到）：結果標 MANUAL，訊息寫要人看什麼 */
+export class Manual extends Error {}
 
-function check(condition: unknown, message: string): asserts condition {
+export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new CheckFailed(message);
 }
 
-async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined | false>, { timeoutMs = 30_000, intervalMs = 500 } = {}): Promise<T> {
+export async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined | false>, { timeoutMs = 30_000, intervalMs = 500 } = {}): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let lastError = '';
   for (;;) {
@@ -363,13 +374,13 @@ export function stamp(d = new Date()) {
 }
 
 /** Windows 上結束整個程序樹（dev-sandbox 底下還有 electron.exe） */
-function killTree(child: ChildProcess) {
+export function killTree(child: ChildProcess) {
   if (child.exitCode !== null || child.pid === undefined) return;
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
   else child.kill('SIGTERM');
 }
 
-function waitExit(child: ChildProcess, ms: number): Promise<void> {
+export function waitExit(child: ChildProcess, ms: number): Promise<void> {
   if (child.exitCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     const t = setTimeout(resolve, ms);
@@ -511,10 +522,10 @@ export class TestApp {
 
 // ── 畫面（CDP）──────────────────────────────────────────────────────────────
 
-const HOOK = 'window.__lifesyncSyncDebug';
+export const HOOK = 'window.__lifesyncSyncDebug';
 
 /** 同步結果的重點（經過 CDP 傳回來） */
-interface OutcomeLite {
+export interface OutcomeLite {
   status: string;
   reason: string | null;
   started: string | null;
@@ -525,7 +536,7 @@ interface OutcomeLite {
   notices: string[];
 }
 
-interface StatusLite {
+export interface StatusLite {
   mode: string;
   unavailableReason: string | null;
   syncing: boolean;
@@ -541,7 +552,7 @@ interface StatusLite {
 /** 在頁面裡把 SyncOutcome 縮成重點的 JS（字串，放進 evaluate） */
 const OUTCOME_LITE_JS = `(o) => o && ({ status: o.status, reason: o.reason ?? null, started: o.started ?? null, step: o.step ?? null, code: o.code ?? null, changed: typeof o.changed === 'boolean' ? o.changed : null, rotated: !!o.rotated, notices: (o.notices || []).map((n) => n.kind) })`;
 
-class Page {
+export class Page {
   readonly name: string;
   session: CdpSession;
   constructor(name: string, session: CdpSession) {
@@ -629,18 +640,25 @@ const completeDaily = (taskId: string, recordId: string, title: string) =>
 
 // ── 情境的執行環境 ──────────────────────────────────────────────────────────
 
-interface MockRequest {
+export interface MockRequest {
   at: number;
   method: string;
   url: string;
   status: string;
 }
 
-interface ScenarioResult {
+export interface DavRequest extends MockRequestEntry {
+  at: number;
+}
+
+export interface ScenarioResult {
   id: ScenarioId;
   title: string;
-  status: 'pass' | 'fail' | 'skip';
+  /** manual：整個情境要人來做（自動化做不到） */
+  status: 'pass' | 'fail' | 'skip' | 'manual';
   evidence: string[];
+  /** 自動化做不到、要人看的步驟（PASS 的情境也可能有） */
+  manual: string[];
   error?: string;
   ms: number;
 }
@@ -662,9 +680,28 @@ const TITLES: Record<ScenarioId, string> = {
   S14: '安全區域（每個視窗）＋截圖（含深色模式）',
   S15: '正式版 debug 的雲端設定表單',
   S16: '外部連結用 Chrome 開',
+  G1: '手機加圖片（importFromCache＋一次真的相片挑選器）→ 內容雜湊名、雲端 .e2ee 大小 n+44、電腦顯示、SHA 相同',
+  G2: '電腦掃資料夾（新同步）→ 內容雜湊名 → 上傳；手機要顯示時才下載、naturalWidth > 0',
+  G3: '兩邊加同名、內容不同的圖 → 兩個雜湊名，兩邊都顯示兩張',
+  G4: 'PUT 傳到一半斷線（一般／--no-copy-move）→ 沒有正式檔；下一輪補完、暫存檔清掉',
+  G5: '假雲端停掉 → 手機顯示「連上網路後會自動下載」；開回來 → 圖片出現',
+  G6: '下載全部：行動數據（關 Wi-Fi、Wi-Fi 設成計量）拒絕；Wi-Fi 有進度；中途強制停止後接著下載',
+  G7: '假雲端的請求紀錄：沒有蓋掉或刪掉正式檔、沒有寫根目錄的 /gallery/',
+  G8: '舊圖庫複製（舊版沙盒「上傳圖庫」→ copyLegacyGallery）：COPY、備援做法、主密碼不同、重跑不重複、根目錄一個位元組都沒變',
+  G9: '資料裡是 C:\\ 的路徑 → 手機顯示「這張圖片只在電腦上」',
+  G10: '怪檔名（中文、空白、#、%、~、Cat.JPG 和 cat.jpg）兩邊都對',
+  G11: '大小上限：40 MB 手機下載得了；60 MB → TOO_LARGE、App 沒當掉；手機挑選 40 MB 拒絕',
+  Z1: '電腦（新同步）匯出 zip → adb push → 手機還原（系統檔案挑選器）→ sync-compare＋圖庫相同',
+  Z2: '手機匯出 zip → adb pull → 電腦還原 → 相同',
+  Z3: '假雲端停掉時兩邊還原 → RESTORE_NEEDS_SYNC，什麼都沒變',
+  Z4: '以前的資料夾備份：電腦新同步打開保留既有＋衝突訊息；沒打開照舊蓋掉',
+  Z5: '匯出到一半取消 → 寫到一半的 zip 刪掉',
+  Z6: '截斷、改過的 zip → 拒絕，什麼都沒變',
+  Z7: 'Windows 壓縮的資料夾備份（檔案總管、Compress-Archive）→ 手機還原得了',
+  Z8: '手機匯出時有圖片手機沒有 → D18 的詢問',
 };
 
-interface Ctx {
+export interface Ctx {
   workDir: string;
   log: (line: string) => void;
   adb: Adb;
@@ -677,6 +714,8 @@ interface Ctx {
   mock: MockWebDavServer | null;
   mockRoot: string;
   requests: MockRequest[];
+  /** 假雲端每個請求的結構化紀錄（G7 檢查有沒有蓋掉、刪掉不該動的檔） */
+  davLog: DavRequest[];
   masterPassword: string | null;
   cleanup: Cleanup;
   /** 手機上一次自動同步（load、focus、idle）的時間，給 10 秒間隔判斷 */
@@ -686,9 +725,13 @@ interface Ctx {
 
 // ── 假雲端 ──
 
-async function startMock(ctx: Pick<Ctx, 'requests' | 'log'>, root: string): Promise<MockWebDavServer> {
+/** 假雲端的選項（G4 的 --no-copy-move、故障注入）；不給 = 一般的假雲端 */
+export type MockOptions = Pick<MockWebDavOptions, 'allowCopyMove' | 'faults'>;
+
+export async function startMock(ctx: Pick<Ctx, 'requests' | 'davLog' | 'log'>, root: string, options: MockOptions = {}): Promise<MockWebDavServer> {
   await assertMockPortFree();
   return startMockWebDav({
+    ...options,
     root: assertSafeWorkDir(root),
     port: MOCK_PORT,
     log: (line) => {
@@ -696,13 +739,22 @@ async function startMock(ctx: Pick<Ctx, 'requests' | 'log'>, root: string): Prom
       if (m) ctx.requests.push({ at: Date.now(), method: m[1], url: m[2], status: m[3] });
       ctx.log(`[mock] ${line}`);
     },
+    onRequest: (entry) => ctx.davLog.push({ ...entry, at: Date.now() }),
   });
 }
 
-const writesSince = (ctx: Ctx, since: number) => ctx.requests.filter((r) => r.at >= since && ['MKCOL', 'PUT', 'DELETE', 'COPY', 'MOVE'].includes(r.method));
+/** 換一個假雲端（同一個資料夾，選項不同）；關掉舊的再開新的 */
+export async function restartMock(ctx: Ctx, options: MockOptions = {}): Promise<MockWebDavServer> {
+  if (ctx.mock) await ctx.mock.close();
+  ctx.mock = null;
+  ctx.mock = await startMock(ctx, ctx.mockRoot, options);
+  return ctx.mock;
+}
+
+export const writesSince = (ctx: Ctx, since: number) => ctx.requests.filter((r) => r.at >= since && ['MKCOL', 'PUT', 'DELETE', 'COPY', 'MOVE'].includes(r.method));
 
 /** 雲端上某台的 .lsync 檔頭的 saveNo（沒有檔時 null） */
-function cloudSaveNo(ctx: Ctx, deviceId: string): number | null {
+export function cloudSaveNo(ctx: Ctx, deviceId: string): number | null {
   if (!ctx.mock) return null;
   const file = path.join(ctx.mock.davDir, 'LifeSync', 'sync', `${deviceId}.lsync`);
   if (!fs.existsSync(file)) return null;
@@ -715,7 +767,7 @@ function cloudSaveNo(ctx: Ctx, deviceId: string): number | null {
 
 // ── 手機 ──
 
-async function attachPhone(ctx: Pick<Ctx, 'app' | 'adb' | 'phonePort' | 'log'>): Promise<Page> {
+export async function attachPhone(ctx: Pick<Ctx, 'app' | 'adb' | 'phonePort' | 'log'>): Promise<Page> {
   const pid = await waitFor('App 的程序', () => ctx.app.pid(), { timeoutMs: 30_000 });
   const socket = `webview_devtools_remote_${pid}`;
   await waitFor('WebView 的除錯通道', async () => (await ctx.adb.shell('cat /proc/net/unix', { allowFail: true })).includes(socket), { timeoutMs: 30_000 });
@@ -728,7 +780,7 @@ async function attachPhone(ctx: Pick<Ctx, 'app' | 'adb' | 'phonePort' | 'log'>):
 }
 
 /** 重新啟動 App（force-stop 後）並重新接上 CDP */
-async function relaunchPhone(ctx: Ctx, { stop = true } = {}) {
+export async function relaunchPhone(ctx: Ctx, { stop = true } = {}) {
   await ctx.phone.session.close().catch(() => {});
   if (stop) await ctx.app.forceStop();
   await ctx.app.launch();
@@ -737,7 +789,7 @@ async function relaunchPhone(ctx: Ctx, { stop = true } = {}) {
 }
 
 /** 手機的 CDP 斷了（App 進背景再回來不會斷，被關掉才會）就重新接上；App 沒在跑時先打開 */
-async function ensurePhone(ctx: Ctx) {
+export async function ensurePhone(ctx: Ctx) {
   if (!ctx.phone.session.closed) return;
   if ((await ctx.app.pid()) === null) {
     await ctx.app.launch();
@@ -754,29 +806,42 @@ async function recover(ctx: Ctx) {
 
 // ── 電腦沙盒 ──
 
-interface Sandbox {
+export interface Sandbox {
   dir: string;
   page: Page;
   child: ChildProcess;
   stop: () => Promise<void>;
 }
 
-function newSandboxDir(): string {
+export function newSandboxDir(): string {
   const res = spawnSync(process.execPath, [path.join(PROJECT_ROOT, 'scripts', 'dev-sandbox.ts'), '--no-launch'], { cwd: PROJECT_ROOT, encoding: 'utf-8' });
   const dir = res.stdout.trim().split(/\r?\n/).pop() ?? '';
   if (res.status !== 0 || !isSandboxDir(dir)) throw new Error(`建不起沙盒資料夾：${res.stderr.trim().slice(0, 300)}`);
   return assertSafeWorkDir(dir);
 }
 
-async function startSandbox(ctx: Pick<Ctx, 'workDir' | 'log' | 'cleanup'>, dir: string, label: string): Promise<Sandbox> {
+/** 沙盒裡給 zip 存檔／開檔對話框用的資料夾（electron/sandboxZipDialogs.ts；只有新同步的沙盒才有作用） */
+export const zipDialogDirOf = (sandboxDir: string) => path.join(sandboxDir, 'zip-dialog');
+
+/**
+ * 開沙盒。newSync false：舊版（沒有 --new-sync，沒有除錯掛鉤，只等 window.electronAPI）。
+ * 新同步的沙盒一律設 LIFESYNC_SANDBOX_ZIP_DIALOG_DIR（zip 的對話框改照 zip-dialog\next-dialog.json 回答，第 5 階段的 Z 情境用）
+ */
+export async function startSandbox(ctx: Pick<Ctx, 'workDir' | 'log' | 'cleanup'>, dir: string, label: string, { newSync = true } = {}): Promise<Sandbox> {
   assertSafeWorkDir(dir);
   if (!isSandboxDir(dir)) throw new Error(`不是 dev-sandbox.ts 建的沙盒：${dir}`);
   const port = await freePort();
   const logFile = path.join(ctx.workDir, `sandbox-${label}.log`);
   const out = fs.openSync(logFile, 'a');
-  const args = [path.join(PROJECT_ROOT, 'scripts', 'dev-sandbox.ts'), '--reuse', dir, '--built', '--new-sync', '--debug-port', String(port)];
+  const args = [path.join(PROJECT_ROOT, 'scripts', 'dev-sandbox.ts'), '--reuse', dir, '--built', ...(newSync ? ['--new-sync'] : []), '--debug-port', String(port)];
+  const env = { ...process.env };
+  delete env[SANDBOX_ZIP_DIALOG_ENV];
+  if (newSync) {
+    fs.mkdirSync(zipDialogDirOf(dir), { recursive: true });
+    env[SANDBOX_ZIP_DIALOG_ENV] = zipDialogDirOf(dir);
+  }
   ctx.log(`[e2e] 沙盒 ${label}：node ${args.slice(1).join(' ')}（紀錄：${logFile}）`);
-  const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, stdio: ['ignore', out, out], windowsHide: true });
+  const child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, stdio: ['ignore', out, out], windowsHide: true, env });
   fs.closeSync(out);
   let stopped = false;
   const stop = async () => {
@@ -790,13 +855,14 @@ async function startSandbox(ctx: Pick<Ctx, 'workDir' | 'log' | 'cleanup'>, dir: 
   // 第一次可能要先 vite build（電腦版），等久一點
   const { session } = await attachToPage(port, { timeoutMs: 240_000, match: (t) => t.type === 'page' && t.url.startsWith('file:') });
   const page = new Page(`desktop-${label}`, session);
-  await waitFor(`沙盒 ${label} 的除錯掛鉤`, () => page.hookReady(), { timeoutMs: 60_000 });
+  if (newSync) await waitFor(`沙盒 ${label} 的除錯掛鉤`, () => page.hookReady(), { timeoutMs: 60_000 });
+  else await waitFor(`沙盒 ${label} 的 window.electronAPI`, () => page.eval<boolean>(`typeof window.electronAPI === 'object'`), { timeoutMs: 60_000 });
   return { dir, page, child, stop };
 }
 
 // ── 比較 ──
 
-function adbRunnerFor(ctx: Pick<Ctx, 'adb'>): AdbRunner {
+export function adbRunnerFor(ctx: Pick<Ctx, 'adb'>): AdbRunner {
   return (args) => {
     // sync-compare 給的參數已經含 -s <序號>
     const res = spawnSync(ctx.adb.exe, args, { maxBuffer: 64 * 1024 * 1024 });
@@ -805,13 +871,13 @@ function adbRunnerFor(ctx: Pick<Ctx, 'adb'>): AdbRunner {
   };
 }
 
-async function compareWithPhone(ctx: Ctx, sandboxDir: string, expectTickets: number | null = null): Promise<CompareReport> {
+export async function compareWithPhone(ctx: Ctx, sandboxDir: string, expectTickets: number | null = null): Promise<CompareReport> {
   const phoneSide: CompareSide = { kind: 'adb', appId: TEST_APP_ID, serial: ctx.device.serial };
   return compareSides({ kind: 'sandbox', dir: sandboxDir }, phoneSide, { cloudDavDir: ctx.mock?.davDir ?? null, masterPassword: ctx.masterPassword, expectTickets }, adbRunnerFor(ctx));
 }
 
 /** 兩邊輪流同步到 sync-compare 說一模一樣（最多 rounds 輪）；回傳最後的報告 */
-async function syncUntilIdentical(ctx: Ctx, desktop: Page, sandboxDir: string, rounds = 4, expectTickets: number | null = null): Promise<CompareReport> {
+export async function syncUntilIdentical(ctx: Ctx, desktop: Page, sandboxDir: string, rounds = 4, expectTickets: number | null = null): Promise<CompareReport> {
   let report: CompareReport | null = null;
   for (let i = 0; i < rounds; i++) {
     await desktop.syncNow();
@@ -826,14 +892,15 @@ async function syncUntilIdentical(ctx: Ctx, desktop: Page, sandboxDir: string, r
 
 // ── 情境 ────────────────────────────────────────────────────────────────────
 
-type ScenarioFn = (ctx: Ctx, ev: string[]) => Promise<void>;
+/** ev：證據（每一行一件事）；manual：自動化做不到、要人看的步驟 */
+export type ScenarioFn = (ctx: Ctx, ev: string[], manual: string[]) => Promise<void>;
 
-const desktopOf = (ctx: Ctx): Page => {
+export const desktopOf = (ctx: Ctx): Page => {
   if (!ctx.desktop || !ctx.sandboxDir) throw new Skip('電腦沙盒沒有開（S2 沒有成功）');
   return ctx.desktop;
 };
 
-const scenarios: Record<ScenarioId, ScenarioFn> = {
+const scenarios: Record<Exclude<ScenarioId, GalleryScenarioId>, ScenarioFn> = {
   async S1(ctx, ev) {
     // 開 App 時就會同步一次（trigger 'load'）；再按一次「立即同步」
     const first = await waitFor('手機第一次同步的結果', async () => (await ctx.phone.status()).lastOutcome, { timeoutMs: 30_000 });
@@ -1364,7 +1431,7 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
 
 // ── 主程式 ──────────────────────────────────────────────────────────────────
 
-const HELP = `用法：npm run phone:e2e -- [--skip-build] [--only S7,S8] [--serial <序號> [--allow-physical]] [--avd <模擬器名稱>] [--wait-port <秒>]`;
+const HELP = `用法：npm run phone:e2e -- [--skip-build] [--only S7,S8,G1,Z1] [--serial <序號> [--allow-physical]] [--avd <模擬器名稱>] [--wait-port <秒>]`;
 
 export async function findOrStartEmulator(
   adb: Adb,
@@ -1430,15 +1497,17 @@ function readMasterPassword(): string | null {
 }
 
 function printTable(results: ScenarioResult[]) {
-  const mark = { pass: 'PASS', fail: 'FAIL', skip: 'SKIP' } as const;
+  const mark = { pass: 'PASS', fail: 'FAIL', skip: 'SKIP', manual: 'MANUAL' } as const;
   console.log('\n情境結果：');
   for (const r of results) {
-    console.log(`${mark[r.status]}  ${r.id.padEnd(3)} ${r.title}（${(r.ms / 1000).toFixed(1)} 秒）`);
+    console.log(`${mark[r.status].padEnd(6)} ${r.id.padEnd(3)} ${r.title}（${(r.ms / 1000).toFixed(1)} 秒）`);
     for (const e of r.evidence) console.log(`        - ${e}`);
+    for (const m of r.manual) console.log(`        MANUAL（要人看）：${m}`);
     if (r.error) console.log(`        ! ${r.error}`);
   }
   const count = (s: ScenarioResult['status']) => results.filter((r) => r.status === s).length;
-  console.log(`\n通過 ${count('pass')}、失敗 ${count('fail')}、略過 ${count('skip')}`);
+  const withManual = results.filter((r) => r.status !== 'manual' && r.manual.length > 0).length;
+  console.log(`\n通過 ${count('pass')}、失敗 ${count('fail')}、略過 ${count('skip')}、整個要人做 ${count('manual')}；另有 ${withManual} 個情境有一部分要人看`);
 }
 
 async function main() {
@@ -1493,7 +1562,8 @@ async function main() {
 
     const requests: MockRequest[] = [];
     const mockRoot = assertSafeWorkDir(fs.mkdtempSync(path.join(os.tmpdir(), `lifesync-mock-webdav-e2e-${stamp()}-`)));
-    const mockCtx = { requests, log };
+    const davLog: DavRequest[] = [];
+    const mockCtx = { requests, davLog, log };
     let mock: MockWebDavServer | null = await startMock(mockCtx, mockRoot);
     log(`[e2e] 假雲端：${mock.url}（${mock.davDir}）`);
     // 結束時關掉「當時」的假雲端（情境裡會換）
@@ -1535,6 +1605,7 @@ async function main() {
       mock,
       mockRoot,
       requests,
+      davLog,
       masterPassword: readMasterPassword(),
       cleanup,
       lastPhoneAutoSync: Date.now(),
@@ -1547,17 +1618,22 @@ async function main() {
       await ctx.desktop?.session.close().catch(() => {});
     });
 
-    for (const id of scenariosToRun(options.only)) {
+    const toRun = scenariosToRun(options.only);
+    // 圖庫、zip 情境要的東西（測試圖片等）：有要跑才準備
+    if (toRun.some(isGalleryScenario)) await prepareGallery(ctx);
+    for (const id of toRun) {
       if (interrupted) break;
       const ev: string[] = [];
+      const manual: string[] = [];
       const t0 = Date.now();
       log(`\n[e2e] ── ${id} ${TITLES[id]}`);
       try {
-        await scenarios[id](ctx, ev);
-        results.push({ id, title: TITLES[id], status: 'pass', evidence: ev, ms: Date.now() - t0 });
+        await (isGalleryScenario(id) ? galleryScenarios[id] : scenarios[id])(ctx, ev, manual);
+        results.push({ id, title: TITLES[id], status: 'pass', evidence: ev, manual, ms: Date.now() - t0 });
       } catch (e) {
-        const status = e instanceof Skip ? 'skip' : 'fail';
-        results.push({ id, title: TITLES[id], status, evidence: ev, error: messageOf(e), ms: Date.now() - t0 });
+        const status = e instanceof Skip ? 'skip' : e instanceof Manual ? 'manual' : 'fail';
+        if (e instanceof Manual) manual.push(messageOf(e));
+        results.push({ id, title: TITLES[id], status, evidence: ev, manual, error: status === 'manual' ? undefined : messageOf(e), ms: Date.now() - t0 });
         log(`[e2e] ${id} ${status}：${messageOf(e)}`);
         if (status === 'fail' && SETUP_SCENARIOS.includes(id)) {
           log('[e2e] 準備步驟失敗，後面的情境不跑');
@@ -1571,7 +1647,10 @@ async function main() {
         }
       }
       for (const e of ev) log(`[e2e]   ${e}`);
+      for (const m of manual) log(`[e2e]   MANUAL：${m}`);
     }
+    // G7 看的是整次的請求紀錄：所有情境跑完再看一次（後面的 Z 情境也會碰雲端）
+    if (!interrupted) await finalGalleryCheck(ctx, results);
     exitCode = results.some((r) => r.status === 'fail') ? 1 : 0;
   } catch (e) {
     log(`[e2e] 中止：${messageOf(e)}`);
