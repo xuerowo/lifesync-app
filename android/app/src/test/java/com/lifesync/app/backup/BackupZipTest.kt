@@ -291,6 +291,20 @@ class BackupZipTest {
         }
     }
 
+    @Test
+    fun exportCancelledWhileHashingAnImageStaysCancelled() {
+        // 第一遍（算 CRC、SHA-256）讀圖片讀到一半取消：要回 CANCELLED，不是 FILE_ERROR「讀不到圖片」
+        // （模擬器上真的按取消時遇到過）
+        val dir = gallery("a.png" to randomBytes(200_000, 3))
+        val cancel = Cancellation()
+        try {
+            BackupZip.export(ByteArrayOutputStream(), dataJson, dir, createdAt, 0, cancel, { p -> if (p.bytesDone == 0L) cancel.cancel() }, utc)
+            fail("expected CANCELLED")
+        } catch (e: BackupZipException) {
+            assertEquals(e.message, BackupErrorCode.CANCELLED, e.code)
+        }
+    }
+
     // ---------------------------------------------------------------------------
     // 讀取、解圖庫
     // ---------------------------------------------------------------------------
