@@ -32,6 +32,7 @@ import {
   ENABLE_RUNNING_FLUSH,
   ENABLE_RUNNING_SET,
   ENABLE_RUNNING_SNAPSHOT,
+  ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
   ENABLE_STEP_TEXT,
   ENABLE_UPLOAD_DONE,
   enableConfigMissingText,
@@ -269,8 +270,13 @@ const NewSyncActivationCard = ({
     void run(ENABLE_RUNNING_SNAPSHOT, async () => {
       setEnableMessage({ tone: 'info', text: ENABLE_RUNNING_SNAPSHOT });
       const snapshot = await snapshotBeforeOverwrite(api, { reason: SNAPSHOT_REASONS.enableNewSync, data });
-      if (!snapshot.ok || snapshot.skipped) {
-        setEnableMessage({ tone: 'error', text: enableSnapshotFailedText(snapshot.ok ? ENABLE_NOT_AVAILABLE_TEXT : snapshotFailureReason(snapshot)) });
+      if (!snapshot.ok) {
+        setEnableMessage({ tone: 'error', text: enableSnapshotFailedText(snapshotFailureReason(snapshot)) });
+        return;
+      }
+      // 略過（skipped）＝主程序沒有拍快照的功能（electronAPI 裡沒有 snapshotData）：沒有備份就不啟用
+      if (snapshot.skipped) {
+        setEnableMessage({ tone: 'error', text: ENABLE_SNAPSHOT_UNAVAILABLE_TEXT });
         return;
       }
       setEnableMessage({ tone: 'info', text: ENABLE_RUNNING_FLUSH });

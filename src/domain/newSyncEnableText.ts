@@ -212,6 +212,13 @@ export const ENABLE_RUNNING_FLUSH = '正在存檔……';
 export const ENABLE_RUNNING_SET = '正在打開新同步……';
 export const enableSnapshotFailedText = (reason: string): string =>
   `沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n原因：${reason}`;
+/**
+ * 拍快照被略過（snapshotBeforeOverwrite 回 skipped）：畫面拿不到主程序「備份目前資料」的功能
+ * （electronAPI 裡沒有 snapshotData，例如程式檔案新舊混在一起）。沒有備份就不啟用
+ */
+export const ENABLE_SNAPSHOT_UNAVAILABLE_TEXT =
+  '沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n' +
+  '原因：這個 LifeSync 程式裡找不到「備份目前資料」的功能，可能是安裝不完整。請重新安裝 LifeSync 之後再試；一直這樣的話，請回報給開發者。';
 export const ENABLE_FLUSH_FAILED_TEXT =
   '目前的修改沒有存好，所以這次沒有啟用（新同步還是關著）。請等畫面上方的存檔錯誤提示消失之後，再按一次「啟用新同步」。';
 export const enableSetFailedText = (code: string, error: string): string =>

@@ -38,7 +38,9 @@ import {
   ENABLE_MASTER_NO_BACKUP,
   ENABLE_MASTER_OK,
   ENABLE_MASTER_WRONG,
+  ENABLE_NOT_AVAILABLE_TEXT,
   ENABLE_RELAUNCHING_TEXT,
+  ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
   ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
   enableStepStateText,
@@ -403,6 +405,21 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     expect(g.calls).toEqual(['snapshot:before-enable-new-sync', 'flush']);
     expect(textOf(stepItem(n.container, '⑥'))).toContain(ENABLE_FLUSH_FAILED_TEXT);
     n.unmount();
+  });
+
+  it('拍快照被略過（主程序沒有 snapshotData）：說明真正的原因（不是「只有電腦版才能啟用」），不存檔、不寫開關', async () => {
+    const f = fakeEnable();
+    delete f.api.snapshotData;
+    const m = mountCard(f);
+    await passUntil(m, '④');
+    f.calls.length = 0;
+    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    expect(f.calls).toEqual([]);
+    const text = textOf(stepItem(m.container, '⑥'));
+    expect(text).toContain(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT);
+    expect(text).not.toContain(ENABLE_NOT_AVAILABLE_TEXT);
+    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（新同步還是關著，什麼都沒有改）');
+    m.unmount();
   });
 
   it('雲端上已經有新同步的資料、這台沒開過：④ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
