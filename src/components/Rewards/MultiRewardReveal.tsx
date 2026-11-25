@@ -38,7 +38,8 @@ const MultiRewardReveal = ({ results, onClaimAll, onCancel, setLightboxImage }: 
 
   return (
     <div className="fixed inset-0 z-[300] flex flex-col items-center bg-sky-950/95 backdrop-blur-3xl safe-p-4 sm:safe-p-6 overflow-y-auto custom-scrollbar">
-      <div className="w-full max-w-6xl mx-auto flex flex-col items-center min-h-full justify-center py-8 sm:py-12 gap-8 sm:gap-12">
+      {/* shrink-0：內容比畫面高時（手機的 5 排卡片）往下長、可以捲動；不加的話會被壓成一個螢幕高、上下置中，最上面的標題和第一排卡片跑到畫面外、捲不到 */}
+      <div className="w-full max-w-6xl mx-auto flex flex-col items-center min-h-full shrink-0 justify-center py-8 sm:py-12 gap-8 sm:gap-12">
         <div className="text-center space-y-3 sm:space-y-4 flex-shrink-0">
           <motion.div
             initial={{ scale: 0.5, opacity: 0 }}
