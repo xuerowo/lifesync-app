@@ -17,7 +17,7 @@ import { getDesktopSync } from '../platform/desktopSync.ts';
 import { getGallerySync } from '../platform/gallerySyncInstance.ts';
 import { oldBackupWholeRestoreConfirm } from '../domain/newSyncText.ts';
 import { detectPlatform } from '../platform/detect.ts';
-import { cloudTransportChanged } from '../platform/newSyncActivation.ts';
+import { cloudTargetChanged, cloudTransportChanged } from '../platform/newSyncActivation.ts';
 import type { DesktopLoadResult, DesktopSync, DesktopSyncStatus } from '../platform/desktopSync.ts';
 import type { AppLoadResult } from '../platform/appData.ts';
 import type { LoadErrorInfo } from '../domain/loadError.ts';
@@ -321,6 +321,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   // 第 6 階段 S5：電腦版用自己的雲端設定開著新同步時（configSource 'user'），網址、使用者名稱、應用程式密碼改了就重建連線
   // （下一次同步用新的設定）。主密碼不算：新同步開著時不能改（控制器一直用第一次用上的那個）。
+  // 網址或使用者名稱改了（可能換了一個雲端）還要重新檢查雲端（F6：清掉 activation.probe）。
   // 'test'（沙盒的測試設定）和手機都不經過這裡（手機的設定頁存檔後自己呼叫 reconfigure）
   const userCloudSync = newSync?.configSource === 'user' ? newSync : null;
   const lastCloudConfigRef = useRef<LifeSyncData['cloudConfig'] | null>(null);
@@ -328,8 +329,23 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     if (!userCloudSync || isLoading) return;
     const prev = lastCloudConfigRef.current;
     lastCloudConfigRef.current = data.cloudConfig;
-    if (prev && cloudTransportChanged(prev, data.cloudConfig)) userCloudSync.reconfigure();
+    if (prev && cloudTransportChanged(prev, data.cloudConfig)) userCloudSync.reconfigure({ resetProbe: cloudTargetChanged(prev, data.cloudConfig) });
   }, [data.cloudConfig, userCloudSync, isLoading]);
+
+  // 第 6 階段 F7：改新同步開關（會重新啟動 App）之前，把還在等的存檔馬上存完。
+  // 回傳有沒有存好（失敗時不可以改開關：主程序不會替畫面存檔，關窗時的同步存檔只是保險）
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    pendingSaveRef.current.cancel();
+    if (!canSaveRef.current) return false;
+    const inFlight = inFlightSaveRef.current;
+    if (inFlight) await inFlight.done;
+    // 新同步開著時，畫面上的資料以控制器的為準（和 flushPending 一樣）
+    const sync = syncRef.current;
+    const latest = sync ? sync.currentData() : latestDataRef.current;
+    if (!latest) return false;
+    if (latest !== savedDataRef.current || saveFailedRef.current) await saveDataNow(latest);
+    return !saveFailedRef.current;
+  }, [saveDataNow]);
 
   // 手機（Capacitor）退到背景時，把還在等的存檔馬上存完：之後 App 隨時可能被滑掉或被系統關掉。
   // 電腦版關窗時由下面的 beforeunload 同步存檔處理；電腦版和瀏覽器模式這裡什麼都不做。
@@ -628,6 +644,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     setSyncProgress,
     newSync,
     newSyncStatus,
+    flushPendingSave,
     syncClampOptions,
     loadWarning,
     dismissLoadWarning: () => setLoadWarning(null),

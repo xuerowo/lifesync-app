@@ -40,7 +40,9 @@ import {
   cloudTransportChanged,
   createActivationSavepoint,
   createMemoryActivationStore,
+  PROBE_RESET_DETAIL,
   isProbeBlock,
+  isProbeReset,
   nextActivationStep,
   runGalleryProbe,
   runLegacyGalleryCopy,
@@ -446,6 +448,66 @@ describe("configSource 'user'：雲端設定來自畫面資料", () => {
     dev.sync.reconfigure();
     expectSynced(await dev.sync.syncNow());
     expect((await dev.sync.getCloudAccess())?.masterPassword).toBe(MASTER);
+  }, T);
+});
+
+describe('reconfigure({ resetProbe })：網址或帳號改了要重新檢查雲端（F6、WP7）', () => {
+  it('檢查過之後改網址：記成「設定改了」（只寫一次），下一次同步先放探測檔、通過才同步；只改應用程式密碼不重新檢查', async () => {
+    const s = await startServer();
+    const store = createMemoryActivationStore();
+    const dev = userDevice(fakeDesktop(withCloud(smallData(11), userCloudConfig(s))), store);
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    expect(store.current.probe?.ok).toBe(true);
+
+    // 只改應用程式密碼（同一個雲端）：不重新檢查
+    s.entries.length = 0;
+    dev.sync.reconfigure({ resetProbe: false });
+    expectSynced(await dev.sync.syncNow());
+    expect(probePuts(s.entries)).toEqual([]);
+
+    // 改網址（同一台假雲端、網址多一個斜線）：打字時每個字都呼叫一次，紀錄只寫一次
+    const before = store.patches.length;
+    dev.sync.apply((d) => ({ ...d, cloudConfig: { ...d.cloudConfig, url: `${s.server.url}/` } }));
+    dev.sync.reconfigure({ resetProbe: true });
+    dev.sync.reconfigure({ resetProbe: true });
+    dev.sync.reconfigure({ resetProbe: true });
+    await settle();
+    expect(store.patches.slice(before)).toEqual([{ probe: expect.objectContaining({ ok: false, detail: PROBE_RESET_DETAIL }) }]);
+    expect(isProbeReset(store.current.probe)).toBe(true);
+    expect(nextActivationStep(store.current)).toBe('probe');
+
+    s.entries.length = 0;
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    const firstProbe = s.entries.findIndex((e) => e.method === 'PUT' && e.path.endsWith('.probe'));
+    expect(firstProbe).toBeGreaterThanOrEqual(0);
+    for (const put of dataPuts(s.entries)) expect(s.entries.indexOf(put)).toBeGreaterThan(firstProbe);
+    expect(store.current.probe).toMatchObject({ ok: true, detail: 'ok' });
+    expect(dev.sync.getStatus().activation?.probe?.ok).toBe(true);
+
+    // 通過之後不再檢查
+    s.entries.length = 0;
+    expectSynced(await dev.sync.syncNow());
+    expect(probePuts(s.entries)).toEqual([]);
+  }, T);
+
+  it('紀錄寫不進去（或讀到舊的那份）時，新的引擎照樣要先檢查雲端', async () => {
+    const s = await startServer();
+    const store = createMemoryActivationStore();
+    const dev = userDevice(fakeDesktop(withCloud(smallData(12), userCloudConfig(s))), store);
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    // 之後的紀錄都寫不進去：讀到的還是舊的 probe ok
+    const original = store.record;
+    store.record = async () => null;
+    dev.sync.reconfigure({ resetProbe: true });
+    s.entries.length = 0;
+    expectSynced(await dev.sync.syncNow());
+    expect(probePuts(s.entries).length).toBeGreaterThan(0);
+    store.record = original;
   }, T);
 });
 

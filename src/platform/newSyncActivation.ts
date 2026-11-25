@@ -101,13 +101,24 @@ export function galleryCopyFinished(copy: ActivationRecord['galleryCopy']): bool
 export function nextActivationStep(record: ActivationRecord | null | undefined): ActivationStep {
   if (record?.probe?.ok !== true) return 'probe';
   if (record.firstSync?.ok !== true) return 'firstSync';
-  if (record.galleryProbe?.ok !== true) return 'galleryProbe';
+  // 圖庫檢查沒通過（例如伺服器不給大小），但用戶選了不複製舊圖庫（skipped）：照樣往下走（F6）
+  if (record.galleryProbe?.ok !== true && record.galleryCopy?.status !== 'skipped') return 'galleryProbe';
   if (!galleryCopyFinished(record.galleryCopy)) return 'galleryCopy';
   if (record.savepoint?.ok !== true) return 'savepoint';
   return 'completed';
 }
 
 // ── ① 檢查雲端 ──────────────────────────────────────────────────────────────
+
+/**
+ * 雲端網址或使用者名稱改了（第 6 階段 F6、WP7）：把 activation.probe 記成這個（ok: false），下一次同步前重新檢查雲端。
+ * 不是「沒通過」：畫面上這步顯示成「還沒做」，不是「沒有成功」
+ */
+export const PROBE_RESET_DETAIL = 'configChanged';
+
+/** 這個 probe 紀錄是不是「設定改了、等著重新檢查」（不是檢查沒通過） */
+export const isProbeReset = (probe: ActivationRecord['probe'] | null | undefined): boolean =>
+  Boolean(probe && probe.ok === false && probe.detail === PROBE_RESET_DETAIL);
 
 const NETWORK_CODES = new Set(['NETWORK', 'TIMEOUT']);
 
@@ -335,6 +346,14 @@ export async function createActivationSavepoint(
  * 雲端設定的改變要不要重建連線（新同步開著時，AppDataContext 用）：只看網址、使用者名稱、應用程式密碼。
  * 主密碼不算：新同步開著時不能改（S5，改了另一台會解不開），控制器一直用啟動時的那個
  */
+/**
+ * 要不要重新檢查雲端（清掉 activation.probe）：網址或使用者名稱改了＝可能換了一個雲端（F6）。
+ * 只改應用程式密碼還是同一個雲端，不必重新檢查
+ */
+export function cloudTargetChanged(prev: Partial<CloudConfig> | null | undefined, next: Partial<CloudConfig> | null | undefined): boolean {
+  return (prev?.url ?? '') !== (next?.url ?? '') || (prev?.username ?? '') !== (next?.username ?? '');
+}
+
 export function cloudTransportChanged(prev: Partial<CloudConfig> | null | undefined, next: Partial<CloudConfig> | null | undefined): boolean {
   return (prev?.url ?? '') !== (next?.url ?? '') || (prev?.username ?? '') !== (next?.username ?? '') || (prev?.password ?? '') !== (next?.password ?? '');
 }

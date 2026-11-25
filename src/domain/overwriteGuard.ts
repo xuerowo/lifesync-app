@@ -12,6 +12,8 @@ export const SNAPSHOT_REASONS = {
   cloudRestore: 'before-cloud-restore',
   jsonImport: 'before-json-import',
   backupRestore: 'before-backup-restore',
+  /** 第 6 階段：按「啟用新同步」時（啟用前的樣子，關閉新同步後要整個回去時用） */
+  enableNewSync: 'before-enable-new-sync',
 } as const;
 
 /** snapshotBeforeOverwrite 的結果 */
@@ -192,13 +194,17 @@ const SNAPSHOT_ERROR_REASONS: Record<string, string> = {
  * @param failure snapshotBeforeOverwrite 回傳的失敗結果（舊的呼叫方式只傳錯誤文字）
  */
 export function snapshotFailedMessage(failure: { ok?: boolean; error?: string; code?: string } | string | null | undefined): string {
+  return `沒辦法先備份目前的資料，為了安全，這次沒有覆蓋，本機資料完全沒有變動。\n\n原因：${snapshotFailureReason(failure)}`;
+}
+
+/** 快照失敗的原因（snapshotFailedMessage「原因：」後面那段；「啟用新同步」失敗時也用） */
+export function snapshotFailureReason(failure: { ok?: boolean; error?: string; code?: string } | string | null | undefined): string {
   const raw = typeof failure === 'string' ? failure : failure?.error || '未知的錯誤';
   // 主程序沒帶錯誤碼時，從「EEXIST: file already exists, …」這種訊息開頭取
   const code = (typeof failure === 'object' && failure?.code) || /^([A-Z][A-Z_]+):/.exec(raw)?.[1] || '';
   const reason = SNAPSHOT_ERROR_REASONS[code];
-  const head = '沒辦法先備份目前的資料，為了安全，這次沒有覆蓋，本機資料完全沒有變動。';
-  if (!reason) return `${head}\n\n原因：${raw}`;
-  return `${head}\n\n原因：${reason}\n\n（技術細節：${raw}）`;
+  if (!reason) return raw;
+  return `${reason}\n\n（技術細節：${raw}）`;
 }
 
 /**
