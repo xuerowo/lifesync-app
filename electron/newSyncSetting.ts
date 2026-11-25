@@ -15,6 +15,7 @@ import path from 'path';
 import type { IpcMain } from 'electron';
 import { nodeError } from './nodeError.ts';
 import { isNewSyncEnabled } from './syncIdentity.ts';
+import { isDataSetId } from '../src/sync/model.ts';
 import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME, NEW_SYNC_SETTING_VERSION } from '../src/shared/newSyncSetting.ts';
 import type {
   ActivationRecord,
@@ -300,11 +301,24 @@ export function createNewSyncSettingStore({
  * 給啟用前的檢查（new-sync-preflight）用，決定畫面說「接著用」還是「第一次」。
  */
 export async function dataFileHasSyncMeta(dataFile: string): Promise<boolean> {
+  return (await readDataFileSyncMeta(dataFile)) !== null;
+}
+
+/**
+ * \u672C\u6A5F\u8CC7\u6599\u6A94 _sync \u7684\u8CC7\u6599\u7D44\u4EE3\u865F\uFF08\u53EA\u8B80\uFF09\uFF1A\u6C92\u6709 _sync\u3001\u8B80\u4E0D\u5230\u3001\u770B\u4E0D\u61C2\u3001\u4EE3\u865F\u683C\u5F0F\u4E0D\u5C0D\u90FD\u56DE null\u3002
+ * \u7D66\u555F\u7528\u524D\u7684\u6AA2\u67E5\u6BD4\u5C0D\u96F2\u7AEF\u4E0A\u540C\u6B65\u6A94\u7684\u8CC7\u6599\u7D44\u4EE3\u865F\uFF08\u540C\u4E00\u7D44\u624D\u7B97\u300C\u63A5\u8457\u7528\u300D\uFF09
+ */
+export async function dataFileSyncDataSetId(dataFile: string): Promise<string | null> {
+  const meta = await readDataFileSyncMeta(dataFile);
+  return meta && isDataSetId(meta.dataSetId) ? meta.dataSetId : null;
+}
+
+async function readDataFileSyncMeta(dataFile: string): Promise<Obj | null> {
   try {
     const parsed: unknown = JSON.parse((await fs.promises.readFile(dataFile, 'utf-8')).replace(/^\uFEFF/, ''));
-    return isPlainObject(parsed) && isPlainObject(parsed._sync);
+    return isPlainObject(parsed) && isPlainObject(parsed._sync) ? parsed._sync : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

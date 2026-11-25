@@ -128,8 +128,12 @@ export type NewSyncPreflightResult =
       lifeSyncExists: boolean;
       /** /LifeSync/sync/ 裡有沒有裝置檔（*.lsync）：有＝雲端上已經有新同步的資料 */
       hasDeviceFiles: boolean;
-      /** 本機資料已經有 _sync（之前開過新同步）＝這次是「接著用」 */
+      /** 本機資料已經有 _sync（之前開過新同步）；雲端上的同步檔也是同一組資料（見下面兩個代號）時，這次是「接著用」 */
       localHasSync: boolean;
+      /** 本機 _sync 的資料組代號；沒有 _sync 或格式不對時 null（舊的主程序沒有這欄） */
+      localDataSetId?: string | null;
+      /** 下載來的同步檔（deviceFile）明文檔頭裡的資料組代號；沒有同步檔或讀不懂時 null（舊的主程序沒有這欄） */
+      cloudDataSetId?: string | null;
       /**
        * hasDeviceFiles 時才有：雲端上最小的那個裝置檔（/LifeSync/sync/<name>）原樣的內容（最多 32 MB）。
        * 畫面用填的主密碼解開它（src/sync/cloudFile.ts 的 decodeLsync），解不開＝主密碼和雲端上新同步的資料不一樣（F10 ②）

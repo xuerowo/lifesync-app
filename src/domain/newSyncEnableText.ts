@@ -115,18 +115,31 @@ export const enableMasterDownloadFailedText = (error: string): string =>
 
 export const ENABLE_PREFLIGHT_RUNNING = '正在列出雲端上的資料……';
 
-/** 檢查雲端結果的種類：first＝雲端上還沒有新同步；cloudHasData＝要改用雲端上的；resume＝這台以前開過，接著用 */
-export type PreflightKind = 'first' | 'cloudHasData' | 'resume' | 'redirect' | 'error';
+/**
+ * 檢查雲端結果的種類：first＝雲端上還沒有新同步；cloudHasData＝要改用雲端上的；
+ * resume＝這台以前開過，雲端上是同一組資料（或雲端上沒有同步檔），接著用；
+ * otherDataSet＝這台以前開過，但雲端上的同步檔是另一組資料（或認不出是哪一組）：第一次同步會停下來讓用戶選
+ */
+export type PreflightKind = 'first' | 'cloudHasData' | 'resume' | 'otherDataSet' | 'redirect' | 'error';
 
 export function preflightKind(result: NewSyncPreflightResult): PreflightKind {
   if (!result.ok) return result.code === 'REDIRECT' ? 'redirect' : 'error';
-  if (result.localHasSync) return 'resume';
+  if (result.localHasSync) {
+    if (!result.hasDeviceFiles) return 'resume';
+    // 兩邊的資料組代號都知道、而且一樣，才是接著用同一份；不知道（舊的主程序、讀不懂）時當成不一樣，寧可多問一次
+    const same = typeof result.localDataSetId === 'string' && result.localDataSetId !== '' && result.localDataSetId === result.cloudDataSetId;
+    return same ? 'resume' : 'otherDataSet';
+  }
   if (result.hasDeviceFiles) return 'cloudHasData';
   return 'first';
 }
 
 /** 雲端上已經有新同步的資料、這台沒開過（§2 的說法） */
 export const CLOUD_HAS_DATA_TEXT = '雲端上已經有新同步的資料，這台會改用雲端上的資料（先拍快照）。';
+
+/** 這台以前開過新同步，但雲端上的同步資料是另一組（otherDataSet） */
+export const CLOUD_OTHER_DATA_SET_TEXT =
+  '雲端上已經有新同步的資料，但和這台以前開新同步時用的不是同一組（可能在別台裝置上重新開始過新同步）。';
 
 const PREFLIGHT_CODE_HINTS: Record<string, string> = {
   AUTH_FAILED: '雲端不讓這個帳號登入：使用者名稱或應用程式密碼不對（應用程式密碼不是你的登入密碼）。',
@@ -156,6 +169,14 @@ export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok
         text:
           `${CLOUD_HAS_DATA_TEXT}\n` +
           '換之前，這台目前的資料會先備份到 backups 資料夾；換了之後，這台和雲端上的是同一份資料。按「啟用新同步」時會再問你一次。',
+      };
+    case 'otherDataSet':
+      return {
+        tone: 'warning',
+        text:
+          `${CLOUD_OTHER_DATA_SET_TEXT}\n` +
+          '啟用後第一次同步會先停下來，在設定頁最上面的「雲端同步」問你要「用雲端的」還是「用這台的」；選之前，兩邊的資料都不會被換掉。' +
+          '按「啟用新同步」時會再問你一次。',
       };
     case 'redirect': {
       const r = result as Extract<NewSyncPreflightResult, { ok: false }>;
@@ -199,6 +220,14 @@ export const CONFIRM_ENABLE_USE_CLOUD =
   '這台目前的資料會先備份一份到 backups 資料夾，然後換成雲端上的那一份。\n' +
   '要找回這台原本的資料：到設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」，選那份備份' +
   '（注意：匯入後另一台同步時也會跟著換成那份資料）。\n\n' +
+  '確定要啟用新同步嗎？';
+
+/** 按「啟用新同步」時，這台以前開過、雲端上卻是另一組資料：再問一次（預設按取消＝不啟用） */
+export const CONFIRM_ENABLE_OTHER_DATA_SET =
+  `${CLOUD_OTHER_DATA_SET_TEXT}\n\n` +
+  '啟用時這台目前的資料會先備份一份到 backups 資料夾。啟用後第一次同步會先停下來，在「雲端同步」問你要用哪一組：\n' +
+  '・用雲端的：這台的資料整個換成雲端上的那一組（換之前會再備份一份）。\n' +
+  '・用這台的：雲端上那一組會移到雲端的舊版區保留，之後雲端只用這台這組；正在用那一組的裝置，下次同步時也要重新選擇。\n\n' +
   '確定要啟用新同步嗎？';
 
 // ⑤ 再上傳一次

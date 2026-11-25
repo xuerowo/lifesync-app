@@ -9,7 +9,7 @@ import { performNewSyncPreflight, setupSyncDavHandlers } from './syncDavHandlers
 import { createSyncIdentityStore, isNewSyncEnabled, newSyncConfigSource, recordCommittedWrite, setupSyncIdentityHandlers } from './syncIdentity.ts';
 import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
 import type { CloseSyncHandle } from './newSyncMain.ts';
-import { createNewSyncSettingStore, dataFileHasSyncMeta, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
+import { createNewSyncSettingStore, dataFileHasSyncMeta, dataFileSyncDataSetId, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
 import { createLegacyCleanup } from './legacyCleanupMain.ts';
 import { readDataFileSyncMeta, readUserCloudConnection, sandboxDialogAnswer, setupLegacyCleanupHandlers } from './legacyCleanupWiring.ts';
 import { createStorage } from './storage.ts';
@@ -332,7 +332,11 @@ setupNewSyncSettingHandlers(ipcMain, {
   active: NEW_SYNC_ENABLED,
   configSource: NEW_SYNC_CONFIG_SOURCE,
   env: process.env,
-  preflight: (config) => performNewSyncPreflight(config, { localHasSync: () => dataFileHasSyncMeta(storage.dataFile) }),
+  preflight: (config) =>
+    performNewSyncPreflight(config, {
+      localHasSync: () => dataFileHasSyncMeta(storage.dataFile),
+      localDataSetId: () => dataFileSyncDataSetId(storage.dataFile),
+    }),
   syncBeforeDisable: () => closeSync?.syncBeforeQuit() ?? Promise.resolve(),
   // 開關檔寫不進去、新同步沒關成：之後關窗照常先同步再關
   cancelSyncBeforeDisable: () => closeSync?.cancelPresync(),

@@ -2,7 +2,7 @@
 // 按「啟用新同步…」打開檢查清單，每一項過了才能做下一項：
 // ① 先留一份更新前那一版的安裝檔（勾選）→ ② 雲端設定填好、測試連線 → ③ 主密碼打得開雲端上的舊備份（沒有舊備份就略過）
 // → ④ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有新同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
-//   而且這台沒開過 → 啟用時再問一次；這台開過 → 接著用）
+//   而且這台沒開過 → 啟用時再問一次；這台開過、雲端上是同一組資料 → 接著用；這台開過、雲端上是另一組 → 啟用時再問一次）
 // → ⑤（建議，可以不做）再上傳一次舊備份 → ⑥ 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
 // 檢查過之後雲端設定改了，②③④ 要重做。收起來的時候（沒按「啟用新同步…」）畫面上只有標題、說明和那個按鈕。
 // 文字都在 src/domain/newSyncEnableText.ts。
@@ -11,6 +11,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { CheckCircle2, Circle, CloudCog, Lock } from 'lucide-react';
 import {
+  CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_USE_CLOUD,
   ENABLE_CARD_INTRO,
   ENABLE_CARD_TITLE,
@@ -266,7 +267,9 @@ const NewSyncActivationCard = ({
   const handleEnable = () => {
     const pre = valid(preflight)?.value;
     if (!pre || !preflightOk) return;
-    if (preflightKind(pre) === 'cloudHasData' && !confirmAction(CONFIRM_ENABLE_USE_CLOUD)) return;
+    const kind = preflightKind(pre);
+    if (kind === 'cloudHasData' && !confirmAction(CONFIRM_ENABLE_USE_CLOUD)) return;
+    if (kind === 'otherDataSet' && !confirmAction(CONFIRM_ENABLE_OTHER_DATA_SET)) return;
     void run(ENABLE_RUNNING_SNAPSHOT, async () => {
       setEnableMessage({ tone: 'info', text: ENABLE_RUNNING_SNAPSHOT });
       const snapshot = await snapshotBeforeOverwrite(api, { reason: SNAPSHOT_REASONS.enableNewSync, data });

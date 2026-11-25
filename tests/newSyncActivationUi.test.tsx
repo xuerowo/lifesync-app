@@ -32,7 +32,9 @@ import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import {
   CLOUD_HAS_DATA_TEXT,
+  CLOUD_OTHER_DATA_SET_TEXT,
   CONFIRM_CLOSE_NEW_SYNC,
+  CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_USE_CLOUD,
   ENABLE_FLUSH_FAILED_TEXT,
   ENABLE_MASTER_NO_BACKUP,
@@ -44,6 +46,7 @@ import {
   ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
   enableStepStateText,
+  preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
 import { ACTIVATION_STEP_TEXT } from '../src/domain/newSyncText.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';
@@ -324,14 +327,58 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     m.unmount();
   });
 
-  it('這台以前開過新同步：說「接著用」', async () => {
+  it('這台以前開過新同步、雲端上是同一組資料（資料組代號一樣）：說「接著用」，啟用時不再問', async () => {
     const f = fakeEnable();
-    f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, deviceFile: DEVICE_FILE };
-    const m = mountCard(f);
+    f.preflight = {
+      ok: true,
+      lifeSyncExists: true,
+      hasDeviceFiles: true,
+      localHasSync: true,
+      localDataSetId: 'aaaaaaaaaaaaaaaa',
+      cloudDataSetId: 'aaaaaaaaaaaaaaaa',
+      deviceFile: DEVICE_FILE,
+    };
+    const asked: string[] = [];
+    const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), true) });
     await passUntil(m, '④');
     expect(textOf(stepItem(m.container, '④'))).toContain('這次會接著用原本那份同步資料');
     expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+    f.calls.length = 0;
+    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    expect(asked).toEqual([]);
+    expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
     m.unmount();
+  });
+
+  it('這台以前開過新同步，但雲端上是另一組資料（或認不出是哪一組）：不說「接著用」，啟用時再問一次；按取消什麼都不做', async () => {
+    const cases: Array<Partial<Extract<NewSyncPreflightResult, { ok: true }>>> = [
+      { localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
+      { localDataSetId: null, cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
+      // 舊的主程序：沒有這兩欄
+      {},
+    ];
+    for (const ids of cases) {
+      const f = fakeEnable();
+      f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, deviceFile: DEVICE_FILE, ...ids };
+      const asked: string[] = [];
+      let answer = false;
+      const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), answer) });
+      await passUntil(m, '④');
+      const text = textOf(stepItem(m.container, '④'));
+      expect(text, JSON.stringify(ids)).toContain(CLOUD_OTHER_DATA_SET_TEXT);
+      expect(text).not.toContain('這次會接著用原本那份同步資料');
+      expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+      f.calls.length = 0;
+      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      expect(asked).toEqual([CONFIRM_ENABLE_OTHER_DATA_SET]);
+      expect(f.calls).toEqual([]);
+      answer = true;
+      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
+      m.unmount();
+    }
+    // 雲端上沒有同步檔（只有這台以前留下的 _sync）：接著用
+    expect(preflightKind({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: true, localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: null })).toBe('resume');
   });
 
   it('雲端上已經有新同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，⑤⑥ 不會打開', async () => {

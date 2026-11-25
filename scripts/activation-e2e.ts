@@ -1248,7 +1248,8 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     // 關 → 開
     const reqAt = ctx.requests.length;
     const checks = await runEnableChecks(d, 4);
-    const resume = preflightResultText({ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true }).text;
+    // 同一組資料（雲端同步檔和本機 _sync 的資料組代號一樣）才是「接著用」
+    const resume = preflightResultText({ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, localDataSetId: id0, cloudDataSetId: id0 }).text;
     ev.push(`④ ${oneLine(checks['④'] ?? '', 60)}`);
     check(checks['④']?.includes(resume), '④ 應該說這台以前開過、接著用');
     await clickEnable(d);
