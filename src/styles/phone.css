@@ -1,0 +1,58 @@
+/* 手機、觸控用的共用樣式（第 3 階段計畫第 3 節）。在 main.tsx 裡排在 index.css 後面載入。
+   這些規則只在「寬度小於 768px」或「沒有滑鼠」時生效，電腦版用滑鼠、寬度 768px 以上的畫面完全不受影響。 */
+
+/* 手機寬度：字太小看不清楚，6～9px 的字一律放大到 11px、10px 放大到 12px。
+   真的要維持很小的字（例如 14px 小圓圈裡的數字），在那個元素加上 keep-size。
+   選擇器多了 :not(.keep-size)，比 Tailwind 原本的 class 優先，所以不用改各個元件。 */
+@media not all and (min-width: 768px) {
+  .text-\[6px\]:not(.keep-size),
+  .text-\[7px\]:not(.keep-size),
+  .text-\[8px\]:not(.keep-size),
+  .text-\[9px\]:not(.keep-size) {
+    font-size: 11px;
+  }
+  .text-\[10px\]:not(.keep-size) {
+    font-size: 12px;
+  }
+}
+
+/* 沒有滑鼠（手指點按）時 */
+@media not all and (hover: hover) and (pointer: fine) {
+  /* 長按不會選到字、不會跳出系統選單（長按是拖曳排序用的）；點按時有淡淡的藍色回饋 */
+  body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: rgba(14, 165, 233, 0.12);
+  }
+  /* 輸入框和標記 select-text 的地方（例如筆記內容）照常可以選字 */
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  .select-text {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* 手機的捲軸是浮在內容上的，不另外畫 */
+  .custom-scrollbar {
+    scrollbar-width: none;
+  }
+  /* 小圖示按鈕加上 touch-target：看起來一樣大，但手指可以點的範圍往外多 6px */
+  .touch-target {
+    position: relative;
+  }
+  .touch-target::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+/* 讓開手機上方的狀態列、下方的手勢列（Capacitor 注入 --safe-area-inset-*，沒有時用 env()；電腦版都是 0） */
+.safe-pt {
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+}
+.safe-pb {
+  padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}

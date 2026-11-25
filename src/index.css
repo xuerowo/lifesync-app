@@ -28,39 +28,47 @@
     background: linear-gradient(to bottom, #7dd3fc 50%, #ffffff 50%);
   }
 
-  /* 永遠預留捲軸的位置（左右各留一樣寬），切換長短不同的頁面時畫面不會左右跳動 */
+  /* 主畫面自己捲動（見最上面 html, body, #root 的說明） */
   .app-scroll {
     overflow-y: auto;
-    scrollbar-gutter: stable both-edges;
   }
 
-  /* 自定義滾動條樣式 */
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
+  /* 捲軸的樣式只給有滑鼠的電腦：手機、平板的捲軸是浮在內容上、不佔位置的，
+     套用下面這些反而會變成一條一直佔著 8px 的捲軸，還在左右多留空白（手機畫面檢查紀錄 #2） */
+  @media (hover: hover) and (pointer: fine) {
+    /* 永遠預留捲軸的位置（左右各留一樣寬），切換長短不同的頁面時畫面不會左右跳動 */
+    .app-scroll {
+      scrollbar-gutter: stable both-edges;
+    }
 
-  ::-webkit-scrollbar-track {
-    background: transparent;
-    border-radius: 10px;
-  }
+    /* 自定義滾動條樣式 */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
 
-  ::-webkit-scrollbar-thumb {
-    background: #cbd5e1; /* Tailwind slate-300 */
-    border-radius: 10px;
-    border: 2px solid transparent;
-    background-clip: content-box;
-  }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+      border-radius: 10px;
+    }
 
-  ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8; /* Tailwind slate-400 */
-    border: 1px solid transparent;
-    background-clip: content-box;
-  }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1; /* Tailwind slate-300 */
+      border-radius: 10px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
 
-  /* Firefox 支援 */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8; /* Tailwind slate-400 */
+      border: 1px solid transparent;
+      background-clip: content-box;
+    }
+
+    /* Firefox 支援 */
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
   }
 }
