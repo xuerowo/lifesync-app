@@ -100,6 +100,35 @@ describe('設定頁', () => {
   });
 });
 
+// 手機版的設定頁（WP10）加進來之前存下的畫面：電腦版（新同步沒開、沙盒加 --new-sync）和沙盒的面板要逐字一樣。
+// 檔案在 tests/__snapshots__/；真的要改電腦版畫面時才用 vitest -u 更新
+describe('電腦版、沙盒的畫面和手機版加入前逐字一樣', () => {
+  const at = new Date(2026, 10, 24, 14, 3).getTime();
+  const offline = { status: 'offline', step: 'list', code: 'NETWORK', message: 'x', notices: [], stats: {} } as unknown as SyncOutcome;
+  const joined = { status: 'synced', started: 'join', changed: true, notices: [], stats: {} } as unknown as SyncOutcome;
+  const blocked = { status: 'blocked', reason: 'differentDataSet', notices: [], stats: {} } as unknown as SyncOutcome;
+
+  it('設定頁：新同步沒開（你裝的電腦版）', async () => {
+    await expect(renderSettings({})).toMatchFileSnapshot('./__snapshots__/settings-desktop-off.html');
+  });
+
+  it('設定頁：沙盒打開新同步', async () => {
+    await expect(renderSettings({ newSync: fakeSync, newSyncStatus: status() })).toMatchFileSnapshot('./__snapshots__/settings-sandbox.html');
+  });
+
+  it('沙盒的面板：各種狀態', async () => {
+    const panels = [
+      status({ mode: 'unconverted' }),
+      status({ mode: 'loading', configError: '讀不到 config.json' }),
+      status({ lastOutcome: offline, lastOutcomeAt: at, lastSuccessAt: at, notices: [{ kind: 'clockSkew', offsetMs: 10 * 60_000 }] }),
+      status({ lastOutcome: joined, lastOutcomeAt: at, joinBackupPath: 'C:\\x\\backups\\snap.json' }),
+      status({ lastOutcome: blocked, lastOutcomeAt: at, conflict: true }),
+      status({ mode: 'unavailable', unavailableReason: 'formatTooNew', syncing: true }),
+    ].map((s) => renderToStaticMarkup(<NewSyncPanel sync={fakeSync} status={s} />));
+    await expect(panels.join('\n\n')).toMatchFileSnapshot('./__snapshots__/sandbox-panel.html');
+  });
+});
+
 describe('欠券', () => {
   it('負數顯示「欠 N 張」，0 和正數照原本的方式顯示', () => {
     expect(owedTicketsText(-2)).toBe('欠 2 張');
