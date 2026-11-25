@@ -6,6 +6,7 @@
 // - 倒數、總專注、心流時長、本輪工作時長、抽卡券、總結、歷史紀錄，全部用同一條時間軸算，數字一定對得上。
 // - 電腦休眠、阻塞式對話框開著時，畫面的計時器雖然停住，醒來後照實際經過的時間算（規則：要算）。
 // - 程式關閉的時間不算：下次開啟時，在最後一次「還活著」的時間點補一筆 pause_start，停在關閉時的剩餘時間（規則：視同暫停）。
+//   這是電腦版的規則；手機版改看手機的鬧鐘紀錄（被滑掉照樣計時，強制停止、重開機才暫停），見 domain/pomodoroNative.ts。
 
 import { breakSecondsFor, nextPhaseOnTimeout, normalizePomodoroSettings } from './pomodoro.ts';
 import { migrateTaskList } from '../shared/defaultData.ts';
@@ -241,13 +242,17 @@ export interface LoadedPomodoroState {
  * 從 localStorage（或任何有 getItem 的物件）讀出番茄鐘狀態，並處理：
  * - 舊版存的狀態（沒有 pomodoroPhaseLength，用 pomodoroTimeLeft 換算）；
  * - 壞掉的值（JSON 讀不出來、缺欄位）一律換成安全的預設，不會讓畫面當掉；
- * - 程式關閉期間：最後一次「還活著」（lastPomodoroTick）之後的時間視同暫停。
+ * - 程式關閉期間：最後一次「還活著」（lastPomodoroTick）之後的時間視同暫停（電腦版，closeRule 是 'lastTick'）。
  *
  * @param storage localStorage，或測試用的假物件
+ * @param options.closeRule 程式關閉的時間怎麼處理：
+ *   'lastTick'（預設，電腦版）照上面的規則補暫停；
+ *   'native'（手機版）先不補，由 decideStartup 依手機的鬧鐘紀錄決定（被滑掉、被系統關掉照樣計時；強制停止、重開機才暫停）
  */
 export const loadPomodoroState = (
   storage: { getItem(key: string): string | null } | null | undefined,
   nowMs: number,
+  { closeRule = 'lastTick' }: { closeRule?: 'lastTick' | 'native' } = {},
 ): LoadedPomodoroState => {
   const get = (key: string): string | null => {
     try {
@@ -270,15 +275,14 @@ export const loadPomodoroState = (
   const showSummary = get('pomodoroShowSummary') === 'true';
   const showSettlement = get('pomodoroShowSettlement') === 'true';
   const sessionStats = parseJson(get('pomodoroSessionStats'), null);
-  let isPaused = get('pomodoroIsPaused') === 'true';
+  const isPaused = get('pomodoroIsPaused') === 'true';
   // 留下來的都是有看得懂時間的物件；其他欄位沒有逐筆檢查，當成時間軸事件
   let timeline = asArray('pomodoroTimeline').filter(
     (e): e is PomodoroEvent => !!e && typeof e === 'object' && toMs((e as { time?: unknown }).time) != null,
   );
   let sessionStartTime = get('pomodoroSessionStartTime');
   let phaseLength = toNumber(get('pomodoroPhaseLength'));
-  const lastSeenMs = toNumber(get('lastPomodoroTick'));
-  let closedGap: { fromMs: number; toMs: number } | null = null;
+  const lastSeenMs = lastTickMsOf(get('lastPomodoroTick'));
 
   if (status !== 'idle') {
     // 時間軸沒有任何階段開始的事件（資料壞掉）：用最早能找到的時間補一筆，至少能繼續計時
@@ -301,20 +305,11 @@ export const loadPomodoroState = (
       phaseLength = legacyLeft != null && legacyLeft >= 0 ? legacyLeft + elapsed : fallback;
     }
 
-    // 程式關閉期間不計時：從最後一次還活著的時間點開始暫停，停在當時的剩餘時間
-    // 時間到、正在等使用者按繼續的時候不必補：等待的時間本來就不算
-    const running = !isPaused && !showSummary && !showSettlement && !awaitingOf(timeline);
-    if (running && lastSeenMs != null && nowMs - lastSeenMs > RELOAD_GRACE_MS) {
-      const pauseMs = Math.max(lastSeenMs, lastEventMs(timeline) ?? lastSeenMs);
-      timeline = [...timeline, { type: 'pause_start', time: isoOf(pauseMs), reason: 'app_closed' }];
-      isPaused = true;
-      closedGap = { fromMs: pauseMs, toMs: nowMs };
-    }
   } else {
     phaseLength = null;
   }
 
-  return {
+  const loaded: LoadedPomodoroState = {
     status,
     settings,
     selectedTaskIds: asArray('pomodoroSelectedTaskIds'),
@@ -330,11 +325,61 @@ export const loadPomodoroState = (
     phaseLength,
     sessionStats: sessionStats && typeof sessionStats === 'object' ? sessionStats : null,
     sessionStartTime,
-    closedGap,
+    closedGap: null,
     // 時間到、等待中的鈴聲是否已經按「先關掉鈴聲」關掉（重開程式後維持；不在等待就一律 false）
     alarmMuted: status !== 'idle' && awaitingOf(timeline) != null && get('pomodoroAlarmMuted') === 'true',
   };
+  // 電腦版：程式關閉期間視同暫停（見 applyLastTickRule）。
+  // 手機版（closeRule: 'native'）在這裡先不暫停，等問過手機的鬧鐘紀錄再決定（見 domain/pomodoroNative.ts 的 decideStartup）
+  return closeRule === 'lastTick' ? applyLastTickRule(loaded, lastSeenMs, nowMs) : loaded;
 };
+
+/** applyAppStopPause、applyLastTickRule 會用到的狀態欄位（LoadedPomodoroState 都有） */
+export interface AppStopPauseState {
+  status: PomodoroStatus;
+  timeline: PomodoroEvent[];
+  isPaused: boolean;
+  showSummary: boolean;
+  showSettlement: boolean;
+  closedGap: { fromMs: number; toMs: number } | null;
+}
+
+/**
+ * 程式停掉的那段時間不計時：在 atMs 補一筆 pause_start（reason: 'app_closed'），停在當時的剩餘時間。
+ * atMs 比時間軸最後一個事件還早時，改用最後一個事件的時間（暫停不能插在已經發生的事件前面）。
+ * 電腦版（最後一次還活著的時間）和手機版（手機記下的停止時間）都用這一個，補上的事件長得一模一樣。
+ * 回傳新的狀態（不改動傳入的物件）；closedGap 記下停掉的那段時間（到 nowMs 為止）。
+ */
+export const applyAppStopPause = <S extends Pick<AppStopPauseState, 'timeline' | 'isPaused' | 'closedGap'>>(
+  state: S,
+  atMs: number,
+  nowMs: number,
+): S => {
+  const pauseMs = Math.max(atMs, lastEventMs(state.timeline) ?? atMs);
+  return {
+    ...state,
+    timeline: [...state.timeline, { type: 'pause_start', time: isoOf(pauseMs), reason: 'app_closed' }],
+    isPaused: true,
+    closedGap: { fromMs: pauseMs, toMs: nowMs },
+  };
+};
+
+/**
+ * 電腦版的「程式關閉」規則：計時中關掉程式，下次開啟時從最後一次還活著（lastPomodoroTick）的時間點開始暫停。
+ * - 幾秒內就重開（重新整理）不算關閉，照常計時；
+ * - 時間到、正在等使用者按繼續的時候不必補：等待的時間本來就不算；
+ * - 本來就暫停、總結或結算畫面開著、待機時也不補。
+ * 不用補的時候原樣回傳同一個物件。
+ */
+export const applyLastTickRule = <S extends AppStopPauseState>(state: S, lastSeenMs: number | null, nowMs: number): S => {
+  if (state.status === 'idle') return state;
+  const running = !state.isPaused && !state.showSummary && !state.showSettlement && !awaitingOf(state.timeline);
+  if (!running || lastSeenMs == null || nowMs - lastSeenMs <= RELOAD_GRACE_MS) return state;
+  return applyAppStopPause(state, lastSeenMs, nowMs);
+};
+
+/** localStorage 的 lastPomodoroTick（最後一次「還活著」的時間）換成毫秒；沒有或看不懂是 null */
+export const lastTickMsOf = (text: string | null): number | null => toNumber(text);
 
 /**
  * 是不是「時間到、正在等使用者按繼續」：時間軸上最後一個階段相關的事件是 await_start。
