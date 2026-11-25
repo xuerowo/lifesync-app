@@ -72,11 +72,11 @@ const TaskHistoryEditor = ({ editingTaskHistory, setEditingTaskHistory }: TaskHi
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center bg-sky-950/20 backdrop-blur-sm safe-p-4 animate-in fade-in">
       <motion.div
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
+        className="bg-white/30 backdrop-blur-[40px] w-full max-w-lg max-h-full overflow-y-auto custom-scrollbar rounded-[48px] shadow-[0_32px_64px_-16px_rgba(0,0,0,0.1),inset_0_0_0_1px_rgba(255,255,255,0.4)] border border-white/20 overflow-hidden relative"
       >
         <div className="p-8 border-b border-white/20 flex justify-between items-center bg-white/10 relative z-10">
           <h3 className="font-black text-2xl flex items-center gap-3 text-sky-900 drop-shadow-sm">

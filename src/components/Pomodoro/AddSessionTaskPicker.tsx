@@ -40,7 +40,7 @@ const AddSessionTaskPicker = ({ tasks, onAdd, onClose }: AddSessionTaskPickerPro
   }, []);
 
   return createPortal(
-    <div className="fixed inset-0 z-[450] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
+    <div className="fixed inset-0 z-[450] flex items-center justify-center safe-p-4" role="dialog" aria-modal="true" aria-labelledby="add-session-task-title">
       <div className="absolute inset-0 bg-sky-950/40 backdrop-blur-sm" onClick={onClose} />
       <div className="relative w-full max-w-md bg-white/95 backdrop-blur-2xl rounded-[32px] shadow-2xl border border-white/60 flex flex-col max-h-[80vh] animate-in fade-in">
         <div className="flex items-center justify-between gap-3 p-5 md:p-6 border-b border-sky-100">
