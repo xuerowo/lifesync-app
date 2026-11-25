@@ -357,7 +357,7 @@ async function waitFor<T>(what: string, fn: () => Promise<T | null | undefined |
   }
 }
 
-function stamp(d = new Date()) {
+export function stamp(d = new Date()) {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
@@ -382,13 +382,13 @@ function waitExit(child: ChildProcess, ms: number): Promise<void> {
 
 // ── adb ─────────────────────────────────────────────────────────────────────
 
-interface AdbResult {
+export interface AdbResult {
   code: number;
   stdout: Buffer;
   stderr: string;
 }
 
-class Adb {
+export class Adb {
   readonly exe: string;
   readonly serial: string | null;
   constructor(exe: string, serial: string | null) {
@@ -428,7 +428,7 @@ class Adb {
 }
 
 /** 包一層只能操作測試版 App 的 adb */
-class TestApp {
+export class TestApp {
   readonly appId = assertTestAppId(TEST_APP_ID);
   readonly adb: Adb;
   readonly device: ChosenDevice;
@@ -1366,7 +1366,12 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
 
 const HELP = `用法：npm run phone:e2e -- [--skip-build] [--only S7,S8] [--serial <序號> [--allow-physical]] [--avd <模擬器名稱>] [--wait-port <秒>]`;
 
-async function findOrStartEmulator(adb: Adb, options: E2eOptions, cleanup: Cleanup, log: (l: string) => void): Promise<ChosenDevice> {
+export async function findOrStartEmulator(
+  adb: Adb,
+  options: Pick<E2eOptions, 'serial' | 'allowPhysical' | 'avd'>,
+  cleanup: Cleanup,
+  log: (l: string) => void,
+): Promise<ChosenDevice> {
   const list = async () => parseAdbDevices((await adb.run(['devices'])).stdout.toString());
   const chosen = chooseDevice(await list(), options);
   if (chosen) return chosen;
@@ -1387,7 +1392,7 @@ async function findOrStartEmulator(adb: Adb, options: E2eOptions, cleanup: Clean
   return device;
 }
 
-function runBuild(workDir: string, log: (l: string) => void): Promise<void> {
+export function runBuild(workDir: string, log: (l: string) => void): Promise<void> {
   const snapshot = snapshotFiles(PROJECT_ROOT, GENERATED_GRADLE_FILES);
   const restore = () => {
     const restored = restoreFiles(PROJECT_ROOT, snapshot);
