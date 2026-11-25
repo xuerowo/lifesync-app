@@ -7,7 +7,8 @@
 //   /LifeSync/sync/versions/<deviceId>.prev-20261120-014112Z.lsync   自動保留的舊版（時間是 UTC；同一秒第二份加 -2、-3…）
 //   /LifeSync/savepoints/20261124-153000Z-<deviceId>.lsync           手動存檔點（同一秒第二份加 -2、-3…）
 //   /LifeSync/savepoints/20261124-153000Z-<deviceId>.auto.lsync      自動存檔點（還原前自動存的）
-//   /LifeSync/gallery/                        新同步的圖庫（還沒用到，先保留路徑）
+//   /LifeSync/gallery/<cloudName>.e2ee        圖庫圖片（加密過；cloudName 見 src/shared/galleryNames.ts 的 galleryCloudName）
+//   /LifeSync/gallery/<cloudName>.e2ee.<deviceId>.tmp   圖片上傳中的暫存檔，傳完用 MOVE（不覆蓋）換成正式檔名
 //
 // 舊的 /lifesync_backup_e2ee.dat、它的舊版和 /gallery/ 不在這裡面，新同步的程式碰不到
 // （src/shared/syncDav.ts 的路徑檢查只准 /LifeSync/ 底下）。
@@ -18,6 +19,7 @@
 // 用戶取的存檔點名稱只存在加密的檔案內容裡，檔名不含名稱（列出時不用解密就分得出手動、自動和時間）。
 // 不用 Node 的 path，手機和電腦共用。
 
+import { galleryNameFromCloud } from '../shared/galleryNames.ts';
 import { isDeviceId } from './model.ts';
 import type { DeviceId } from './model.ts';
 
@@ -29,7 +31,7 @@ export const SYNC_DIR = `${LIFESYNC_DIR}sync/`;
 export const VERSIONS_DIR = `${SYNC_DIR}versions/`;
 /** 存檔點（手動和還原前自動存的）所在的資料夾 */
 export const SAVEPOINTS_DIR = `${LIFESYNC_DIR}savepoints/`;
-/** 新同步的圖庫（還沒用到） */
+/** 新同步的圖庫（只新增、不刪除也不覆蓋正式檔，第 5 階段計畫 D3） */
 export const GALLERY_DIR = `${LIFESYNC_DIR}gallery/`;
 
 export const LSYNC_EXT = '.lsync';
@@ -318,4 +320,55 @@ export function selectAutoSavepointsToPrune(names: readonly string[], alsoKeep: 
   const prune = new Set(auto.slice(MAX_AUTO_SAVEPOINTS).map((s) => s.name));
   for (const name of alsoKeep) prune.delete(name);
   return names.filter((name, i) => prune.has(name) && names.indexOf(name) === i);
+}
+
+// ── 圖庫（/LifeSync/gallery/，第 5 階段計畫 D3）──────────────────────────
+
+/** 圖庫正式檔（加密過）的副檔名 */
+export const GALLERY_ENCRYPTED_EXT = '.e2ee';
+
+/** cloudName 必須是 galleryCloudName 產生得出來的雲端檔名，不然丟 RangeError（路徑只會有一層、不會碰到別的檔） */
+function assertGalleryCloudName(cloudName: string): void {
+  if (galleryNameFromCloud(cloudName) === null) throw new RangeError(`不是圖庫的雲端檔名：${cloudName}`);
+}
+
+/** '/LifeSync/gallery/<cloudName>.e2ee'：圖庫圖片的正式檔 */
+export function galleryFilePath(cloudName: string): string {
+  assertGalleryCloudName(cloudName);
+  return `${GALLERY_DIR}${cloudName}${GALLERY_ENCRYPTED_EXT}`;
+}
+
+/** '/LifeSync/gallery/<cloudName>.e2ee.<deviceId>.tmp'：這台上傳中的暫存檔（每台各自一個，不會互相蓋掉） */
+export function galleryTempPath(cloudName: string, deviceId: DeviceId): string {
+  assertGalleryCloudName(cloudName);
+  assertDeviceId(deviceId);
+  return `${GALLERY_DIR}${cloudName}${GALLERY_ENCRYPTED_EXT}.${deviceId}${TEMP_SUFFIX}`;
+}
+
+/**
+ * 圖庫資料夾裡認得的檔名：
+ * - final：正式檔 '<cloudName>.e2ee'；name 是換回來的圖庫檔名
+ * - temp：上傳中的暫存檔 '<cloudName>.e2ee.<12 碼裝置代號>.tmp'
+ * - ignored：其他（別的程式放的、cloudName 不是我們的寫法、裝置代號大小寫不對…），圖庫同步一律不碰
+ */
+export type GalleryDirEntry =
+  | { kind: 'final'; cloudName: string; name: string }
+  | { kind: 'temp'; cloudName: string; name: string; deviceId: DeviceId }
+  | { kind: 'ignored' };
+
+const GALLERY_TEMP_RE = /^(.+)\.e2ee\.([0-9a-f]{12})\.tmp$/;
+
+/** 認得 /LifeSync/gallery/ 裡的檔名（見 GalleryDirEntry） */
+export function parseGalleryDirName(fileName: string): GalleryDirEntry {
+  const temp = GALLERY_TEMP_RE.exec(fileName);
+  if (temp) {
+    const name = galleryNameFromCloud(temp[1]);
+    return name === null ? { kind: 'ignored' } : { kind: 'temp', cloudName: temp[1], name, deviceId: temp[2] };
+  }
+  if (fileName.endsWith(GALLERY_ENCRYPTED_EXT)) {
+    const cloudName = fileName.slice(0, -GALLERY_ENCRYPTED_EXT.length);
+    const name = galleryNameFromCloud(cloudName);
+    return name === null ? { kind: 'ignored' } : { kind: 'final', cloudName, name };
+  }
+  return { kind: 'ignored' };
 }
