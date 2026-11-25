@@ -51,6 +51,7 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" /><!-- 圖庫「下載全部圖片」只在 Wi-Fi 這類不計流量的網路（gallery/NetworkStatus.kt） -->
 
     <!-- 專注計時的鬧鐘（手機同步設計第 9 節）：
          - USE_EXACT_ALARM：Android 13 以上安裝時自動給、用戶不能收回（只有 Google Play 的政策限制它）。

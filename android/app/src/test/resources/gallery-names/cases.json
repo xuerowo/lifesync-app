@@ -1,0 +1,747 @@
+{
+  "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "names": [
+    {
+      "input": "cat.jpg",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 7,
+      "cleanStem": "cat.jpg",
+      "hashName": "cat.jpg-0123456789abcdef.jpg"
+    },
+    {
+      "input": "我的 圖片 (1).jpg",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 21,
+      "cleanStem": "我的 圖片 (1).jpg",
+      "hashName": "我的 圖片 (1).jpg-0123456789abcdef.jpg"
+    },
+    {
+      "input": "貓咪.PNG",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 10,
+      "cleanStem": "貓咪.PNG",
+      "hashName": "貓咪.PNG-0123456789abcdef.jpg"
+    },
+    {
+      "input": " 前面有空白.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 20,
+      "cleanStem": "前面有空白.png",
+      "hashName": "前面有空白.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "後面有空白.png ",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 20,
+      "cleanStem": "後面有空白.png",
+      "hashName": "後面有空白.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "　全形空白.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 19,
+      "cleanStem": "全形空白.png",
+      "hashName": "全形空白.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a b c.gif",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 9,
+      "cleanStem": "a b c.gif",
+      "hashName": "a b c.gif-0123456789abcdef.jpg"
+    },
+    {
+      "input": "#1.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 6,
+      "cleanStem": "_1.png",
+      "hashName": "_1.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "100%.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "100_.png",
+      "hashName": "100_.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "%E4%B8%AD.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 13,
+      "cleanStem": "_E4_B8_AD.png",
+      "hashName": "_E4_B8_AD.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "~tilde~.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 11,
+      "cleanStem": "_tilde_.png",
+      "hashName": "_tilde_.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a~41.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "a_41.png",
+      "hashName": "a_41.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "..",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 2,
+      "cleanStem": "image",
+      "hashName": "image-0123456789abcdef.jpg"
+    },
+    {
+      "input": ".",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 1,
+      "cleanStem": "image",
+      "hashName": "image-0123456789abcdef.jpg"
+    },
+    {
+      "input": "...",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 3,
+      "cleanStem": "image",
+      "hashName": "image-0123456789abcdef.jpg"
+    },
+    {
+      "input": "..png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 5,
+      "cleanStem": "png",
+      "hashName": "png-0123456789abcdef.jpg"
+    },
+    {
+      "input": ".hidden.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 11,
+      "cleanStem": "hidden.png",
+      "hashName": "hidden.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "trailing.",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 9,
+      "cleanStem": "trailing",
+      "hashName": "trailing-0123456789abcdef.jpg"
+    },
+    {
+      "input": "trailing dot..",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 14,
+      "cleanStem": "trailing dot",
+      "hashName": "trailing dot-0123456789abcdef.jpg"
+    },
+    {
+      "input": "wow...png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 9,
+      "cleanStem": "wow...png",
+      "hashName": "wow...png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "CON",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 3,
+      "cleanStem": "CON",
+      "hashName": "CON-0123456789abcdef.jpg"
+    },
+    {
+      "input": "con.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "con.png",
+      "hashName": "con.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "Nul.txt.jpg",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 11,
+      "cleanStem": "Nul.txt.jpg",
+      "hashName": "Nul.txt.jpg-0123456789abcdef.jpg"
+    },
+    {
+      "input": "COM1.jpg",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 8,
+      "cleanStem": "COM1.jpg",
+      "hashName": "COM1.jpg-0123456789abcdef.jpg"
+    },
+    {
+      "input": "com¹.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 9,
+      "cleanStem": "com¹.png",
+      "hashName": "com¹.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "LPT9",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 4,
+      "cleanStem": "LPT9",
+      "hashName": "LPT9-0123456789abcdef.jpg"
+    },
+    {
+      "input": "console.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 11,
+      "cleanStem": "console.png",
+      "hashName": "console.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "aux_1.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 9,
+      "cleanStem": "aux_1.png",
+      "hashName": "aux_1.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a/b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\\b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "C:evil.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 10,
+      "cleanStem": "C_evil.png",
+      "hashName": "C_evil.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a:b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a<b>.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 8,
+      "cleanStem": "a_b_.png",
+      "hashName": "a_b_.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\"b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a|b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a?b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a*b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\u0000b.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\nb.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\u001fb.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "ab.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 7,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "ab.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "a_b.png",
+      "hashName": "a_b.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a.png.download.tmp",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 18,
+      "cleanStem": "a.png.download.tmp",
+      "hashName": "a.png.download.tmp-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a.e2ee",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 6,
+      "cleanStem": "a.e2ee",
+      "hashName": "a.e2ee-0123456789abcdef.jpg"
+    },
+    {
+      "input": "x.e2ee.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 10,
+      "cleanStem": "x.e2ee.png",
+      "hashName": "x.e2ee.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "😀.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "😀.png",
+      "hashName": "😀.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "é.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 7,
+      "cleanStem": "é.png",
+      "hashName": "é.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "é.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 6,
+      "cleanStem": "é.png",
+      "hashName": "é.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 0,
+      "cleanStem": "image",
+      "hashName": "image-0123456789abcdef.jpg"
+    },
+    {
+      "input": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中.p",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 200,
+      "cleanStem": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "hashName": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中-0123456789abcdef.jpg"
+    },
+    {
+      "input": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 201,
+      "cleanStem": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "hashName": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中-0123456789abcdef.jpg"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 200,
+      "cleanStem": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-0123456789abcdef.jpg"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 201,
+      "cleanStem": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hashName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-0123456789abcdef.jpg"
+    },
+    {
+      "input": "con.",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 4,
+      "cleanStem": "con",
+      "hashName": "con-0123456789abcdef.jpg"
+    },
+    {
+      "input": "CON. x",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "CON. x",
+      "hashName": "CON. x-0123456789abcdef.jpg"
+    },
+    {
+      "input": "con ",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 6,
+      "cleanStem": "con",
+      "hashName": "con-0123456789abcdef.jpg"
+    },
+    {
+      "input": "lpt¹.txt",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 9,
+      "cleanStem": "lpt¹.txt",
+      "hashName": "lpt¹.txt-0123456789abcdef.jpg"
+    },
+    {
+      "input": "com0",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 4,
+      "cleanStem": "com0",
+      "hashName": "com0-0123456789abcdef.jpg"
+    },
+    {
+      "input": "comX.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 8,
+      "cleanStem": "comX.png",
+      "hashName": "comX.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "cKon.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 10,
+      "cleanStem": "cKon.png",
+      "hashName": "cKon.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "ſcon.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 9,
+      "cleanStem": "ſcon.png",
+      "hashName": "ſcon.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "nul..x",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 6,
+      "cleanStem": "nul..x",
+      "hashName": "nul..x-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a ",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 3,
+      "cleanStem": "a",
+      "hashName": "a-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a﻿",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 4,
+      "cleanStem": "a",
+      "hashName": "a-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a​",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 4,
+      "cleanStem": "a​",
+      "hashName": "a​-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a ",
+      "safe": true,
+      "syncable": false,
+      "utf8Bytes": 4,
+      "cleanStem": "a",
+      "hashName": "a-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 3,
+      "cleanStem": "a_",
+      "hashName": "a_-0123456789abcdef.jpg"
+    },
+    {
+      "input": "x.part",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 6,
+      "cleanStem": "x.part",
+      "hashName": "x.part-0123456789abcdef.jpg"
+    },
+    {
+      "input": "\ud800.png",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 7,
+      "cleanStem": "\ud800.png",
+      "hashName": "\ud800.png-0123456789abcdef.jpg"
+    },
+    {
+      "input": "a\udc00b",
+      "safe": true,
+      "syncable": true,
+      "utf8Bytes": 5,
+      "cleanStem": "a\udc00b",
+      "hashName": "a\udc00b-0123456789abcdef.jpg"
+    },
+    {
+      "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀.png",
+      "safe": false,
+      "syncable": false,
+      "utf8Bytes": 204,
+      "cleanStem": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "hashName": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀-0123456789abcdef.jpg"
+    }
+  ],
+  "stems": [
+    {
+      "input": "a<b>c:d\"e/f\\g|h?i*j%k#l~m",
+      "clean": "a_b_c_d_e_f_g_h_i_j_k_l_m"
+    },
+    {
+      "input": "a\u0000b\u001fcdef",
+      "clean": "a_b_c_d_e_f"
+    },
+    {
+      "input": "  . 前後 .. ",
+      "clean": "前後"
+    },
+    {
+      "input": "　全形　",
+      "clean": "全形"
+    },
+    {
+      "input": "",
+      "clean": "image"
+    },
+    {
+      "input": " ... ",
+      "clean": "image"
+    },
+    {
+      "input": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+      "clean": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中"
+    },
+    {
+      "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "clean": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "clean": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b",
+      "clean": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "é",
+      "clean": "é"
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "clean": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "input": "IMG_1",
+      "clean": "IMG_1"
+    },
+    {
+      "input": "我的 圖片",
+      "clean": "我的 圖片"
+    },
+    {
+      "input": "CON",
+      "clean": "CON"
+    },
+    {
+      "input": "a/b",
+      "clean": "a_b"
+    },
+    {
+      "input": "%#~",
+      "clean": "___"
+    },
+    {
+      "input": " ",
+      "clean": "image"
+    },
+    {
+      "input": "x.download",
+      "clean": "x.download"
+    },
+    {
+      "input": "        ﻿x\t\n\u000b\f\r",
+      "clean": "x_____"
+    },
+    {
+      "input": "​x​",
+      "clean": "​x​"
+    },
+    {
+      "input": "a\ud800b",
+      "clean": "a\ud800b"
+    },
+    {
+      "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 😀",
+      "clean": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    }
+  ],
+  "hashNames": [
+    {
+      "stem": "IMG_20261125",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".JPG",
+      "result": "IMG_20261125-0123456789abcdef.jpg"
+    },
+    {
+      "stem": "cat",
+      "hash": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+      "ext": "png",
+      "result": "cat-0123456789abcdef.png"
+    },
+    {
+      "stem": "x",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".jpeg",
+      "result": "x-0123456789abcdef.jpeg"
+    },
+    {
+      "stem": "x",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".Svg",
+      "result": "x-0123456789abcdef.svg"
+    },
+    {
+      "stem": "x",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": "webp",
+      "result": "x-0123456789abcdef.webp"
+    },
+    {
+      "stem": "x",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".bmp",
+      "result": "x-0123456789abcdef.bmp"
+    },
+    {
+      "stem": "x",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".gif",
+      "result": "x-0123456789abcdef.gif"
+    },
+    {
+      "stem": "a",
+      "hash": "123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".png",
+      "result": null
+    },
+    {
+      "stem": "a",
+      "hash": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "ext": ".png",
+      "result": null
+    },
+    {
+      "stem": "a",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".heic",
+      "result": null
+    },
+    {
+      "stem": "a",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": "",
+      "result": null
+    },
+    {
+      "stem": "a",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "ext": ".",
+      "result": null
+    },
+    {
+      "stem": "a",
+      "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0",
+      "ext": ".png",
+      "result": null
+    }
+  ]
+}
