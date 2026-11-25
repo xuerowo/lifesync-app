@@ -141,7 +141,7 @@ class FakeDocument {
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag.toLowerCase());
   }
-  /** SVG 圖示（lucide）用；名稱照原樣（SVG 的元素名稱分大小寫） */
+  /** 圖示（svg）用；命名空間不記，轉成 HTML 時和一般元素一樣 */
   createElementNS(_namespace: string, tag: string): FakeElement {
     return new FakeElement(this, tag);
   }

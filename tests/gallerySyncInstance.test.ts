@@ -57,7 +57,8 @@ describe('圖庫同步只有一個（gallerySyncInstance）', () => {
     error.mockRestore();
   });
 
-  it('電腦版還沒做好的平台實作都回 null（第 5 階段 WP8 才接上；手機版見 tests/phoneWiring.test.ts）', () => {
+  // 手機版的實作見 tests/phoneWiring.test.ts
+  it('電腦的實作在沒有 electronAPI（不在 Electron 裡）時回 null', () => {
     expect(createDesktopGalleryPort()).toBeNull();
     expect(createDesktopFullBackup()).toBeNull();
   });

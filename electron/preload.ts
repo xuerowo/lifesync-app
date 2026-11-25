@@ -5,6 +5,7 @@
 // 提供給畫面的功能照 src/types/electronApi.ts 的 ElectronAPI 實作：少一個、多一個或格式不對，型別檢查都會報錯。
 import type { ContextBridge, IpcRenderer, IpcRendererEvent } from 'electron';
 import type { CloudProgress, ElectronAPI } from '../src/types/electronApi.ts';
+import type { BackupZipProgressEvent } from '../src/shared/backupZipIpc.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- 原因見檔案開頭
 const { contextBridge, ipcRenderer }: { contextBridge: ContextBridge; ipcRenderer: IpcRenderer } = require('electron');
@@ -78,6 +79,19 @@ const electronAPI: ElectronAPI = {
   },
   syncCloseReady: () => ipcRenderer.send('sync-close-ready'),
   syncRequestClose: () => ipcRenderer.invoke('sync-request-close'),
+  // 圖庫同步、完整備份 zip（一定有處理程序；新同步沒開時主程序只回 NEW_SYNC_DISABLED）。
+  // 頻道名稱和 src/shared/syncGalleryIpc.ts、src/shared/backupZipIpc.ts 相同（這裡不能 import，原因見檔案開頭；tests/desktopWiring.test.ts 比對）
+  syncGallery: (request) => ipcRenderer.invoke('sync-gallery', request),
+  backupZipExport: (request) => ipcRenderer.invoke('backup-zip-export', request),
+  backupZipOpen: (request) => ipcRenderer.invoke('backup-zip-open', request),
+  backupZipRestoreGallery: (request) => ipcRenderer.invoke('backup-zip-restore-gallery', request),
+  backupZipDiscard: (token) => ipcRenderer.invoke('backup-zip-discard', token),
+  backupZipCancel: () => ipcRenderer.invoke('backup-zip-cancel'),
+  onBackupZipProgress: (callback) => {
+    const handler = (event: IpcRendererEvent, data: BackupZipProgressEvent) => callback(data);
+    ipcRenderer.on('backup-zip-progress', handler);
+    return () => ipcRenderer.removeListener('backup-zip-progress', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('electronAPI', electronAPI);

@@ -1,5 +1,5 @@
 // 主程序透過 electron/preload 提供給畫面的功能（window.electronAPI）。
-// 每個方法對應 electron/main.ts、electron/cloudManager.ts、electron/focusDiagnostics.ts 裡的一個 IPC 處理程序，
+// 每個方法對應 electron/main.ts、electron/cloudManager.ts、electron/focusDiagnostics.ts 等檔案裡的一個 IPC 處理程序，
 // 參數和回傳值的格式照那邊實際的寫法。
 //
 // 瀏覽器模式（server.ts）沒有 window.electronAPI，所以它是可以沒有的（?）；
@@ -17,6 +17,17 @@ import type {
   SyncIdentityUpdateResult,
 } from '../shared/syncIdentity.ts';
 import type { SavepointLocalRequest, SavepointLocalResponse, SyncTestConfigResult } from '../shared/newSyncIpc.ts';
+import type { SyncGalleryRequest, SyncGalleryResponse } from '../shared/syncGalleryIpc.ts';
+import type {
+  BackupZipExportRequest,
+  BackupZipExportResponse,
+  BackupZipFailure,
+  BackupZipOpenRequest,
+  BackupZipOpenResponse,
+  BackupZipProgressEvent,
+  BackupZipRestoreGalleryRequest,
+  BackupZipRestoreGalleryResponse,
+} from '../shared/backupZipIpc.ts';
 
 /** cloudConfig 裡加密存放的欄位：WebDAV 密碼、資料加密主密碼 */
 export type SecretField = 'password' | 'masterPassword';
@@ -241,6 +252,14 @@ export interface BackupGalleryRestore {
   errors: GalleryError[];
   /** gallery 資料夾在、但整個讀不到時的說明（白話＋技術細節）；這時一張都沒有複製 */
   listError: string | null;
+  /**
+   * 以下兩個只在新同步打開時才有（那時圖庫裡已經有同名的絕不蓋掉，第 5 階段計畫 D17）；
+   * 新同步沒打開時同名的照舊直接蓋掉，回傳值沒有這兩個欄位。
+   * skippedSame：圖庫裡已經有、內容相同，略過的張數（不算在 copied 裡）
+   */
+  skippedSame?: number;
+  /** 圖庫裡已經有同名、但內容不同的（保留本機的，沒有複製；不算在 copied 和 failed 裡） */
+  conflicts?: string[];
 }
 
 /**
@@ -327,6 +346,25 @@ export interface ElectronAPI {
    * 回傳 true＝主程序接手；新同步沒開時主程序沒有處理程序，會丟錯（畫面這時照原本的 window.close() 關）
    */
   syncRequestClose(): Promise<boolean>;
+  /**
+   * 圖庫同步一次處理一張（electron/syncGalleryMain.ts，IPC sync-gallery）。新同步沒開時回 NEW_SYNC_DISABLED。
+   * 畫面用 src/platform/desktopGalleryPort.ts，不直接呼叫
+   */
+  syncGallery(request: SyncGalleryRequest): Promise<SyncGalleryResponse>;
+  // 完整備份 zip（electron/backupZipMain.ts）。新同步沒開時一律回 NEW_SYNC_DISABLED、不開對話框。
+  // 畫面用 src/platform/desktopFullBackup.ts，不直接呼叫
+  /** 選存檔位置、匯出 zip（按取消回 CANCELLED） */
+  backupZipExport(request: BackupZipExportRequest): Promise<BackupZipExportResponse>;
+  /** 選 zip、讀出資料並檢查（不改任何東西；按取消回 CANCELLED） */
+  backupZipOpen(request: BackupZipOpenRequest): Promise<BackupZipOpenResponse>;
+  /** 把 backupZipOpen 選好的 zip 的圖庫解進圖庫（一律不覆蓋） */
+  backupZipRestoreGallery(request: BackupZipRestoreGalleryRequest): Promise<BackupZipRestoreGalleryResponse>;
+  /** 放掉 backupZipOpen 記下的 zip */
+  backupZipDiscard(token: string): Promise<{ ok: true } | BackupZipFailure>;
+  /** 取消正在做的匯出、讀取、解圖庫 */
+  backupZipCancel(): Promise<{ ok: true } | BackupZipFailure>;
+  /** 匯出、讀取、解圖庫的進度（帶請求時給的 requestId） */
+  onBackupZipProgress(callback: (event: BackupZipProgressEvent) => void): Unsubscribe;
 }
 
 declare global {
