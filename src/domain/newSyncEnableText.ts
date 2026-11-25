@@ -265,6 +265,18 @@ export const ACTIVATION_DONE_HEADING = '啟用的步驟都做完了';
 export const ACTIVATION_SHOW_STEPS = '看每一步的紀錄';
 export const ACTIVATION_HIDE_STEPS = '收起每一步的紀錄';
 
+/**
+ * 換了雲端、啟用的步驟從頭再做（activation.reset）時，步驟清單上面的說明（全部做完就不顯示）。
+ * from 是之前那個雲端的網址（沒記到時不說）
+ */
+export function activationResetText(reset: NonNullable<ActivationRecord['reset']>): string {
+  const from = reset.from?.url ? `（之前是 ${reset.from.url}）` : '';
+  return (
+    `現在的雲端網址或使用者名稱，和上次做這些步驟時的不一樣${from}，所以下面的步驟會對現在這個雲端從頭再做一次。` +
+    '之前那個雲端上的檔案不會被動到。'
+  );
+}
+
 /** 正在做的那一步，下面那一行說明（還沒有這次的結果時） */
 export const ACTIVATION_PROBE_WAITING = '第一次同步之前會先做這一步。一直停在這裡的話，請按上面的「立即同步」。';
 export const ACTIVATION_PROBE_RESET = '雲端網址或使用者名稱改過了，下一次同步之前會再檢查一次雲端。';

@@ -34,6 +34,7 @@ import {
   ACTIVATION_SHOW_STEPS,
   ACTIVATION_SKIP_COPY_BUTTON,
   ACTIVATION_SKIP_COPY_HINT,
+  activationResetText,
   activationStepTimeText,
   galleryCopyRecordText,
 } from '../../domain/newSyncEnableText.ts';
@@ -222,6 +223,7 @@ const NewSyncActivationProgress = ({ sync, status }: NewSyncActivationProgressPr
         <h3 className="text-base md:text-lg font-black text-sky-900">{completed ? ACTIVATION_DONE_HEADING : ACTIVATION_PROGRESS_HEADING}</h3>
         {!completed && <p className="text-[11px] md:text-xs font-bold text-sky-700">{ACTIVATION_PROGRESS_HINT}</p>}
       </div>
+      {!completed && record?.reset && <Box message={{ tone: 'info', text: activationResetText(record.reset) }} />}
       <ol className="space-y-2">
         {ACTIVATION_STEPS.map((s, i) => {
           const state: StepState =

@@ -19,8 +19,15 @@ import type { GalleryProbeResult, LegacyCopyProgress, LegacyCopyResult } from '.
 import type { GalleryControllerAccess } from './galleryTypes.ts';
 import type { DesktopSyncStatus } from './desktopSync.ts';
 import type { CreateSavepointResult, ProbeResult, SyncEngine, SyncOutcome, SyncStats } from '../sync/engine.ts';
-import { galleryCopyComplete, galleryCopyUndecided } from '../shared/newSyncSetting.ts';
-import type { ActivationRecord, ActivationRecordPatch, ActivationRecordResult, ActivationSupport, NewSyncSettingResult } from '../shared/newSyncSetting.ts';
+import { galleryCopyComplete, galleryCopyUndecided, mergeActivationRecord } from '../shared/newSyncSetting.ts';
+import type {
+  ActivationRecord,
+  ActivationRecordPatch,
+  ActivationRecordResult,
+  ActivationSupport,
+  ActivationTarget,
+  NewSyncSettingResult,
+} from '../shared/newSyncSetting.ts';
 import type { CloudConfig } from '../types/data.ts';
 
 /** 「啟用新同步」那個存檔點的名稱 */
@@ -65,8 +72,11 @@ export function ipcActivationStore(api: {
   };
 }
 
-/** 記憶體裡的啟用紀錄（測試用）：合併的方式照主程序（一步一步蓋過去，不刪掉其他步驟） */
-export function createMemoryActivationStore(initial: ActivationRecord = {}): ActivationStore & { readonly current: ActivationRecord; patches: ActivationRecordPatch[] } {
+/** 記憶體裡的啟用紀錄（測試用）：合併的方式照主程序（mergeActivationRecord：一步一步蓋過去；換了雲端時從頭再做） */
+export function createMemoryActivationStore(
+  initial: ActivationRecord = {},
+  now: () => number = Date.now,
+): ActivationStore & { readonly current: ActivationRecord; patches: ActivationRecordPatch[] } {
   let current: ActivationRecord = structuredClone(initial);
   const patches: ActivationRecordPatch[] = [];
   return {
@@ -77,7 +87,7 @@ export function createMemoryActivationStore(initial: ActivationRecord = {}): Act
     get: async () => structuredClone(current),
     record: async (patch) => {
       patches.push(structuredClone(patch));
-      current = { ...current, ...structuredClone(patch) };
+      current = mergeActivationRecord(current, structuredClone(patch), now());
       return structuredClone(current);
     },
   };
@@ -169,9 +179,13 @@ const errorParts = (error: unknown): { code: string; message: string } => {
 
 /**
  * ① 檢查雲端：跑 engine.probe()，判斷能不能開始同步，記進 activation.probe（連不上時不記，下次再試）。
- * 通過時把試出來的 COPY、MOVE 能力一起記下（之後開 App 交給引擎的 options.support）
+ * 通過時把試出來的 COPY、MOVE 能力一起記下（之後開 App 交給引擎的 options.support）；
+ * 有給 target（這次檢查的雲端）時也一起記：和紀錄裡的雲端不一樣時，之前的步驟從頭再做（mergeActivationRecord）
  */
-export async function runSyncProbe(engine: Pick<SyncEngine, 'probe'>, ctx: { recordActivation?: RecordActivation; now?: () => number }): Promise<SyncProbeRun> {
+export async function runSyncProbe(
+  engine: Pick<SyncEngine, 'probe'>,
+  ctx: { recordActivation?: RecordActivation; now?: () => number; target?: ActivationTarget },
+): Promise<SyncProbeRun> {
   const now = ctx.now ?? Date.now;
   let result: ProbeResult;
   try {
@@ -186,6 +200,7 @@ export async function runSyncProbe(engine: Pick<SyncEngine, 'probe'>, ctx: { rec
     const support = supportOf(result);
     const unsupported = (['copy', 'move'] as const).filter((op) => support[op] === false).map((op) => op.toUpperCase());
     await ctx.recordActivation?.({
+      ...(ctx.target ? { target: { ...ctx.target } } : {}),
       probe: { at: now(), ok: true, detail: unsupported.length ? `不支援 ${unsupported.join('、')}` : 'ok', result, support },
     });
     return { status: 'ok', result, support };

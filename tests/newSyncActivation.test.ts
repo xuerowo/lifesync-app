@@ -30,7 +30,7 @@ import {
   restoredText,
   withWholeRestoreSyncNote,
 } from '../src/domain/newSyncText.ts';
-import { galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
+import { activationResetText, galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
 import { createDesktopSync, detectDesktopSync, pickConfigSource } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps } from '../src/platform/desktopSync.ts';
 import type { GalleryProbeResult, LegacyCopyResult } from '../src/platform/legacyGalleryCopy.ts';
@@ -53,6 +53,7 @@ import {
 import type { ActivationStep } from '../src/platform/newSyncActivation.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
+import { activationTargetOf } from '../src/shared/newSyncSetting.ts';
 import type { ActivationRecord } from '../src/shared/newSyncSetting.ts';
 import type { SyncDavConnection } from '../src/shared/syncDav.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
@@ -289,6 +290,9 @@ describe("configSource 'user'：雲端設定來自畫面資料", () => {
     expect(firstProbe).toBeGreaterThanOrEqual(0);
     expect(firstData).toBeGreaterThan(firstProbe);
     expect(store.current.probe).toMatchObject({ ok: true, detail: 'ok', support: { copy: true, move: true } });
+    // 檢查通過時記下是哪個雲端（網址＋使用者名稱，沒有密碼）
+    expect(store.current.target).toEqual(activationTargetOf(s.server.url, MOCK_USERNAME));
+    expect(JSON.stringify(store.current)).not.toContain(MOCK_PASSWORD);
     expect(store.current.firstSync).toMatchObject({ ok: true, detail: 'convert' });
     expect(dev.sync.getStatus().activation?.firstSync?.ok).toBe(true);
     expect(dev.sync.getStatus().probeBlocked).toBe(false);
@@ -302,6 +306,56 @@ describe("configSource 'user'：雲端設定來自畫面資料", () => {
     await again.sync.load();
     expectSynced(await again.sync.syncNow());
     expect(probePuts(s.entries)).toEqual([]);
+  }, T);
+
+  it('F14 第 1 點：啟用紀錄是別的雲端做的（關掉、改雲端、再打開）→ 先檢查新的雲端，通過時之前的步驟都不算數、從頭再做，留下 reset', async () => {
+    const s = await startServer();
+    const oldTarget = activationTargetOf('https://old.example.test/dav', 'someone-else');
+    const done = { at: 5, ok: true };
+    const store = createMemoryActivationStore(
+      {
+        target: oldTarget,
+        probe: { ...done, detail: 'ok', support: { copy: true, move: true } },
+        firstSync: done,
+        galleryProbe: done,
+        galleryCopy: { ...done, status: 'done', total: 1, copied: 1, already: 0, failed: 0, sizeMismatch: [] },
+        savepoint: { ...done, name: ACTIVATION_SAVEPOINT_NAME },
+        completedAt: 6,
+      },
+      () => 1234,
+    );
+    expect(nextActivationStep(store.current)).toBe('completed');
+    const dev = userDevice(fakeDesktop(withCloud(smallData(14), userCloudConfig(s))), store);
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    // 紀錄上的 probe 是別的雲端的：照樣先檢查這個雲端
+    expect(probePuts(s.entries).length).toBeGreaterThan(0);
+    expect(store.current).toEqual({
+      target: activationTargetOf(s.server.url, MOCK_USERNAME),
+      reset: { at: 1234, detail: 'targetChanged', from: oldTarget },
+      probe: expect.objectContaining({ ok: true }),
+      firstSync: expect.objectContaining({ ok: true }),
+    });
+    // 圖庫檢查、複製舊圖庫、存檔點要對這個雲端重做
+    expect(nextActivationStep(store.current)).toBe('galleryProbe');
+    expect(dev.sync.getStatus().activation).toEqual(store.current);
+    expect(activationResetText(store.current.reset!)).toContain('之前是 https://old.example.test/dav');
+  }, T);
+
+  it('舊版的啟用紀錄沒有記雲端：再檢查一次，通過時記上這個雲端，之前的步驟照樣留著', async () => {
+    const s = await startServer();
+    const done = { at: 5, ok: true };
+    const store = createMemoryActivationStore({ probe: { ...done, detail: 'ok' }, firstSync: done, galleryProbe: done });
+    const dev = userDevice(fakeDesktop(withCloud(smallData(15), userCloudConfig(s))), store);
+    await dev.sync.load();
+    expectSynced(await dev.sync.syncNow());
+    await settle();
+    expect(probePuts(s.entries).length).toBeGreaterThan(0);
+    expect(store.current.target).toEqual(activationTargetOf(s.server.url, MOCK_USERNAME));
+    expect(store.current.reset).toBeUndefined();
+    expect(store.current.galleryProbe).toEqual(done);
+    expect(nextActivationStep(store.current)).toBe('galleryCopy');
   }, T);
 
   it('檢查雲端沒通過（PUT 被拒）：擋下、什麼都不轉換（沒有任何資料檔的 PUT）；自動同步不再連雲端；改好後按「立即同步」才再檢查', async () => {
@@ -531,10 +585,10 @@ describe('cloudTransportChanged：只有網址、使用者名稱、應用程式�
 // ── 主程序說的設定來源 ──────────────────────────────────────────────────────
 
 describe('pickConfigSource、detectDesktopSync', () => {
-  const settingResult = (active: boolean, configSource: 'test' | 'user' | null) => ({
+  const settingResult = (active: boolean, configSource: 'test' | 'user' | null, activation: ActivationRecord = { probe: { at: 1, ok: true } }) => ({
     active,
     configSource,
-    setting: { v: 1 as const, enabled: true, enabledAt: 1, disabledAt: null, activation: { probe: { at: 1, ok: true } } },
+    setting: { v: 1 as const, enabled: true, enabledAt: 1, disabledAt: null, activation },
     corrupt: false,
   });
 
@@ -550,12 +604,14 @@ describe('pickConfigSource、detectDesktopSync', () => {
     const s = await startServer();
     const fake = fakeDesktop(withCloud(smallData(10), userCloudConfig(s)));
     const recorded: unknown[] = [];
+    // 上次檢查通過的就是這個雲端（網址大小寫、結尾斜線不同也算同一個）
+    const stored: ActivationRecord = { target: activationTargetOf(`${s.server.url.replace('http://', 'HTTP://')}/`, ` ${MOCK_USERNAME} `), probe: { at: 1, ok: true } };
     const api = {
       ...fake.api,
-      newSyncSettingGet: async () => settingResult(true, 'user'),
+      newSyncSettingGet: async () => settingResult(true, 'user', stored),
       newSyncActivationRecord: async (patch: Partial<ActivationRecord>) => {
         recorded.push(patch);
-        return { ok: true as const, activation: { probe: { at: 1, ok: true }, ...patch } };
+        return { ok: true as const, activation: { ...stored, ...patch } };
       },
     };
     const sync = await detectDesktopSync(api, { windowTarget: null, documentTarget: null, closeTarget: null, createTransport: (c) => createNodeSyncTransport(c) });
@@ -563,7 +619,7 @@ describe('pickConfigSource、detectDesktopSync', () => {
     await sync!.load();
     expectSynced(await sync!.syncNow());
     await settle();
-    // 啟用紀錄已經有 probe（成功）：不再檢查；第一次同步成功記進去
+    // 啟用紀錄已經有這個雲端的 probe（成功）：不再檢查；第一次同步成功記進去
     expect(probePuts(s.entries)).toEqual([]);
     expect(recorded).toEqual([{ firstSync: expect.objectContaining({ ok: true, detail: 'convert' }) }]);
     expect(fake.calls).not.toContain('syncTestConfigGet');

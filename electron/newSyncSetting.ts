@@ -16,7 +16,13 @@ import type { IpcMain } from 'electron';
 import { nodeError } from './nodeError.ts';
 import { isNewSyncEnabled } from './syncIdentity.ts';
 import { isDataSetId } from '../src/sync/model.ts';
-import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME, NEW_SYNC_SETTING_VERSION } from '../src/shared/newSyncSetting.ts';
+import {
+  ACTIVATION_RESET_DETAIL,
+  NEW_SYNC_IPC,
+  NEW_SYNC_SETTING_FILE_NAME,
+  NEW_SYNC_SETTING_VERSION,
+  mergeActivationRecord,
+} from '../src/shared/newSyncSetting.ts';
 import type {
   ActivationRecord,
   ActivationRecordPatch,
@@ -88,8 +94,18 @@ function isGalleryProbeResult(v: unknown): boolean {
 
 const GALLERY_COPY_STATUSES = new Set(['done', 'nothingToCopy', 'passwordMismatch', 'cancelled', 'unsupported', 'failed', 'skipped']);
 
+/** 雲端（target、reset.from）：網址和使用者名稱兩個字串，不准有別的欄位（絕不放密碼） */
+const isTarget = (v: unknown): boolean => isPlainObject(v) && onlyKeys(v, ['url', 'username']) && typeof v.url === 'string' && typeof v.username === 'string';
+
+/** 步驟以外的欄位的檢查 */
+const OTHER_CHECKS: Record<'target' | 'reset' | 'completedAt', (v: unknown) => boolean> = {
+  target: isTarget,
+  reset: (v) => isPlainObject(v) && onlyKeys(v, ['at', 'detail', 'from']) && isTime(v.at) && v.detail === ACTIVATION_RESET_DETAIL && isOptional(v.from, isTarget),
+  completedAt: isTime,
+};
+
 /** 每一步的檢查（不認得的步驟名稱一律不接受） */
-const STEP_CHECKS: Record<Exclude<keyof ActivationRecord, 'completedAt'>, (o: Obj) => boolean> = {
+const STEP_CHECKS: Record<Exclude<keyof ActivationRecord, keyof typeof OTHER_CHECKS>, (o: Obj) => boolean> = {
   probe: (o) =>
     onlyKeys(o, [...STEP_KEYS, 'result', 'support']) && isStepBase(o) && isOptional(o.result, isProbeResult) && isOptional(o.support, isSupport),
   firstSync: (o) => onlyKeys(o, STEP_KEYS) && isStepBase(o),
@@ -104,7 +120,7 @@ const STEP_CHECKS: Record<Exclude<keyof ActivationRecord, 'completedAt'>, (o: Ob
   savepoint: (o) => onlyKeys(o, [...STEP_KEYS, 'name']) && isStepBase(o) && isOptional(o.name, (x) => typeof x === 'string'),
 };
 
-const ACTIVATION_KEYS = [...Object.keys(STEP_CHECKS), 'completedAt'];
+const ACTIVATION_KEYS = [...Object.keys(STEP_CHECKS), ...Object.keys(OTHER_CHECKS)];
 
 /** 啟用紀錄（或要合併進去的一部分）：每個出現的步驟都要完全合格；不合格回 null */
 export function parseActivationPatch(raw: unknown): ActivationRecordPatch | null {
@@ -114,7 +130,9 @@ export function parseActivationPatch(raw: unknown): ActivationRecordPatch | null
     if (step === undefined) continue;
     if (!isPlainObject(step) || !check(step)) return null;
   }
-  if (!isOptional(raw.completedAt, isTime)) return null;
+  for (const [key, check] of Object.entries(OTHER_CHECKS)) {
+    if (!isOptional(raw[key], check)) return null;
+  }
   // 經過 JSON 來回一次：不留下任何共用的參照（畫面傳來的物件、之後再改也不影響）
   return JSON.parse(JSON.stringify(raw)) as ActivationRecordPatch;
 }
@@ -148,12 +166,14 @@ export interface NewSyncSettingStore {
   /** 原子寫入整份開關檔；格式不對時丟 TypeError，不寫 */
   write(setting: NewSyncSetting): void;
   /**
-   * 用戶按開關：打開記 enabledAt＝現在，關掉記 disabledAt＝現在；另一個時間和 activation 都保留（關了再開會接著做）。
+   * 用戶按開關：打開記 enabledAt＝現在，關掉記 disabledAt＝現在；另一個時間和 activation 都保留（關了再開會接著做），
+   * 只有關著時打開（OFF→ON）會拿掉 activation.probe（重新檢查雲端）。
    * 原本的檔壞掉時，先改名保留成 <檔名>.corrupt-<時間>，再從空的開始。回傳寫進去的內容
    */
   setEnabled(enabled: boolean): NewSyncSetting;
   /**
-   * 把啟用步驟合併進 activation：patch 裡有的步驟整個換掉，沒有的步驟保留，不會被刪掉。
+   * 把啟用步驟合併進 activation（mergeActivationRecord）：patch 裡有的步驟整個換掉，沒有的步驟保留；
+   * 只有 patch 帶了和紀錄不一樣的 target（換了雲端）時，之前的步驟全部拿掉、留下 reset。
    * 還沒有開關檔時（沙盒 --new-sync，新同步是環境變數打開的）建一個 enabled: false 的檔來放紀錄。
    * 開關檔壞掉時丟錯，不改寫。回傳合併後的 activation
    */
@@ -269,12 +289,16 @@ export function createNewSyncSettingStore({
       if (current.corrupt && fs.existsSync(file)) renameWithRetry(file, `${file}.corrupt-${stamp(now())}`);
       const prev = current.setting;
       const at = now();
+      // 關著時打開（OFF→ON）：上次「檢查雲端」的結果不算數（關著的時候雲端設定可能改過，伺服器也可能換了），
+      // 拿掉 probe，第一次同步前一定重新檢查；檢查通過時發現換了雲端，其他步驟也會從頭再做（mergeActivationRecord）
+      const { probe: _staleProbe, ...kept } = prev?.activation ?? {};
+      const activation = enabled && prev?.enabled !== true ? kept : (prev?.activation ?? {});
       const next: NewSyncSetting = {
         v: NEW_SYNC_SETTING_VERSION,
         enabled,
         enabledAt: enabled ? at : (prev?.enabledAt ?? null),
         disabledAt: enabled ? (prev?.disabledAt ?? null) : at,
-        activation: prev?.activation ?? {},
+        activation,
       };
       write(next);
       return next;
@@ -289,7 +313,7 @@ export function createNewSyncSettingStore({
         disabledAt: null,
         activation: {},
       };
-      const next: NewSyncSetting = { ...base, activation: { ...base.activation, ...patch } };
+      const next: NewSyncSetting = { ...base, activation: mergeActivationRecord(base.activation, patch, now()) };
       write(next);
       return next.activation;
     },

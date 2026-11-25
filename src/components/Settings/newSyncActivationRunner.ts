@@ -68,6 +68,8 @@ function createActivationRunner(sync: ActivationProgressSync): ActivationRunner 
   let state: ActivationRunnerState = { running: null, progress: null, results: {} };
   const listeners = new Set<() => void>();
   const autoRan = new Set<ActivationStep>();
+  // 最近看到的 activation.reset.at（undefined＝還沒看過紀錄）
+  let seenResetAt: number | null | undefined;
   let abort: { aborted: boolean } | null = null;
 
   const update = (patch: Partial<ActivationRunnerState>) => {
@@ -141,6 +143,13 @@ function createActivationRunner(sync: ActivationProgressSync): ActivationRunner 
       };
     },
     autoRun: (step, record, mode) => {
+      // 換了雲端、步驟從頭再做（activation.reset 變了）：這次開 App 之前的結果都是舊雲端的，不算數；每一步可以再自動做一次
+      const resetAt = record?.reset?.at ?? null;
+      if (resetAt !== seenResetAt) {
+        seenResetAt = resetAt;
+        autoRan.clear();
+        if (!state.running && Object.keys(state.results).length > 0) update({ results: {} });
+      }
       if (state.running || mode !== 'active' || autoRan.has(step)) return;
       if (step === 'galleryProbe' && !record?.galleryProbe) {
         autoRan.add(step);

@@ -56,8 +56,32 @@ export interface ActivationStepRecord {
   detail?: string;
 }
 
+/** 啟用紀錄是對哪個雲端做的（網址＋使用者名稱，整理過；絕不含密碼） */
+export interface ActivationTarget {
+  url: string;
+  username: string;
+}
+
+/** 換了雲端、啟用的步驟從頭再做時留的紀錄 */
+export interface ActivationReset {
+  at: number;
+  detail: typeof ACTIVATION_RESET_DETAIL;
+  /** 之前那個雲端 */
+  from?: ActivationTarget;
+}
+
+/** ActivationReset.detail：雲端網址或使用者名稱和之前做步驟時的不一樣 */
+export const ACTIVATION_RESET_DETAIL = 'targetChanged';
+
 /** 啟用的進度（§2 電腦版 ON 的六步）；每一步做完記一次，之後重開 App 從沒做完的那步接著做 */
 export interface ActivationRecord {
+  /**
+   * 這些步驟是對哪個雲端做的（檢查雲端通過時記下）。之後檢查雲端通過時的雲端和這個不一樣，
+   * 之前的步驟都不算數，從頭再做（mergeActivationRecord），留下 reset
+   */
+  target?: ActivationTarget;
+  /** 最近一次因為換了雲端、步驟從頭再做的紀錄 */
+  reset?: ActivationReset;
   /** ① 檢查雲端（S6）：engine.probe() 的結果；有值才會開始第一次同步 */
   probe?: ActivationStepRecord & { result?: ActivationProbeResult; support?: ActivationSupport };
   /** ② 第一次同步（轉換、上傳）成功 */
@@ -86,6 +110,41 @@ export interface ActivationRecord {
   savepoint?: ActivationStepRecord & { name?: string };
   /** ⑥ 全部做完的時間 */
   completedAt?: number;
+}
+
+/**
+ * 整理成可以比較的雲端：網址去掉頭尾空白、網址裡的帳號密碼、結尾的斜線，協定和主機名稱改小寫（URL 的規則）；
+ * 使用者名稱去掉頭尾空白。網址看不懂時只去掉空白和結尾斜線
+ */
+export function activationTargetOf(url: string, username: string): ActivationTarget {
+  const trimmed = url.trim();
+  let normalized: string;
+  try {
+    const u = new URL(trimmed);
+    u.username = '';
+    u.password = '';
+    u.hash = '';
+    normalized = `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+  } catch {
+    normalized = trimmed.replace(/\/+$/, '');
+  }
+  return { url: normalized, username: username.trim() };
+}
+
+export const sameActivationTarget = (a: ActivationTarget | null | undefined, b: ActivationTarget | null | undefined): boolean =>
+  Boolean(a && b && a.url === b.url && a.username === b.username);
+
+/**
+ * 把一部分合併進啟用紀錄（主程序的開關檔、畫面寫不進去時記憶體裡的那份、測試的假的都照這個）：
+ * patch 裡有的步驟整個換掉，沒有的保留。patch 帶了 target、而且和紀錄裡的不一樣（換了雲端）時，
+ * 之前的步驟都不算數：全部拿掉，留下 reset（什麼時候、之前是哪個雲端），再放上 patch。
+ * 紀錄裡還沒有 target（第一次、或舊版的紀錄）時直接記上，不拿掉步驟
+ */
+export function mergeActivationRecord(base: ActivationRecord, patch: ActivationRecordPatch, now: number): ActivationRecord {
+  if (patch.target && base.target && !sameActivationTarget(patch.target, base.target)) {
+    return { ...patch, reset: { at: now, detail: ACTIVATION_RESET_DETAIL, from: base.target } };
+  }
+  return { ...base, ...patch };
 }
 
 /** 新圖庫本來就有、大小不一樣，用戶還沒選「分開保留」的（圖庫檔名） */

@@ -47,6 +47,7 @@ import {
   MASTER_LOCKED_NOTE,
   ACTIVATION_KEEP_SEPARATELY_BUTTON,
   ACTIVATION_KEEP_SEPARATELY_HINT,
+  activationResetText,
   enableStepStateText,
   preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
@@ -56,6 +57,7 @@ import { PROBE_RESET_DETAIL, cloudTargetChanged, nextActivationStep } from '../s
 import type { LegacyCopyResult, LegacyCopyProgress } from '../src/platform/legacyGalleryCopy.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import { CLOUD_DOWNLOAD_NOT_FOUND_REASON } from '../src/shared/errorMessages.ts';
+import { mergeActivationRecord } from '../src/shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult, NewSyncSettingSetResult } from '../src/shared/newSyncSetting.ts';
 import { LsyncError, encodeLsync } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
@@ -581,7 +583,7 @@ function fakeController(initial: ActivationRecord, statusPatch: Partial<DesktopS
     },
     getActivation: async () => status.activation ?? null,
     recordActivation: async (patch: Partial<ActivationRecord>) => {
-      status = { ...status, activation: { ...(status.activation ?? {}), ...patch } };
+      status = { ...status, activation: mergeActivationRecord(status.activation ?? {}, patch, 4242) };
       for (const l of listeners) l();
       return status.activation ?? null;
     },
@@ -776,6 +778,48 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     expect(stepState(m, 'galleryCopy')).toBe('done');
     expect(textOf(item())).toContain('有 2 張你選了分開保留（cat.jpg、dog.png）');
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    m.unmount();
+  });
+
+  it('F14 第 1 點：換了雲端、步驟從頭再做（reset）：清單上面說明原因；這次開 App 自動做過的步驟會再自動做一次，舊的結果不留', async () => {
+    const A = { url: 'https://a.example.test/dav', username: 'u' };
+    const B = { url: 'https://b.example.test/dav', username: 'u' };
+    const c = fakeController({ target: A, probe: ok, firstSync: ok });
+    steps.runGalleryProbe.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ galleryProbe: { ...ok, detail: 'ok' } });
+      return { status: 'ok', result: { ok: true, reportsSize: true, move: 'keepsExisting', copy: 'keepsExisting', problems: [] } };
+    });
+    steps.runLegacyGalleryCopy.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      const record = { ...ok, status: 'nothingToCopy' as const, total: 0 };
+      await ctx.controller.recordActivation({ galleryCopy: record });
+      return { status: 'ran', result: copyResult({ status: 'nothingToCopy', total: 0, copied: 0 }), overwroteServer: false, record };
+    });
+    steps.createActivationSavepoint.mockImplementation(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at });
+      return { status: 'created', uploaded: true, result: {} };
+    });
+    const m = mountProgress(c);
+    await settle();
+    expect(nextActivationStep(c.status.activation)).toBe('completed');
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
+    expect(m.html()).not.toContain('從頭再做一次');
+
+    // 檢查雲端通過時發現換成 B：之前的步驟都不算數
+    await act(async () => {
+      await c.sync.recordActivation({ target: B, probe: ok });
+    });
+    expect(c.status.activation).toEqual({ target: B, probe: ok, reset: { at: 4242, detail: 'targetChanged', from: A } });
+    expect(textOf(m.container)).toContain(activationResetText(c.status.activation!.reset!));
+    expect(textOf(m.container)).toContain('之前是 https://a.example.test/dav');
+    await act(async () => {
+      await c.sync.recordActivation({ firstSync: ok });
+    });
+    await settle();
+    // ③④⑤ 對 B 再自動做一次
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(2);
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(2);
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(2);
+    expect(nextActivationStep(c.status.activation)).toBe('completed');
     m.unmount();
   });
 

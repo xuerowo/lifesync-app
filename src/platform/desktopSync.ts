@@ -29,7 +29,8 @@
 //   主密碼一經用上就不換（新同步開著時不能改主密碼，S5）
 // - 有 activation（開關檔裡的啟用紀錄）時，第一次同步前先檢查雲端（newSyncActivation.ts 的 runSyncProbe）：
 //   沒通過就擋下，什麼都不轉換、不上傳；試出來不支援的 COPY、MOVE 記下來，之後開 App 交給引擎（options.support）；
-//   第一次同步成功時記下 firstSync
+//   第一次同步成功時記下 firstSync。檢查通過時也記下是哪個雲端（activation.target，網址＋使用者名稱）：
+//   上次通過的是別的雲端（或紀錄裡沒有雲端）時一定再檢查；檢查通過時發現換了雲端，之前的步驟都從頭再做（mergeActivationRecord）
 // configSource 不給（'test'）、沒有 activation 時，行為和以前完全一樣。
 
 import { createElectronBackend } from './appData.ts';
@@ -73,6 +74,7 @@ import type { ElectronAPI, SnapshotResult } from '../types/electronApi.ts';
 import { decryptData } from '../utils/crypto.ts';
 import { desktopUserConfigMissingText } from '../domain/newSyncText.ts';
 import type { CloudConfigField } from '../domain/newSyncText.ts';
+import { activationTargetOf, mergeActivationRecord, sameActivationTarget } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, ActivationRecordPatch, ActivationSupport, NewSyncConfigSource, NewSyncSettingResult } from '../shared/newSyncSetting.ts';
 import { PROBE_RESET_DETAIL, ipcActivationStore, isProbeReset, runSyncProbe } from './newSyncActivation.ts';
 import type { ActivationStore } from './newSyncActivation.ts';
@@ -768,8 +770,9 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       console.error('[desktopSync] 啟用紀錄寫不進去:', error);
       next = null;
     }
-    // 寫不進去時，記憶體裡照樣記上（這次 App 開著時不重做；下次開 App 從沒記到的那步再做）
-    activationRecord = next ?? { ...(activationRecord ?? {}), ...patch };
+    // 寫不進去時，記憶體裡照樣記上（這次 App 開著時不重做；下次開 App 從沒記到的那步再做）。
+    // 合併的方式和主程序一樣（換了雲端時之前的步驟都不算數）
+    activationRecord = next ?? mergeActivationRecord(activationRecord ?? {}, patch, now());
     publish({ activation: activationRecord });
     return next;
   };
@@ -800,7 +803,12 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       const generation = configGeneration;
       if (probeReset) await probeReset;
       const record = activation ? await readActivation() : null;
-      const probed = !probeRequired && record?.probe?.ok === true;
+      // 上次檢查通過的是同一個雲端才算（F14 第 1 點：紀錄裡沒有雲端、或是別的雲端時，一定再檢查一次；
+      // 檢查通過時記下這個雲端，和紀錄裡的不一樣就從頭再做）
+      const probed =
+        !probeRequired &&
+        record?.probe?.ok === true &&
+        sameActivationTarget(record.target, activationTargetOf(connection.connection.url ?? '', connection.connection.username ?? ''));
       const support: ActivationSupport | undefined = probed ? record.probe?.support : undefined;
       const created = createSyncEngine({
         transport,
@@ -851,7 +859,9 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     if (gate.running) return gate.running;
     if (gate.blocked && trigger !== 'manual') return gate.blocked;
     const run = (async (): Promise<SyncOutcome | null> => {
-      const probe = await runSyncProbe(e, { recordActivation, now });
+      const access = accessOf.get(e);
+      const target = access ? activationTargetOf(access.connection.url ?? '', access.connection.username ?? '') : undefined;
+      const probe = await runSyncProbe(e, { recordActivation, now, ...(target ? { target } : {}) });
       if (probe.status === 'ok') {
         if (generationOf.get(e) === configGeneration) probeRequired = false;
         gateOf.set(e, { passed: true });
