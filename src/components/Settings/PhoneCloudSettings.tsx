@@ -44,7 +44,9 @@ const primaryButtonClass =
   'px-4 py-2 rounded-2xl bg-sky-500 border-2 border-sky-500 text-white text-xs md:text-sm font-black hover:bg-sky-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 const inputClass =
   'w-full px-4 py-3 rounded-2xl bg-white border-2 border-sky-100 focus:border-sky-400 outline-none text-sm font-medium text-sky-900';
-const labelClass = 'block text-xs md:text-sm font-bold text-sky-700 mb-1';
+// 按鈕列：手機上（768 以下）排成一個一個整排寬，「測試連線」不會被擠成好幾行
+const buttonRowClass = 'flex flex-wrap gap-3 max-md:flex-col';
+const labelClass ='block text-xs md:text-sm font-bold text-sky-700 mb-1';
 const hintClass = 'mt-1 text-[11px] md:text-xs font-bold text-sky-600 leading-relaxed';
 
 // 手機鍵盤不要自動大寫、自動修正（網址、帳號、密碼都會被改壞）
@@ -135,7 +137,7 @@ export const PhoneCloudSettingsView = ({
                 : '這個版本沒有內建測試用的雲端設定。'}
           </p>
         )}
-        <div className="flex flex-wrap gap-3">
+        <div className={buttonRowClass}>
           <button type="button" onClick={onTest} disabled={busy !== null || config.status !== 'ok'} className={buttonClass}>
             {busy === 'test' ? '測試中……' : '測試連線'}
           </button>
@@ -247,7 +249,7 @@ export const PhoneCloudSettingsView = ({
           <input type="checkbox" checked={showSecrets} onChange={(e) => onShowSecrets(e.target.checked)} className="w-4 h-4" />
           顯示我輸入的密碼
         </label>
-        <div className="flex flex-wrap gap-3">
+        <div className={buttonRowClass}>
           <button type="button" onClick={onTest} disabled={busy !== null} className={buttonClass}>
             {busy === 'test' ? '測試中……' : '測試連線'}
           </button>

@@ -55,8 +55,9 @@ const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = 
   );
 
   return (
-    <div className="app-scroll h-full bg-gradient-to-b from-sky-300 via-sky-100 to-white flex [align-items:safe_center] justify-center p-6 text-sky-950">
-      <div role="alert" className="w-full max-w-xl bg-white/90 rounded-3xl shadow-xl border border-sky-100 p-8">
+    <div className="app-scroll h-full bg-gradient-to-b from-sky-300 via-sky-100 to-white flex [align-items:safe_center] justify-center p-6 max-md:p-4 text-sky-950">
+      {/* 手機上（768 以下）外框和卡片的留白小一點，文字比較寬 */}
+      <div role="alert" className="w-full max-w-xl bg-white/90 rounded-3xl shadow-xl border border-sky-100 p-8 max-md:p-5">
         <div className="text-center">
           <AlertTriangle className="w-14 h-14 text-amber-500 mx-auto mb-4" />
           <h1 className="text-2xl font-black mb-3">資料讀不出來</h1>
