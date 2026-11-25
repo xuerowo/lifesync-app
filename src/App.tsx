@@ -7,6 +7,8 @@ import {
 // Context & Hooks
 import { useAppData } from './contexts/useAppData.ts';
 import { usePomodoroAutoAdvance } from './hooks/usePomodoroAutoAdvance.ts';
+import { usePomodoroNativeAlarm } from './hooks/usePomodoroNativeAlarm.ts';
+import { detectPlatform } from './platform/detect.ts';
 import { useBackHandler, useBackNavigation } from './hooks/useBackHandler.ts';
 import { DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB, backNavStep } from './platform/backStack.ts';
 import { useSystemBarStyle } from './platform/systemBars.ts';
@@ -80,8 +82,9 @@ const App = () => {
   const setClaimQuantity = (quantity: number) => setClaimChoice({ forReward: rewardToShow, quantity });
 
   // --- Pomodoro State ---
-  // 讀取上次存的狀態；程式關閉期間的時間在這裡就處理成「暫停」（見 domain/pomodoroClock.ts 的 loadPomodoroState）
-  const [initialPomodoro] = useState(() => loadPomodoroState(window.localStorage, Date.now()));
+  // 讀取上次存的狀態；電腦版程式關閉期間的時間在這裡就處理成「暫停」（見 domain/pomodoroClock.ts 的 loadPomodoroState）。
+  // Android 版先不處理，等 usePomodoroNativeAlarm 問過手機的鬧鐘紀錄再決定（被滑掉照樣計時，強制停止、重開機才暫停）
+  const [initialPomodoro] = useState(() => loadPomodoroState(window.localStorage, Date.now(), detectPlatform() === 'capacitor' ? { closeRule: 'native' } : undefined));
   const [pomodoroStatus, setPomodoroStatus] = useState(initialPomodoro.status);
   const [pomodoroSettings, setPomodoroSettings] = useState(initialPomodoro.settings);
   const [pomodoroSelectedTaskIds, setPomodoroSelectedTaskIds] = useState(initialPomodoro.selectedTaskIds);
@@ -210,6 +213,14 @@ const App = () => {
   });
   const pomodoroTimeLeft = (pomodoroStatus === 'focus' || pomodoroStatus === 'break') && !pomodoroAwaiting ? pomodoroClockState.timeLeft : 0;
 
+  // Android 版：番茄鐘的狀態接上手機的鬧鐘（電腦版什麼都不做，回傳 ready: true、systemRings: false）
+  const pomodoroNativeAlarm = usePomodoroNativeAlarm({
+    status: pomodoroStatus, timeline: pomodoroTimeline, phaseLength: pomodoroPhaseLength, isPaused: pomodoroIsPaused,
+    showSummary: pomodoroShowSummary, showSettlement: pomodoroShowSettlement, alarmMuted: pomodoroAlarmMuted,
+    cycles: pomodoroCycles, settings: pomodoroSettings, sessionStartTimeRef: pomodoroSessionStartTimeRef, initialState: initialPomodoro,
+    setTimeline: setPomodoroTimeline, setIsPaused: setPomodoroIsPaused, setAlarmMuted: setPomodoroAlarmMuted, setPhaseLength: setPomodoroPhaseLength,
+  });
+
   // 「時間到」的處理與階段切換放在這一層，切到別的分頁也照常運作
   const {
     startFocus: pomodoroStartFocus,
@@ -227,6 +238,7 @@ const App = () => {
     showSummary: pomodoroShowSummary, setShowSummary: setPomodoroShowSummary,
     timeline: pomodoroTimeline, setTimeline: setPomodoroTimeline,
     alarmMuted: pomodoroAlarmMuted, setAlarmMuted: setPomodoroAlarmMuted,
+    systemRings: pomodoroNativeAlarm.systemRings, suspendTimeouts: !pomodoroNativeAlarm.ready,
   });
 
   const skipLottery = () => {
