@@ -7,6 +7,7 @@
 //   npm run phone:e2e -- --serial emulator-5556       指定模擬器（有好幾台時）
 //   npm run phone:e2e -- --serial <序號> --allow-physical   用接上的實體手機（不會清除 App 資料；要先自己清乾淨）
 //   npm run phone:e2e -- --avd <名稱>                 沒有開著的模擬器時要開哪一台（預設 Medium_Phone_API_36.0）
+//   npm run phone:e2e -- --wait-port 600              8765 有人在用時最多等 600 秒（預設不等，直接不跑）
 //
 // 做的事：
 // 1. 檢查：8765 連接埠沒人用、找到 adb 和裝置
@@ -73,6 +74,8 @@ export interface E2eOptions {
   skipBuild: boolean;
   avd: string;
   only: Set<ScenarioId> | null;
+  /** 8765 有人在用時最多等幾秒（預設 0 = 不等，直接不跑） */
+  waitPortS: number;
   help: boolean;
 }
 
@@ -80,7 +83,7 @@ const SERIAL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,63}$/;
 const AVD_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 
 export function parseE2eArgs(argv: string[]): E2eOptions {
-  const options: E2eOptions = { serial: null, allowPhysical: false, skipBuild: false, avd: DEFAULT_AVD, only: null, help: false };
+  const options: E2eOptions = { serial: null, allowPhysical: false, skipBuild: false, avd: DEFAULT_AVD, only: null, waitPortS: 0, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -106,6 +109,10 @@ export function parseE2eArgs(argv: string[]): E2eOptions {
       const bad = ids.filter((id) => !(SCENARIO_IDS as readonly string[]).includes(id));
       if (bad.length || ids.length === 0) throw new E2eArgsError(`--only 只能填 S1～S16（用逗號分開）：${bad.join(', ') || '(空的)'}`);
       options.only = new Set(ids as ScenarioId[]);
+    } else if (arg === '--wait-port') {
+      const v = value();
+      if (!/^\d{1,5}$/.test(v)) throw new E2eArgsError('--wait-port 後面要接秒數');
+      options.waitPortS = Number(v);
     } else if (arg === '--help' || arg === '-h') options.help = true;
     else throw new E2eArgsError(`看不懂的參數：${arg}`);
   }
@@ -1026,12 +1033,23 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
     const dTitles = (await desktop.noteTitles()) ?? [];
     check(dTitles.includes('存檔點裡有這筆') && !dTitles.includes('存檔點之後才加的'), '電腦沒跟著還原');
     ev.push('電腦也回到存檔點的內容');
-    // 刪除：電腦刪手機建的存檔點
-    const del = await desktop.eval<{ status: string }>(`${HOOK}.deleteSavepoint(${J(psp.id)}).then((r) => r && { status: r.status })`);
-    check(del?.status === 'deleted', `電腦刪存檔點：${del?.status}`);
+    // 刪除（手機同步設計「存檔點」：先刪雲端那份；本機有、雲端那份不見了的照樣列成「只在這台」）
+    const delJs = (id: string) => `${HOOK}.deleteSavepoint(${J(id)}).then((r) => r && { status: r.status, local: r.local ?? null, cloud: r.cloud ?? null })`;
+    type Del = { status: string; local: boolean | null; cloud: boolean | null } | null;
+    const cloudCopy = () => fs.existsSync(path.join(ctx.mock!.davDir, 'LifeSync', 'savepoints', psp.id!));
+    check(cloudCopy(), '手機的存檔點不在雲端上');
+    const del = await desktop.eval<Del>(delJs(psp.id));
+    ev.push(`電腦刪手機建的存檔點：${del?.status}（本機 ${del?.local}、雲端 ${del?.cloud}）；雲端那份${cloudCopy() ? '還在' : '不見了'}`);
+    check(del?.status === 'deleted' && del.cloud && !cloudCopy(), '電腦刪存檔點：雲端那份應該刪掉');
+    check(!((await desktop.eval<P[] | null>(listJs)) ?? []).some((p) => p.id === psp.id), '電腦的清單還有刪掉的存檔點');
+    const onPhone = ((await ctx.phone.eval<P[] | null>(listJs)) ?? []).find((p) => p.id === psp.id);
+    ev.push(`手機的清單：${onPhone ? `還有（本機 ${onPhone.local}、雲端 ${onPhone.cloud}，設計如此：列成「只在這台」）` : '沒有了'}`);
+    check(onPhone && onPhone.local && !onPhone.cloud, '手機自己那份應該留著、標成只在這台');
+    const del2 = await ctx.phone.eval<Del>(delJs(psp.id));
     const phoneFinal = (await ctx.phone.eval<P[] | null>(listJs)) ?? [];
-    check(!phoneFinal.some((p) => p.id === psp.id), '刪掉的存檔點手機還看得到');
-    ev.push('電腦刪掉手機的存檔點後，手機的清單也沒有了');
+    const localFiles = await ctx.app.list('files/sync-savepoints');
+    ev.push(`手機再刪自己那份：${del2?.status}（本機 ${del2?.local}）；之後兩台的清單都沒有，手機的 sync-savepoints 也沒有`);
+    check(del2?.status === 'deleted' && !phoneFinal.some((p) => p.id === psp.id) && !localFiles.some((n) => n.startsWith(psp.id!)), '手機刪自己的存檔點沒刪乾淨');
     const report = await syncUntilIdentical(ctx, desktop, ctx.sandboxDir!);
     check(report.ok, `sync-compare：${report.problems.join('; ')}`);
     ev.push('sync-compare：RESULT: identical');
@@ -1117,7 +1135,9 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
     await desktop.apply(setTickets('0'));
     await desktop.apply(addDailyTask('e2e-dup-task', '兩台都完成的每日任務'));
     let report = await syncUntilIdentical(ctx, desktop, ctx.sandboxDir!);
-    check(report.ok && (await ctx.phone.tickets()) === 0, '準備：兩邊券數應該是 0');
+    check(report.ok, `準備：sync-compare：${report.problems.join('; ')}`);
+    const startTickets = await ctx.phone.tickets();
+    check(startTickets === 0, `準備：手機券數應該是 0（實際 ${startTickets}）`);
     // 兩台各完成一次（中間不同步）
     await desktop.apply(completeDaily('e2e-dup-task', 'e2e-dup-desktop', '兩台都完成的每日任務'));
     await ctx.phone.apply(completeDaily('e2e-dup-task', 'e2e-dup-phone', '兩台都完成的每日任務'));
@@ -1260,11 +1280,17 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
     const problems: string[] = [];
     const overlayCheck = async (label: string) => {
       // 最上層的全螢幕視窗：內容的頂端不能在狀態列底下
-      const r = await ctx.phone.eval<{ found: boolean; contentTop: number; inset: number }>(
-        `(() => { const cs = getComputedStyle(document.documentElement); const inset = parseFloat(cs.getPropertyValue('--safe-area-inset-top')) || 0; const roots = [...document.querySelectorAll('.fixed.inset-0')].filter((e) => e.offsetParent !== null || getComputedStyle(e).position === 'fixed'); const root = roots[roots.length - 1]; if (!root) return { found: false, contentTop: 0, inset }; const child = root.firstElementChild || root; return { found: true, contentTop: child.getBoundingClientRect().top, inset }; })()`,
+      const r = await ctx.phone.eval<{ found: boolean; contentTop: number; contentBottom: number; padTop: number; padBottom: number; inset: number; insetBottom: number; height: number }>(
+        `(() => { const cs = getComputedStyle(document.documentElement); const inset = parseFloat(cs.getPropertyValue('--safe-area-inset-top')) || 0; const insetBottom = parseFloat(cs.getPropertyValue('--safe-area-inset-bottom')) || 0; const roots = [...document.querySelectorAll('.fixed.inset-0')].filter((e) => getComputedStyle(e).position === 'fixed' && e.getBoundingClientRect().height > 0); const root = roots[roots.length - 1]; if (!root) return { found: false, contentTop: 0, contentBottom: 0, padTop: 0, padBottom: 0, inset, insetBottom, height: innerHeight }; const rs = getComputedStyle(root); const child = root.firstElementChild || root; const rect = child.getBoundingClientRect(); return { found: true, contentTop: rect.top, contentBottom: rect.bottom, padTop: parseFloat(rs.paddingTop) || 0, padBottom: parseFloat(rs.paddingBottom) || 0, inset, insetBottom, height: innerHeight }; })()`,
       );
-      ev.push(`${label}：視窗內容頂端 ${r.found ? r.contentTop.toFixed(0) : '-'}px，狀態列 ${r.inset}px`);
-      if (r.found && r.contentTop < r.inset) problems.push(`${label} 的內容被狀態列蓋到`);
+      if (!r.found) {
+        problems.push(`${label}：找不到全螢幕視窗`);
+        return;
+      }
+      ev.push(`${label}：視窗留白 上 ${r.padTop}px／下 ${r.padBottom}px（狀態列 ${r.inset}px、導覽列 ${r.insetBottom}px），內容 ${r.contentTop.toFixed(0)}～${r.contentBottom.toFixed(0)}px／畫面高 ${r.height}px`);
+      if (r.padTop < r.inset) problems.push(`${label} 的上方留白比狀態列少`);
+      if (r.padBottom < r.insetBottom) problems.push(`${label} 的下方留白比導覽列少`);
+      if (r.contentTop < r.inset) problems.push(`${label} 的內容被狀態列蓋到`);
     };
     try {
       for (const night of ['no', 'yes']) {
@@ -1332,7 +1358,7 @@ const scenarios: Record<ScenarioId, ScenarioFn> = {
 
 // ── 主程式 ──────────────────────────────────────────────────────────────────
 
-const HELP = `用法：npm run phone:e2e -- [--skip-build] [--only S7,S8] [--serial <序號> [--allow-physical]] [--avd <模擬器名稱>]`;
+const HELP = `用法：npm run phone:e2e -- [--skip-build] [--only S7,S8] [--serial <序號> [--allow-physical]] [--avd <模擬器名稱>] [--wait-port <秒>]`;
 
 async function findOrStartEmulator(adb: Adb, options: E2eOptions, cleanup: Cleanup, log: (l: string) => void): Promise<ChosenDevice> {
   const list = async () => parseAdbDevices((await adb.run(['devices'])).stdout.toString());
@@ -1438,6 +1464,10 @@ async function main() {
   let exitCode = 1;
   try {
     log(`[e2e] 證據資料夾：${workDir}`);
+    if (options.waitPortS > 0 && !(await isPortFree(MOCK_PORT))) {
+      log(`[e2e] 連接埠 ${MOCK_PORT} 有人在用，最多等 ${options.waitPortS} 秒…`);
+      await waitFor(`連接埠 ${MOCK_PORT} 空出來`, () => isPortFree(MOCK_PORT), { timeoutMs: options.waitPortS * 1000, intervalMs: 2_000 }).catch(() => undefined);
+    }
     await assertMockPortFree();
     const adbExe = defaultAdbPath();
     const hostAdb = new Adb(adbExe, null);

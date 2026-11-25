@@ -70,6 +70,9 @@ describe('phone-e2e 參數', () => {
     ]) {
       expect(() => parseE2eArgs(argv), argv.join(' ')).toThrow(E2eArgsError)
     }
+    expect(() => parseE2eArgs(['--wait-port', 'x'])).toThrow(E2eArgsError)
+    expect(parseE2eArgs(['--wait-port', '600']).waitPortS).toBe(600)
+    expect(parseE2eArgs([]).waitPortS).toBe(0)
     expect(parseE2eArgs(['--serial', 'emulator-5556']).serial).toBe('emulator-5556')
     expect(parseE2eArgs(['--serial', 'R5CT12345', '--allow-physical'])).toMatchObject({ serial: 'R5CT12345', allowPhysical: true })
   })
