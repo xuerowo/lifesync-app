@@ -48,6 +48,16 @@ import type { PomodoroRecord } from './types/data.ts';
 import type { EditingNote, EditingRewardHistory, EditingTask, EditingTaskHistory, RewardStage, RewardToShow } from './types/ui.ts';
 
 
+// 單抽翻開後的卡片寬度（手機，768 px 以下）：螢幕矮的時候卡片跟著變小，「領取獎勵」「稍後領取」不用捲就看得到
+// （第 3 階段計畫修訂 E9 ④：600 px 高的螢幕原本要捲一下）。
+// 卡片是 2:3，高度＝寬度 × 1.5；能給卡片的高度＝畫面高度 − 248 px（彈窗上下留白 48、捲動區上下 32、卡片下方 24、
+// 兩顆按鈕約 128，再多留 16 給放大的字）− 狀態列和手勢列。最寬照舊 280 px（夠高的手機和原本一樣），最窄 160 px。
+// 有「數量」滑桿時再多扣 60 px。電腦版（768 px 以上）不受影響。
+const SINGLE_REVEAL_CARD_WIDTH =
+  'max-md:max-w-[min(280px,max(160px,calc((100dvh_-_248px_-_var(--app-safe-top)_-_var(--app-safe-bottom))*2/3)))]';
+const SINGLE_REVEAL_CARD_WIDTH_WITH_SLIDER =
+  'max-md:max-w-[min(280px,max(160px,calc((100dvh_-_308px_-_var(--app-safe-top)_-_var(--app-safe-bottom))*2/3)))]';
+
 const App = () => {
   const {
     data, updateData, isLoading, getIndicatorStats, completeSubTaskData,
@@ -678,7 +688,7 @@ const App = () => {
           )}
           {rewardStage === 'revealed' && (
             <div className="relative w-full max-w-[95%] md:max-w-lg lg:max-w-xl text-center animate-in zoom-in-50 duration-700 slide-in-from-bottom-10 flex flex-col items-center max-h-[95vh] max-md:max-h-full overflow-y-auto py-4">
-              <div className={`relative w-full max-w-[280px] md:max-w-[320px] aspect-[2/3] rounded-[32px] md:rounded-[40px] overflow-hidden shadow-2xl mb-6 md:mb-8 bg-gray-900 border-4 group transition-transform hover:scale-[1.02] duration-500 shrink-0 flex flex-col ${rewardToShow.rarity === 'UR' ? 'border-rose-500 shadow-rose-500/50' : rewardToShow.rarity === 'SSR' ? 'border-amber-400 shadow-amber-500/50' : rewardToShow.rarity === 'SR' ? 'border-purple-400 shadow-purple-500/50' : rewardToShow.rarity === 'R' ? 'border-sky-400 shadow-sky-500/50' : 'border-slate-400 shadow-slate-500/50'}`}>
+              <div className={`relative w-full max-w-[280px] ${(rewardToShow.totalInStack ?? 0) > 1 ? SINGLE_REVEAL_CARD_WIDTH_WITH_SLIDER : SINGLE_REVEAL_CARD_WIDTH} md:max-w-[320px] aspect-[2/3] rounded-[32px] md:rounded-[40px] overflow-hidden shadow-2xl mb-6 md:mb-8 bg-gray-900 border-4 group transition-transform hover:scale-[1.02] duration-500 shrink-0 flex flex-col ${rewardToShow.rarity === 'UR' ? 'border-rose-500 shadow-rose-500/50' : rewardToShow.rarity === 'SSR' ? 'border-amber-400 shadow-amber-500/50' : rewardToShow.rarity === 'SR' ? 'border-purple-400 shadow-purple-500/50' : rewardToShow.rarity === 'R' ? 'border-sky-400 shadow-sky-500/50' : 'border-slate-400 shadow-slate-500/50'}`}>
                 <div className="absolute top-4 left-4 md:top-6 md:left-6 z-30 scale-100 md:scale-125 origin-top-left">
                   <RarityBadge rarity={rewardToShow.rarity} />
                 </div>
