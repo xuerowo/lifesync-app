@@ -586,8 +586,10 @@ describe('文字', () => {
   it('暫停原因的說明：各種原因；沒有原因時是電腦版原本那一句', () => {
     expect(stopNoticeText(null)).toBe(DESKTOP_STOP_NOTICE)
     expect(stopNoticeText(undefined)).toBe(DESKTOP_STOP_NOTICE)
-    // 電腦版的番茄鐘畫面上就是這一句（WP6 改用 stopNoticeText 時，電腦版的字不能變）
-    expect(readFileSync(new URL('../src/components/Pomodoro/Pomodoro.tsx', import.meta.url), 'utf8')).toContain(DESKTOP_STOP_NOTICE)
+    // 電腦版的番茄鐘畫面原本寫死的就是這一句；WP6 改用 stopNoticeText 之後字不能變
+    // （畫面上實際顯示的字由 tests/alarmSetupUi.test.tsx 檢查）
+    expect(DESKTOP_STOP_NOTICE).toBe('程式關閉期間不計時，已暫停在關閉時的剩餘時間；按 ▶ 繼續')
+    expect(readFileSync(new URL('../src/components/Pomodoro/Pomodoro.tsx', import.meta.url), 'utf8')).toContain('stopNoticeText(')
     expect(stopNoticeText('forceStop')).toContain('被強制停止')
     expect(stopNoticeText('forceStop', false)).toContain('可能是手機的清理或省電功能')
     expect(stopNoticeText('reboot')).toContain('重新開機')

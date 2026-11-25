@@ -13,6 +13,11 @@ import { completionRewardTickets } from '../../domain/tasks.ts';
 import { addableSessionTasks, nextBreakInfo, normalizePomodoroSettings, POMODORO_RANGES, pomodoroCandidateTasks, pomodoroSettlementTickets, settlePomodoroTickets } from '../../domain/pomodoro.ts';
 import AddSessionTaskPicker from './AddSessionTaskPicker.tsx';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
+import { useAlarmPreflight } from '../../hooks/useAlarmPreflight.ts';
+import { stopNoticeOffersSetup, stopNoticeText } from '../../domain/pomodoroNative.ts';
+import { loadStopNotice, POMODORO_STOP_NOTICE_KEY, stopNoticeForPause } from '../../domain/pomodoroStopNotice.ts';
+import { SETUP_TEXTS } from '../../domain/alarmSetup.ts';
+import { detectPlatform } from '../../platform/detect.ts';
 import { sortTasksLikePlanList } from '../../shared/taskOrder.ts';
 import type { PomodoroSettings, PomodoroStatus } from '../../domain/pomodoro.ts';
 import type { Awaiting } from '../../domain/pomodoroClock.ts';
@@ -119,6 +124,9 @@ const Pomodoro = ({
   const [isAddingTask, setIsAddingTask] = useState(false);
   // 結算畫面的兩個按鈕都有後果（領券／作廢），沒有安全的關法：Android 返回鍵不做事
   useBackHandler(showSettlement, null);
+  // 手機版：從待機開始前先檢查鬧鐘的設定（電腦版直接開始，什麼都不多畫）
+  const onPhone = detectPlatform() === 'capacitor';
+  const preflight = useAlarmPreflight({ pomodoroIdle: status === 'idle' });
 
   // 設定一律經過整理再存（長休息的值保證是範圍內的整數）
   const updateSettings = (patch: Partial<PomodoroSettings>) => setSettings(prev => normalizePomodoroSettings({ ...prev, ...patch }));
@@ -248,7 +256,7 @@ const Pomodoro = ({
       'pomodoroTotalAccumulated', 'pomodoroCurrentSessionDuration', 'pomodoroCycles',
       'pomodoroShowSettlement', 'pomodoroTimeline', 'pomodoroCurrentCycleWorkDuration',
       'pomodoroShowSummary', 'pomodoroSessionStats', 'pomodoroSessionStartTime', 'lastPomodoroTick',
-      'pomodoroAlarmMuted'
+      'pomodoroAlarmMuted', POMODORO_STOP_NOTICE_KEY
     ];
     keysToRemove.forEach(k => localStorage.removeItem(k));
   };
@@ -571,8 +579,8 @@ const Pomodoro = ({
               </div>
 
               <button
-                onClick={startFocus}
-                disabled={candidateTasks.length > 0 && selectedTaskIds.length === 0}
+                onClick={() => preflight.beforeStart(startFocus)}
+                disabled={(candidateTasks.length > 0 && selectedTaskIds.length === 0) || preflight.checking}
                 className="w-full py-4 md:py-5 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl md:rounded-[24px] font-black text-lg md:text-xl shadow-lg shadow-sky-200 transition-all hover:scale-[1.02] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 <Play className="w-5 h-5 md:w-6 md:h-6 fill-current" /> 開始專注
@@ -585,9 +593,14 @@ const Pomodoro = ({
         </div>
         
         <PomodoroHistory />
+        {preflight.sheet}
       </div>
     );
   }
+
+  // 因為 App 停掉而自動暫停時的說明：手機版照 pomodoroStopNotice 說原因（被強制停止、重開機…），電腦版是原本那一句
+  const pausedByAppClose = isPausedByAppClose(sessionTimeline, isPaused);
+  const stopNotice = onPhone && pausedByAppClose ? stopNoticeForPause(loadStopNotice(localStorage), sessionTimeline) : null;
 
   return (
     <div className={`rounded-3xl md:rounded-[48px] p-6 md:p-8 border shadow-2xl animate-in fade-in transition-colors duration-500 flex flex-col items-center justify-center min-h-[450px] md:min-h-[500px] relative overflow-hidden ${
@@ -640,11 +653,22 @@ const Pomodoro = ({
             ? (status === 'break' ? '休息時間到了，準備好就開始專注' : `時間到！完成第 ${cycles} 輪`)
             : status === 'flow' ? '享受心流時刻' : status === 'break' ? '深呼吸，放鬆一下' : '保持專注，你做得到'}
         </p>
-        {isPausedByAppClose(sessionTimeline, isPaused) && (
+        {pausedByAppClose && (
           <p className="mt-2 px-4 py-2 rounded-2xl bg-white/70 border border-amber-200 text-[11px] md:text-xs font-bold text-amber-700 text-center">
-            程式關閉期間不計時，已暫停在關閉時的剩餘時間；按 ▶ 繼續
+            {stopNoticeText(stopNotice?.cause, stopNotice?.confirmed)}
+            {stopNotice && stopNoticeOffersSetup(stopNotice.cause) && (
+              <button
+                type="button"
+                onClick={preflight.openSetup}
+                disabled={preflight.checking}
+                className="block mx-auto mt-2 min-h-[40px] px-4 rounded-2xl bg-amber-500 text-white text-[13px] font-black disabled:opacity-50"
+              >
+                {SETUP_TEXTS.again}
+              </button>
+            )}
           </p>
         )}
+        {preflight.sheet}
       </div>
 
       <div className="relative z-10 mb-8 md:mb-12 max-w-sm md:max-w-md w-full animate-in slide-up">

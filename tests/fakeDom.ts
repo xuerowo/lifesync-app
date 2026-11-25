@@ -120,6 +120,10 @@ class FakeDocument {
   createElement(tag: string): FakeElement {
     return new FakeElement(this, tag.toLowerCase());
   }
+  /** 圖示（svg）用；命名空間不記，轉成 HTML 時和一般元素一樣 */
+  createElementNS(_namespace: string, tag: string): FakeElement {
+    return new FakeElement(this, tag);
+  }
   createTextNode(text: string): FakeText {
     return new FakeText(this, text);
   }
