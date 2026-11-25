@@ -24,10 +24,11 @@ export const ENABLE_NOT_AVAILABLE_TEXT = '只有在電腦版的 LifeSync App 裡
 /** 檢查清單每一項的名稱和說明（照順序；⑤ 可以不做） */
 export const ENABLE_STEP_TEXT = {
   installer: {
-    title: '先留一份現在的安裝檔',
+    title: '先留一份更新前那一版的安裝檔',
     hint:
-      '請把這一版 LifeSync 的安裝檔（「LifeSync Setup ….exe」）另外留一份在你找得到的地方。' +
-      '萬一啟用之後出了問題，可以先關閉新同步；真的不行時，可以用它重新安裝這一版。',
+      '請把更新到這一版之前用的那份 LifeSync 安裝檔（沒有新同步的舊版「LifeSync Setup ….exe」）另外留一份在你找得到的地方，' +
+      '萬一啟用之後出了問題，可以用它裝回舊版。' +
+      '但只裝回舊版不會關掉新同步：要先用設定頁的「關閉新同步…」關掉（或照啟用指南的「退回」步驟做），再裝。',
     checkbox: '我已經留好安裝檔了',
   },
   connection: {

@@ -39,6 +39,7 @@ import {
   ENABLE_MASTER_OK,
   ENABLE_MASTER_WRONG,
   ENABLE_RELAUNCHING_TEXT,
+  ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
   enableStepStateText,
 } from '../src/domain/newSyncEnableText.ts';
@@ -217,6 +218,14 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     expect(m.html()).not.toContain('data-step');
     click(button(m.container, '啟用新同步…'));
     expect(stateOf(m, '①')).toBe(enableStepStateText('todo'));
+    // ① 要留的是更新前（沒有新同步）的那一版；只裝回舊版不會關掉新同步（F12 第 2 點）
+    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.installer.title);
+    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.installer.hint);
+    expect(ENABLE_STEP_TEXT.installer.title).toBe('先留一份更新前那一版的安裝檔');
+    expect(ENABLE_STEP_TEXT.installer.hint).toContain('更新到這一版之前用的那份 LifeSync 安裝檔');
+    expect(ENABLE_STEP_TEXT.installer.hint).toContain('只裝回舊版不會關掉新同步');
+    expect(ENABLE_STEP_TEXT.installer.hint).toContain('「關閉新同步…」');
+    expect(ENABLE_STEP_TEXT.installer.hint).not.toContain('重新安裝這一版');
     for (const s of ['②', '③', '④', '⑤', '⑥']) expect(stateOf(m, s)).toBe(enableStepStateText('locked'));
     // 鎖著的項目沒有按鈕
     expect(hasButton(stepItem(m.container, '②'), '測試連線')).toBe(false);
