@@ -36,9 +36,17 @@ describe('shouldInstallSyncDebugHook', () => {
     }
   })
 
-  it('電腦版有控制器（只有沙盒 --new-sync 才會有）就掛；不問是不是測試版', async () => {
-    const isTestBuild = vi.fn(no)
-    expect(await shouldInstallSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild })).toBe(true)
+  it('電腦版：只有雲端設定來源是 test（沙盒 --new-sync）才掛；不問是不是測試版', async () => {
+    const isTestBuild = vi.fn(yes)
+    expect(await shouldInstallSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild, desktopConfigSource: async () => 'test' })).toBe(true)
+    expect(isTestBuild).not.toHaveBeenCalled()
+  })
+
+  it('電腦版：用戶在設定頁打開的（user）、沒開、問不到、出錯、沒給問法，一律不掛（風險 11）', async () => {
+    const isTestBuild = vi.fn(yes)
+    for (const desktopConfigSource of [async () => 'user' as const, async () => null, async () => Promise.reject(new Error('x')), undefined]) {
+      expect(await shouldInstallSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild, desktopConfigSource })).toBe(false)
+    }
     expect(isTestBuild).not.toHaveBeenCalled()
   })
 
@@ -90,7 +98,9 @@ describe('installSyncDebugHook', () => {
     expect(SYNC_DEBUG_GLOBAL in target).toBe(false)
     expect(await installSyncDebugHook(null, { platform: 'electron', isTestBuild: async () => true }, target)).toBe(false)
     expect(SYNC_DEBUG_GLOBAL in target).toBe(false)
-    expect(await installSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild: async () => false }, target)).toBe(true)
+    expect(await installSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild: async () => false, desktopConfigSource: async () => 'user' }, target)).toBe(false)
+    expect(SYNC_DEBUG_GLOBAL in target).toBe(false)
+    expect(await installSyncDebugHook(fakeController(), { platform: 'electron', isTestBuild: async () => false, desktopConfigSource: async () => 'test' }, target)).toBe(true)
     expect(SYNC_DEBUG_GLOBAL).toBe('__lifesyncSyncDebug')
     expect(typeof (target[SYNC_DEBUG_GLOBAL] as { syncNow?: unknown }).syncNow).toBe('function')
   })
@@ -128,9 +138,13 @@ describe('getDesktopSync 掛除錯掛鉤', () => {
     expect(hookModuleLoaded).toBe(false)
   })
 
-  it('沙盒加 --new-sync（主程序給身分檔）：掛上 window.__lifesyncSyncDebug', async () => {
+  const settingResult = (configSource: 'test' | 'user') => async () => ({ active: true, configSource, setting: null, corrupt: false })
+
+  it('沙盒加 --new-sync（主程序給身分檔，雲端設定來源 test）：掛上 window.__lifesyncSyncDebug', async () => {
     vi.resetModules()
-    const win: Record<string, unknown> = { electronAPI: { syncIdentityGet: async () => ({ ok: true, identity }) } }
+    const win: Record<string, unknown> = {
+      electronAPI: { syncIdentityGet: async () => ({ ok: true, identity }), newSyncSettingGet: settingResult('test') },
+    }
     vi.stubGlobal('window', win)
     const mod = await import('../src/platform/desktopSync.ts')
     const controller = await mod.getDesktopSync()
@@ -138,6 +152,28 @@ describe('getDesktopSync 掛除錯掛鉤', () => {
     await vi.waitFor(() => expect(win.__lifesyncSyncDebug).toBeTruthy())
     const hook = win.__lifesyncSyncDebug as { status: () => { mode: string }; deviceId: () => string | null }
     expect(hook.status().mode).toBe('loading')
+  })
+
+  it('用戶在設定頁打開新同步（來源 user）：有控制器，但沒有掛鉤（風險 11）', async () => {
+    vi.resetModules()
+    const newSyncSettingGet = vi.fn(settingResult('user'))
+    const win: Record<string, unknown> = { electronAPI: { syncIdentityGet: async () => ({ ok: true, identity }), newSyncSettingGet } }
+    vi.stubGlobal('window', win)
+    const mod = await import('../src/platform/desktopSync.ts')
+    expect(await mod.getDesktopSync()).not.toBeNull()
+    await vi.waitFor(() => expect(newSyncSettingGet).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(win.__lifesyncSyncDebug).toBeUndefined()
+  })
+
+  it('主程序沒有 newSyncSettingGet（問不到來源）：不掛', async () => {
+    vi.resetModules()
+    const win: Record<string, unknown> = { electronAPI: { syncIdentityGet: async () => ({ ok: true, identity }) } }
+    vi.stubGlobal('window', win)
+    const mod = await import('../src/platform/desktopSync.ts')
+    expect(await mod.getDesktopSync()).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(win.__lifesyncSyncDebug).toBeUndefined()
   })
 
   it('Android 正式版：有控制器也不掛；測試版才掛', async () => {

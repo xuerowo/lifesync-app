@@ -16,10 +16,17 @@ export interface SyncTestConfig {
  * - NO_CLOUD_CONFIG：沒有雲端設定（測試版：建置時沒帶到測試用設定，要用 npm run android:apk 重新建置；
  *   正式版：用戶還沒填）
  * - CLOUD_CONFIG_UNREADABLE：正式版存的設定讀不出來（金鑰失效、檔案壞了），請用戶重新輸入
+ * 電腦版才有的錯誤碼：
+ * - USER_CONFIG：新同步是用戶在設定頁打開的（第 6 階段，雲端設定來源是 user）：沒有測試用設定，
+ *   畫面改用自己的 data.cloudConfig
  */
 export type SyncTestConfigResult =
   | { ok: true; config: SyncTestConfig }
-  | { ok: false; code: 'NEW_SYNC_DISABLED' | 'NO_TEST_CONFIG' | 'BAD_TEST_CONFIG' | 'NO_CLOUD_CONFIG' | 'CLOUD_CONFIG_UNREADABLE'; error: string };
+  | {
+      ok: false;
+      code: 'NEW_SYNC_DISABLED' | 'NO_TEST_CONFIG' | 'BAD_TEST_CONFIG' | 'NO_CLOUD_CONFIG' | 'CLOUD_CONFIG_UNREADABLE' | 'USER_CONFIG';
+      error: string;
+    };
 
 /** IPC sync-savepoint-local 的請求（檔名一律是存檔點檔名，見 src/sync/cloudLayout.ts） */
 export type SavepointLocalRequest =

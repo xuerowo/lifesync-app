@@ -5,9 +5,11 @@ import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import type { IpcMainEvent, MenuItemConstructorOptions, WebContents } from 'electron';
 import { setupCloudHandlers, setAbortFlag } from './cloudManager.ts';
-import { setupSyncDavHandlers } from './syncDavHandlers.ts';
-import { createSyncIdentityStore, isNewSyncEnabled, recordCommittedWrite, setupSyncIdentityHandlers } from './syncIdentity.ts';
+import { performNewSyncPreflight, setupSyncDavHandlers } from './syncDavHandlers.ts';
+import { createSyncIdentityStore, isNewSyncEnabled, newSyncConfigSource, recordCommittedWrite, setupSyncIdentityHandlers } from './syncIdentity.ts';
 import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
+import type { CloseSyncHandle } from './newSyncMain.ts';
+import { createNewSyncSettingStore, dataFileHasSyncMeta, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByContent, removeLeftoverGalleryTemps } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -47,6 +49,8 @@ const __dirname = path.dirname(__filename);
 
 
 let mainWindow: BrowserWindow | undefined;
+/** 關窗前同步（新同步沒開、還沒有視窗時 null） */
+let closeSync: CloseSyncHandle | null = null;
 let abortLocalSync = false;
 
 // 數據文件路徑
@@ -231,8 +235,8 @@ function createWindow() {
 
   focusDiagnostics.attach(mainWindow);
 
-  // 新同步打開時（只在沙盒加 --new-sync）：關窗先藏起視窗、讓畫面存檔並同步，最多等幾秒（A11）。沒開時什麼都不註冊
-  setupCloseSync(mainWindow, ipcMain, { enabled: NEW_SYNC_ENABLED });
+  // 新同步打開時：關窗先藏起視窗、讓畫面存檔並同步，最多等幾秒（A11）。沒開時什麼都不註冊
+  closeSync = setupCloseSync(mainWindow, ipcMain, { enabled: NEW_SYNC_ENABLED });
 
   if (process.env.LIFESYNC_DEBUG === '1') attachDebugOutput(mainWindow.webContents);
 
@@ -296,13 +300,42 @@ app.on('window-all-closed', () => {
 // 註冊雲端處理程序
 setupCloudHandlers(ipcMain, { GALLERY_DIR });
 
-// 新同步（階段 1 只在沙盒加 --new-sync 時開；沒開時這兩個處理程序只回 NEW_SYNC_DISABLED，身分檔不會被建立）
-const NEW_SYNC_ENABLED = isNewSyncEnabled(process.env);
+// 新同步的開關（第 6 階段 S1–S3）：沙盒加 --new-sync（測試開關），或用戶在設定頁打開的開關檔
+// <userData>/lifesync-new-sync.json。啟動時讀一次就固定，改開關要重新啟動 App 才生效。
+// 開關檔只讀不建立；沒有檔或壞掉＝關（壞掉時記一行警告，不改寫）。
+const newSyncSettingStore = createNewSyncSettingStore({ dir: app.getPath('userData') });
+const NEW_SYNC_SETTING_AT_START = newSyncSettingStore.read().setting;
+const NEW_SYNC_ENABLED = isNewSyncEnabled(process.env, NEW_SYNC_SETTING_AT_START);
+/** test＝沙盒的測試用雲端設定；user＝用戶自己的 data.cloudConfig；沒開時 null */
+const NEW_SYNC_CONFIG_SOURCE = newSyncConfigSource(process.env, NEW_SYNC_SETTING_AT_START);
+
+// 新同步沒開時這兩個處理程序只回 NEW_SYNC_DISABLED，身分檔不會被建立
 const syncIdentity = createSyncIdentityStore({ dir: app.getPath('userData'), enabled: NEW_SYNC_ENABLED });
 setupSyncIdentityHandlers(ipcMain, syncIdentity);
+// 連線的防護照 LIFESYNC_DATA_DIR：安裝版不限主機、沙盒只准連本機（用戶自己打開的也一樣）；都只准一條連線、不跟轉址
 setupSyncDavHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED });
-// 沙盒的測試用雲端設定、本機存檔點資料夾（沒開時不註冊）
-setupNewSyncMainHandlers(ipcMain, { enabled: NEW_SYNC_ENABLED, env: process.env, dataDir: DATA_DIR });
+// 測試用雲端設定（來源是 user 時回 USER_CONFIG）、本機存檔點資料夾（沒開時不註冊）
+setupNewSyncMainHandlers(ipcMain, {
+  enabled: NEW_SYNC_ENABLED,
+  env: process.env,
+  dataDir: DATA_DIR,
+  configSource: NEW_SYNC_CONFIG_SOURCE ?? 'test',
+});
+
+// 開關的四個 IPC（一定註冊，關著時「啟用新同步…」要用）。寫好開關、下次啟動的狀態不同時重新啟動 App；
+// 開著要關時先走一次關窗前同步。畫面要在呼叫之前自己先存好；關窗時的 beforeunload 照舊補存（newSyncSetting.ts）
+setupNewSyncSettingHandlers(ipcMain, {
+  store: newSyncSettingStore,
+  active: NEW_SYNC_ENABLED,
+  configSource: NEW_SYNC_CONFIG_SOURCE,
+  env: process.env,
+  preflight: (config) => performNewSyncPreflight(config, { localHasSync: () => dataFileHasSyncMeta(storage.dataFile) }),
+  syncBeforeDisable: () => closeSync?.syncBeforeQuit() ?? Promise.resolve(),
+  relaunch: () => {
+    app.relaunch();
+    app.quit();
+  },
+});
 
 // 新同步打開時：啟動先清掉圖庫裡上次當機留下的暫存檔（第 5 階段計畫修訂 C7、C9）。
 // 圖庫同步、解 zip、加圖片都先等它做完，不會刪到正在寫的暫存檔。沒開時什麼都不做、不碰圖庫。

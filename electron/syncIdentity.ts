@@ -10,8 +10,8 @@
 // - lastCommittedClock：主程序在帶 _sync 的資料檔寫入成功（而且沒有被更新的寫入取代）後記下（recordCommittedWrite）。
 // - lastUploadedHash、serverOffsetMs、abandonedDataSets：同步引擎（畫面，經過 IPC sync-identity-update）記錄用。
 //
-// 階段 1 的開關：只有同時設了 LIFESYNC_DATA_DIR（沙盒）和 LIFESYNC_NEW_SYNC=1（npm run sandbox -- --new-sync）
-// 才算打開。沒打開時這個檔永遠不會被建立或讀取，IPC 一律回 NEW_SYNC_DISABLED。
+// 開關（isNewSyncEnabled）：沙盒的測試開關（同時設了 LIFESYNC_DATA_DIR 和 LIFESYNC_NEW_SYNC=1，npm run sandbox -- --new-sync），
+// 或第 6 階段用戶在設定頁打開的開關檔（electron/newSyncSetting.ts）。沒打開時這個檔永遠不會被建立或讀取，IPC 一律回 NEW_SYNC_DISABLED。
 //
 // 寫入一律是同步的（寫暫存檔 → fsync → 改名蓋掉舊檔）：檔案只有幾百位元組，而且同步寫入不會和別的寫入交錯，
 // 舊的號碼不可能在新的號碼之後才寫進去；存資料的同步版本（關窗前的 saveDataSync）也能直接用。
@@ -31,6 +31,7 @@ import type {
   SyncIdentityRotateResult,
   SyncIdentityUpdateResult,
 } from '../src/shared/syncIdentity.ts';
+import type { NewSyncConfigSource, NewSyncSetting } from '../src/shared/newSyncSetting.ts';
 
 export { SYNC_IDENTITY_FILE_NAME };
 export type { SyncDeviceIdentity, SyncIdentityGetResult, SyncIdentityPatch };
@@ -44,9 +45,24 @@ export class NewSyncDisabledError extends Error {
   }
 }
 
-/** 階段 1：沙盒（LIFESYNC_DATA_DIR）而且 LIFESYNC_NEW_SYNC=1 才算打開 */
-export function isNewSyncEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.LIFESYNC_DATA_DIR) && env.LIFESYNC_NEW_SYNC === '1';
+/** 沙盒的測試開關：沙盒（LIFESYNC_DATA_DIR）而且 LIFESYNC_NEW_SYNC=1（npm run sandbox -- --new-sync） */
+const isTestSwitchOn = (env: NodeJS.ProcessEnv) => Boolean(env.LIFESYNC_DATA_DIR) && env.LIFESYNC_NEW_SYNC === '1';
+
+/**
+ * 新同步有沒有打開（第 6 階段 S3）：沙盒的測試開關，或用戶在設定頁打開的開關檔（electron/newSyncSetting.ts）
+ * 寫著 enabled: true。沒給開關檔（或檔不存在、壞掉＝null）時只看測試開關，和階段 1 一樣。
+ */
+export function isNewSyncEnabled(env: NodeJS.ProcessEnv = process.env, setting?: Pick<NewSyncSetting, 'enabled'> | null): boolean {
+  return isTestSwitchOn(env) || setting?.enabled === true;
+}
+
+/**
+ * 新同步用哪一份雲端設定（S3）：測試開關打開＝test（沙盒的測試用設定，sync-test-config-get）；
+ * 否則開關檔打開＝user（用戶自己的 data.cloudConfig）；都沒開＝null。兩個都開時測試開關優先。
+ */
+export function newSyncConfigSource(env: NodeJS.ProcessEnv = process.env, setting?: Pick<NewSyncSetting, 'enabled'> | null): NewSyncConfigSource | null {
+  if (isTestSwitchOn(env)) return 'test';
+  return setting?.enabled === true ? 'user' : null;
 }
 
 export const newDeviceId = (): string => crypto.randomBytes(6).toString('hex');

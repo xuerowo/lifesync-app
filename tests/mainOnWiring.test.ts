@@ -14,6 +14,7 @@ import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import type { BackupZipExportResponse, BackupZipOpenResponse, BackupZipRestoreGalleryResponse } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
+import { NEW_SYNC_IPC } from '../src/shared/newSyncSetting.ts';
 import { encryptedSize, parseContentHashName } from '../src/shared/galleryNames.ts';
 import { galleryTempPath } from '../src/sync/cloudLayout.ts';
 import type { ImportFullBackupResult, SyncImagesResult } from '../src/types/electronApi.ts';
@@ -41,6 +42,7 @@ beforeAll(async () => {
 
   process.env.LIFESYNC_DATA_DIR = dataDir;
   process.env.LIFESYNC_NEW_SYNC = '1';
+  delete process.env.LIFESYNC_SYNC_TEST_CONFIG;
   fakeElectron.paths.set('documents', path.join(tmpRoot, 'documents'));
   delete process.env.VITE_DEV_SERVER_URL;
   delete process.env.LIFESYNC_DEBUG;
@@ -202,6 +204,15 @@ describe('新同步打開時 main.ts 的接線', () => {
     expect((await invoke(BACKUP_ZIP_CHANNELS.discard, opened.result.token)).result).toEqual({ ok: true });
     const afterDiscard = await invoke<BackupZipRestoreGalleryResponse>(BACKUP_ZIP_CHANNELS.restoreGallery, { requestId: 'g2', token: opened.result.token });
     expect(afterDiscard.result).toMatchObject({ ok: false, detail: 'UNKNOWN_TOKEN' });
+  });
+
+  it('第 6 階段：--new-sync 的雲端設定來源是 test；沒有開關檔時 setting 是 null，sync-test-config-get 不回 USER_CONFIG', async () => {
+    expect((await invoke(NEW_SYNC_IPC.settingGet)).result).toEqual({ active: true, configSource: 'test', setting: null, corrupt: false });
+    // 測試裡沒給測試用設定檔：照舊回 NO_TEST_CONFIG（不是 USER_CONFIG）
+    expect((await invoke('sync-test-config-get')).result).toMatchObject({ ok: false, code: 'NO_TEST_CONFIG' });
+    // 改開關檔不影響這次（測試開關還在）：不重新啟動
+    expect((await invoke(NEW_SYNC_IPC.settingSet, { enabled: true })).result).toEqual({ ok: true, relaunching: false });
+    expect(fakeElectron.appCalls).toEqual([]);
   });
 
   it('對話框按取消回 CANCELLED', async () => {
