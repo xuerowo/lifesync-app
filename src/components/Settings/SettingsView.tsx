@@ -19,6 +19,7 @@ import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
 import NewSyncActivationCard from './NewSyncActivationCard.tsx';
+import LegacyCleanupCard from './LegacyCleanupCard.tsx';
 import { DESKTOP_USER_CLOUD_SETTINGS_TITLE, MASTER_LOCKED_NOTE } from '../../domain/newSyncEnableText.ts';
 import GalleryCard from './GalleryCard.tsx';
 import BackupZipActions from './BackupZipActions.tsx';
@@ -463,7 +464,11 @@ const SettingsView = () => {
             sync={newSync}
             status={newSyncStatus}
             variant="desktopUser"
-            desktopUser={{ settingApi: typeof window === 'undefined' ? undefined : window.electronAPI, flushPendingSave }}
+            desktopUser={{
+              settingApi: typeof window === 'undefined' ? undefined : window.electronAPI,
+              flushPendingSave,
+              cleanupSlot: <LegacyCleanupCard api={typeof window === 'undefined' ? undefined : window.electronAPI} disabled={isSyncing} />,
+            }}
           />
         ) : (
           <NewSyncPanel sync={newSync} status={newSyncStatus} />

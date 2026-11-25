@@ -1,14 +1,16 @@
 // 啟用新同步前的唯讀檢查（electron/syncDavHandlers.ts 的 performNewSyncPreflight，IPC new-sync-preflight，第 6 階段 §2 第 4 步）。
 // 真的連本機測試伺服器（scripts/mock-webdav.ts）。重點：
-// - 最多兩個請求，都是 PROPFIND（/LifeSync/，有 sync/ 時再加 /LifeSync/sync/），不寫任何東西
+// - 最多三個請求：PROPFIND /LifeSync/，有 sync/ 時再 PROPFIND /LifeSync/sync/，有裝置檔時再 GET 最小的那一個
+//   （給畫面用填的主密碼試著解開，F10 ②）；不寫任何東西
 // - 伺服器要求轉址一律不跟（REDIRECT），轉址的目的地收不到任何請求；安裝版（passthrough）和沙盒（loopback-only）都一樣
 // - 沙盒裡只准連本機；設定格式不對時一個請求都不送
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { performNewSyncPreflight } from '../electron/syncDavHandlers.ts';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PREFLIGHT_MAX_DEVICE_FILE_BYTES, performNewSyncPreflight } from '../electron/syncDavHandlers.ts';
+import { MAX_DEVICE_FILE_BYTES } from '../src/sync/engine.ts';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 
@@ -73,12 +75,51 @@ describe('啟用前的檢查', () => {
       lifeSyncExists: true,
       hasDeviceFiles: true,
       localHasSync: true,
+      deviceFile: { name: '0123456789ab.lsync', data: new Uint8Array(Buffer.from('x')) },
     });
-    expect(methods(requests)).toEqual(['PROPFIND /LifeSync/', 'PROPFIND /LifeSync/sync/']);
+    // 有裝置檔：多一個 GET（下載那個裝置檔給畫面確認主密碼），共三個請求
+    // 假雲端在回應送完時才記錄，GET 那一行可能晚一點才到
+    await vi.waitFor(() => expect(methods(requests)).toEqual(['PROPFIND /LifeSync/', 'PROPFIND /LifeSync/sync/', 'GET /LifeSync/sync/0123456789ab.lsync']));
     // 什麼都沒寫
     expect(fs.readdirSync(path.join(server.davDir, 'LifeSync', 'sync')).sort()).toEqual(
       ['0123456789ab.lsync', 'aaaaaaaaaaaa.lsync.tmp', 'bbbbbbbbbbbb.probe', 'notes.lsync', 'versions'].sort(),
     );
+  });
+
+  it('好幾個裝置檔：只下載最小的那一個（一樣大時照名稱，沒給大小的排最後）；最小的超過 32 MB 時不下載，回 TOO_LARGE', async () => {
+    mkdir('LifeSync', 'sync');
+    const put = (name: string, size: number) => fs.writeFileSync(path.join(server.davDir, 'LifeSync', 'sync', name), Buffer.alloc(size, 7));
+    put('cccccccccccc.lsync', 300);
+    put('bbbbbbbbbbbb.lsync', 120);
+    put('aaaaaaaaaaab.lsync', 120);
+    put('dddddddddddd.lsync', 50);
+    // 比最小的還小、但不是裝置檔的不算
+    put('dddddddddddd.lsync.tmp', 1);
+    server.faults.add({ path: '/LifeSync/sync/dddddddddddd.lsync', action: { type: 'hide' } });
+    const result = await performNewSyncPreflight(config, loopback);
+    expect(result).toMatchObject({ ok: true, hasDeviceFiles: true, deviceFile: { name: 'aaaaaaaaaaab.lsync' } });
+    expect(result.ok && result.deviceFile?.data.byteLength).toBe(120);
+    await vi.waitFor(() => expect(methods(requests)).toEqual(['PROPFIND /LifeSync/', 'PROPFIND /LifeSync/sync/', 'GET /LifeSync/sync/aaaaaaaaaaab.lsync']));
+
+    // 沒有 Content-Length 也一樣擋得住：最小的比上限大就不下載
+    server.faults.clear();
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync'), { recursive: true, force: true });
+    mkdir('LifeSync', 'sync');
+    put('eeeeeeeeeeee.lsync', PREFLIGHT_MAX_DEVICE_FILE_BYTES + 1);
+    requests.length = 0;
+    expect(await performNewSyncPreflight(config, loopback)).toMatchObject({ ok: false, code: 'TOO_LARGE' });
+    expect(methods(requests)).toEqual(['PROPFIND /LifeSync/', 'PROPFIND /LifeSync/sync/']);
+  });
+
+  it('下載裝置檔失敗（例如剛好被刪掉）：照實回報，不當成檢查過了', async () => {
+    mkdir('LifeSync', 'sync');
+    fs.writeFileSync(path.join(server.davDir, 'LifeSync', 'sync', '0123456789ab.lsync'), 'x');
+    server.faults.add({ method: 'GET', path: '/LifeSync/sync/0123456789ab.lsync', action: { type: 'status', status: 404 } });
+    expect(await performNewSyncPreflight(config, loopback)).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+  });
+
+  it('下載上限和同步引擎讀裝置檔的上限一樣（32 MB）', () => {
+    expect(PREFLIGHT_MAX_DEVICE_FILE_BYTES).toBe(MAX_DEVICE_FILE_BYTES);
   });
 
   it('讀本機資料出錯當成沒有 _sync', async () => {

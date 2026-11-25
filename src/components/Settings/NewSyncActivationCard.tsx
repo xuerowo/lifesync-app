@@ -1,7 +1,8 @@
 // 設定頁最上面的「雲端同步（新）」卡片（第 6 階段 §2「Desktop OFF」、S4、WP7）：只在電腦版、新同步關著時出現。
 // 按「啟用新同步…」打開檢查清單，每一項過了才能做下一項：
 // ① 先留一份安裝檔（勾選）→ ② 雲端設定填好、測試連線 → ③ 主密碼打得開雲端上的舊備份（沒有舊備份就略過）
-// → ④ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有新同步的資料而這台沒開過 → 啟用時再問一次；這台開過 → 接著用）
+// → ④ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有新同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
+//   而且這台沒開過 → 啟用時再問一次；這台開過 → 接著用）
 // → ⑤（建議，可以不做）再上傳一次舊備份 → ⑥ 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
 // 檢查過之後雲端設定改了，②③④ 要重做。收起來的時候（沒按「啟用新同步…」）畫面上只有標題、說明和那個按鈕。
 // 文字都在 src/domain/newSyncEnableText.ts。
@@ -46,9 +47,12 @@ import type { EnableConfigField } from '../../domain/newSyncEnableText.ts';
 import { SNAPSHOT_REASONS, snapshotBeforeOverwrite, snapshotFailureReason } from '../../domain/overwriteGuard.ts';
 import { CLOUD_DOWNLOAD_NOT_FOUND_REASON, describeCloudError } from '../../shared/errorMessages.ts';
 import type { NewSyncPreflightResult } from '../../shared/newSyncSetting.ts';
+import { decodeLsync } from '../../sync/cloudFile.ts';
 import type { LifeSyncData } from '../../types/data.ts';
 import type { ElectronAPI } from '../../types/electronApi.ts';
 import { decryptData } from '../../utils/crypto.ts';
+import { checkNewSyncMaster } from './newSyncMasterCheck.ts';
+import type { DecodeDeviceFile } from './newSyncMasterCheck.ts';
 
 /** 舊的整份雲端備份的檔名（設定頁「上傳到雲端」用的那個） */
 const LEGACY_BACKUP_FILE = 'lifesync_backup_e2ee.dat';
@@ -68,8 +72,9 @@ export interface NewSyncActivationCardProps {
   flushPendingSave: () => Promise<boolean>;
   /** 設定頁原本的「上傳到雲端」（會先確認）；回傳有沒有上傳成功 */
   onCloudUpload: () => Promise<boolean>;
-  /** 測試用：解密、確認對話框 */
+  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框 */
   decrypt?: (data: Uint8Array, password: string) => Promise<string>;
+  decodeDeviceFile?: DecodeDeviceFile;
   confirmAction?: (message: string) => boolean;
 }
 
@@ -150,6 +155,7 @@ const NewSyncActivationCard = ({
   flushPendingSave,
   onCloudUpload,
   decrypt = decryptData,
+  decodeDeviceFile = decodeLsync,
   confirmAction = (message) => confirm(message),
 }: NewSyncActivationCardProps) => {
   const [open, setOpen] = useState(false);
@@ -226,7 +232,8 @@ const NewSyncActivationCard = ({
       }
     });
 
-  // ④ 啟用前檢查（主程序 new-sync-preflight：只列出、不跟轉址）
+  // ④ 啟用前檢查（主程序 new-sync-preflight：只列出、不跟轉址）。雲端上已經有新同步的資料時，
+  // 主程序另外下載最小的一個同步檔（deviceFile），這裡用填的主密碼解開，確認主密碼和新同步的資料一樣（F10 ②）
   const handlePreflight = () =>
     run(ENABLE_PREFLIGHT_RUNNING, async () => {
       const at = key;
@@ -235,6 +242,13 @@ const NewSyncActivationCard = ({
         result = await api!.newSyncPreflight!(config);
       } catch (error) {
         result = { ok: false, code: 'UNKNOWN', error: errorText(error) };
+      }
+      if (result.ok && result.hasDeviceFiles) {
+        const refusal = await checkNewSyncMaster(result.deviceFile, config.masterPassword, decodeDeviceFile);
+        if (refusal) {
+          setPreflight({ key: at, passed: false, message: { tone: 'error', text: refusal }, value: result });
+          return;
+        }
       }
       const text = preflightResultText(result);
       setPreflight({ key: at, passed: result.ok, message: text, value: result });

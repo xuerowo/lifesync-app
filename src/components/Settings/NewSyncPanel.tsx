@@ -4,7 +4,8 @@
 //   768 寬以上的畫面和加入手機版之前一樣（tests/newSyncUi.test.tsx 的快照；第 3 階段 WP8 只多了 768 以下才生效的 max-md: 樣式）。
 // - 'phone'：Android App 的「雲端同步」（第 2 階段計畫 D11）。手機只會加入雲端上的資料，所以沒有「用這台的」；
 //   測試版有「測試版：連到電腦上的模擬雲端」標籤；雲端設定（PhoneCloudSettings）放在存檔點上面。
-// - 'desktopUser'：安裝版的電腦用自己的雲端設定開著新同步（第 6 階段 §2「Desktop ON」、S5、WP7）。標題「雲端同步」、沒有標籤；
+// - 'desktopUser'：安裝版的電腦用自己的雲端設定開著新同步（第 6 階段 §2「Desktop ON」、S5、WP7）。標題「雲端同步」、沒有標籤、
+//   外框和圖示顏色同設定頁其他卡片（沒有「測試中」的紫色虛線框，F10 ③）；
 //   多了啟用進度（NewSyncActivationProgress）和最下面的「進階」：「清掉舊版雲端檔案…」的位置（WP8 放卡片）和「關閉新同步…」。
 //   沙盒、手機的畫面不受影響（tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 的快照）。
 import { useState } from 'react';
@@ -94,11 +95,16 @@ const buttonClass =
 const BUTTON_ROW = 'flex flex-wrap gap-3 max-md:flex-col';
 const ROW_TEXT = 'max-md:basis-full max-md:break-words';
 const rowButtonClass = `${buttonClass} max-md:flex-1`;
+// 外框：沙盒、手機是「測試中」的紫色虛線框；安裝版電腦（desktopUser）和設定頁其他卡片一樣（F10 ③）
+const TEST_CARD_BORDER = 'border-2 border-dashed border-violet-300';
+const USER_CARD_BORDER = 'border border-white/60';
 
 const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null, desktopUser }: NewSyncPanelProps) => {
   const phone = variant === 'phone';
   const user = variant === 'desktopUser';
   const device: SyncTextDevice = phone ? (testBuild ? 'phoneTest' : 'phoneUser') : user ? 'desktopUser' : 'sandbox';
+  // 標題旁圖示的顏色：desktopUser 用設定頁其他卡片的天藍色，其他照舊紫色
+  const accent = user ? 'text-sky-500' : 'text-violet-500';
   // 關閉新同步（desktopUser）的進度和結果
   const [closeMessage, setCloseMessage] = useState<Message | null>(null);
   const [busy, setBusy] = useState(false);
@@ -271,10 +277,10 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
     });
 
   return (
-    <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border-2 border-dashed border-violet-300 shadow-xl text-sky-950 space-y-6">
+    <div className={`bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 ${user ? USER_CARD_BORDER : TEST_CARD_BORDER} shadow-xl text-sky-950 space-y-6`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-          <CloudCog className="w-6 h-6 md:w-8 md:h-8 text-violet-500" /> {phone ? PHONE_PANEL_TITLE : user ? DESKTOP_USER_PANEL_TITLE : '新同步（測試中）'}
+          <CloudCog className={`w-6 h-6 md:w-8 md:h-8 ${accent}`} /> {phone ? PHONE_PANEL_TITLE : user ? DESKTOP_USER_PANEL_TITLE : '新同步（測試中）'}
         </h2>
         {!phone && !user && <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>}
         {phone && testBuild && (
@@ -361,7 +367,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
       {/* 存檔點 */}
       <div className="space-y-3">
         <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
-          <Archive className="w-5 h-5 text-violet-500" /> 存檔點
+          <Archive className={`w-5 h-5 ${accent}`} /> 存檔點
         </h3>
         <p className="text-[11px] md:text-xs font-bold text-sky-700">
           存檔點是某個時候的完整資料，之後可以讀回來。讀回時兩台裝置都會回到那個時候。
@@ -456,7 +462,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
       {user && (
         <div className="space-y-3">
           <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
-            <Wrench className="w-5 h-5 text-violet-500" /> 進階
+            <Wrench className={`w-5 h-5 ${accent}`} /> 進階
           </h3>
           {desktopUser?.cleanupSlot && <div data-slot="legacy-cleanup">{desktopUser.cleanupSlot}</div>}
           <div className="p-4 rounded-2xl bg-white/70 border border-sky-100 space-y-2">

@@ -4,6 +4,8 @@ import {
   corruptBaseName,
   DAILY_BACKUP_RE,
   dailyBackupName,
+  ENABLE_NEW_SYNC_SNAPSHOT_RE,
+  PROTECTED_ENABLE_SNAPSHOTS,
   inspectBackupText,
   isBackupFileName,
   isStaleSave,
@@ -24,6 +26,9 @@ import {
   SNAPSHOT_RE,
 } from '../src/shared/storageRules.ts';
 import type { BackupInspection } from '../src/shared/storageRules.ts';
+import { SNAPSHOT_REASONS } from '../src/domain/overwriteGuard.ts';
+
+const SNAPSHOT_REASON_ENABLE = SNAPSHOT_REASONS.enableNewSync;
 
 const at = new Date(2026, 10, 20, 9, 3, 7);
 const BOM = String.fromCharCode(0xfeff);
@@ -65,6 +70,31 @@ describe('檔名', () => {
     expect(backupsToPrune(snaps, 5)).toEqual([]);
     expect(backupsToPrune(snaps, 0)).toEqual(snaps);
     expect(backupsToPrune(snaps, -3)).toEqual(snaps);
+  });
+
+  it('啟用新同步前的快照（before-enable-new-sync）：最新兩份不輪替、不算在保留份數裡；更舊的照一般快照輪替', () => {
+    const enable = (stamp: string, n = 1) => numberedFileName(`snapshot-${stamp}-before-enable-new-sync`, n);
+    expect(snapshotBaseName(at, SNAPSHOT_REASON_ENABLE)).toBe('snapshot-20261120-090307-before-enable-new-sync');
+    expect(ENABLE_NEW_SYNC_SNAPSHOT_RE.test(enable('20261120-090307', 2))).toBe(true);
+    expect(ENABLE_NEW_SYNC_SNAPSHOT_RE.test('snapshot-20261120-090307-before-enable-new-sync-x.json')).toBe(false);
+    expect(ENABLE_NEW_SYNC_SNAPSHOT_RE.test('lifesync-data-2026-11-20.json')).toBe(false);
+    expect(PROTECTED_ENABLE_SNAPSHOTS).toBe(2);
+
+    // 一份啟用前快照 + 之後 12 份別的快照（每份都比它新）：保留 10 份時，啟用前那份還在
+    const later = Array.from({ length: 12 }, (_, i) => `snapshot-20261121-0900${String(i).padStart(2, '0')}-before-cloud-restore.json`);
+    const one = selectBackupNames([enable('20261120-090000'), ...later], SNAPSHOT_RE);
+    const pruned = backupsToPrune(one, 10);
+    expect(pruned).toEqual(later.slice(0, 2));
+    expect(pruned).not.toContain(enable('20261120-090000'));
+
+    // 三份啟用前快照：最新兩份不動，最舊的一份和一般快照一起輪替
+    const three = selectBackupNames([enable('20261101-000000'), enable('20261110-000000'), enable('20261110-000000', 2), ...later], SNAPSHOT_RE);
+    expect(backupsToPrune(three, 10)).toEqual([enable('20261101-000000'), ...later.slice(0, 2)]);
+    // keep 是 0 也不刪最新兩份
+    expect(backupsToPrune(three, 0)).toEqual([enable('20261101-000000'), ...later]);
+    // 每日備份不受影響
+    const daily = ['lifesync-data-2026-11-18.json', 'lifesync-data-2026-11-19.json'];
+    expect(backupsToPrune(daily, 1)).toEqual(['lifesync-data-2026-11-18.json']);
   });
 });
 

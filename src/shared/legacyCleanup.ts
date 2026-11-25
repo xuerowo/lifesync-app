@@ -76,6 +76,27 @@ export type CleanupPlanResult =
   | { ok: true; plan: CleanupPlan }
   | { ok: false; code: string; error: string };
 
+/** 主程序的確認視窗要顯示的內容（權杖裡那份計畫的檔案數、總大小、每一種各幾個） */
+export interface CleanupConfirmSummary {
+  count: number;
+  totalBytes: number;
+  byKind: Record<LegacyCleanupKind, number>;
+}
+
+/** 算出要刪的檔案的檔案數、總大小、每一種各幾個（畫面和主程序的確認視窗共用） */
+export function summarizeCleanupItems(items: readonly Pick<LegacyCleanupItem, 'kind' | 'size'>[]): CleanupConfirmSummary {
+  const byKind: Record<LegacyCleanupKind, number> = { gallery: 0, oldVersion: 0, mainBackup: 0 };
+  let totalBytes = 0;
+  for (const item of items) {
+    byKind[item.kind] += 1;
+    totalBytes += item.size;
+  }
+  return { count: items.length, totalBytes, byKind };
+}
+
+/** IPC legacy-cleanup-execute 的請求 */
+export type CleanupExecuteRequest = { token: string };
+
 export type CleanupResult =
   | {
       ok: true;

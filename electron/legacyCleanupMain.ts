@@ -1,6 +1,7 @@
 // 清掉舊版雲端檔案（第 6 階段 S8）在主程序這一側的動作：列出雲端、決定可以刪哪些、發權杖、一個一個刪。
 // 規則（哪些檔可以刪、什麼時候可以刪）在 src/shared/legacyCleanup.ts；這裡只負責連雲端和照規則做。
-// 還沒接到 main.ts、preload、畫面（WP8 才接）；這個檔案刻意不 import electron，能直接在 Node（Vitest）中測試。
+// main.ts 在新同步用用戶自己的雲端設定開著時接到 IPC（electron/legacyCleanupWiring.ts，WP8）；
+// 這個檔案刻意不 import electron，能直接在 Node（Vitest）中測試。
 //
 // 安全規則（第 6 階段計畫 S8、風險 8）：
 // - 連線一律用新同步的 createSyncDavClient（只准一條連線＝不跟著轉址；沙盒裡另外只准本機），每個請求建一個新的。
@@ -28,8 +29,16 @@ import {
   isLegacyCleanupTarget,
   newGalleryPathFor,
   savepointNamesToCheck,
+  summarizeCleanupItems,
 } from '../src/shared/legacyCleanup.ts';
-import type { CleanupListEntry, CleanupPlan, CleanupPlanResult, CleanupResult, LegacyCleanupItem } from '../src/shared/legacyCleanup.ts';
+import type {
+  CleanupConfirmSummary,
+  CleanupListEntry,
+  CleanupPlan,
+  CleanupPlanResult,
+  CleanupResult,
+  LegacyCleanupItem,
+} from '../src/shared/legacyCleanup.ts';
 import type { NewSyncSetting } from '../src/shared/newSyncSetting.ts';
 import { LEGACY_GALLERY_DIR, normalizeSyncDavPath } from '../src/shared/syncDav.ts';
 import type { SyncDavConnection, SyncDavErrorInfo, SyncDavOp } from '../src/shared/syncDav.ts';
@@ -71,7 +80,10 @@ export interface LegacyCleanupConfig {
 }
 
 export interface LegacyCleanupDeps {
-  /** 現在的設定；新同步沒開（或沒有雲端設定）時回 null，plan、execute 就回 NEW_SYNC_DISABLED */
+  /**
+   * 現在的設定；新同步沒開時回 null，plan、execute 就回 NEW_SYNC_DISABLED。
+   * 讀不到（例如沒有雲端設定）時可以丟錯：錯誤有字串的 code 就回那個代號，沒有就回 CONFIG_UNAVAILABLE（訊息照錯誤的 message）
+   */
   getConfig: () => MaybePromise<LegacyCleanupConfig | null>;
   /** 讀本機資料的 _sync（只用 dataSetId）；沒有 _sync 時回 null */
   readLocalSync: () => MaybePromise<{ dataSetId?: unknown } | null | undefined>;
@@ -88,10 +100,10 @@ export interface LegacyCleanup {
   /** 列出雲端、算出計畫；可以清時附一個權杖 */
   plan(): Promise<CleanupPlanResult>;
   /**
-   * 照權杖刪。confirm 是主程序的確認視窗（WP8 傳進來），回 true 才刪；回 false 或出錯＝取消，什麼都不刪。
-   * 權杖不管結果如何都只能用一次（取消了要重新 plan）。
+   * 照權杖刪。confirm 是主程序的確認視窗（WP8 傳進來；拿到權杖那份計畫的檔案數、總大小、每一種各幾個），
+   * 回 true 才刪；回 false 或出錯＝取消，什麼都不刪。權杖不管結果如何都只能用一次（取消了要重新 plan）。
    */
-  execute(token: unknown, confirm: () => MaybePromise<boolean>): Promise<CleanupResult>;
+  execute(token: unknown, confirm: (summary: CleanupConfirmSummary) => MaybePromise<boolean>): Promise<CleanupResult>;
 }
 
 // ── 很窄的 WebDAV 動作 ───────────────────────────────────────────────────────
@@ -331,7 +343,7 @@ interface IssuedToken {
   expiresAt: number;
   /** 雲端網址 + 帳號：換了雲端設定，權杖就不算數 */
   connectionKey: string;
-  items: { path: string; size: number }[];
+  items: { path: string; size: number; kind: LegacyCleanupItem['kind'] }[];
 }
 
 const connectionKeyOf = (connection: SyncDavConnection) => JSON.stringify([connection?.url ?? '', connection?.username ?? '']);
@@ -343,6 +355,21 @@ const sameToken = (a: string, b: string) => {
 };
 
 const failure = (code: string, error: string) => ({ ok: false as const, code, error });
+
+/** getConfig 丟的錯 → 失敗的回傳值 */
+const configFailure = (error: unknown) => {
+  const e = (error ?? {}) as { code?: unknown; message?: unknown };
+  return failure(typeof e.code === 'string' && e.code ? e.code : 'CONFIG_UNAVAILABLE', typeof e.message === 'string' ? e.message : String(error));
+};
+
+/** 讀設定；丟錯時回 { failed } */
+async function loadConfig(deps: LegacyCleanupDeps): Promise<{ config: LegacyCleanupConfig | null } | { failed: ReturnType<typeof failure> }> {
+  try {
+    return { config: await deps.getConfig() };
+  } catch (error) {
+    return { failed: configFailure(error) };
+  }
+}
 
 const BLOCKER_TEXT: Record<string, string> = {
   newSyncOff: '新同步沒開',
@@ -379,7 +406,9 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
     busy = true;
     try {
       issued = null;
-      const config = await deps.getConfig();
+      const loaded = await loadConfig(deps);
+      if ('failed' in loaded) return loaded.failed;
+      const config = loaded.config;
       if (!config) return failure('NEW_SYNC_DISABLED', '新同步沒開');
       let result: CleanupPlan;
       try {
@@ -393,7 +422,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
         token,
         expiresAt: now() + LEGACY_CLEANUP_TOKEN_TTL_MS,
         connectionKey: connectionKeyOf(config.connection),
-        items: result.items.map((i) => ({ path: i.path, size: i.size })),
+        items: result.items.map((i) => ({ path: i.path, size: i.size, kind: i.kind })),
       };
       return { ok: true, plan: { ...result, token } };
     } finally {
@@ -401,7 +430,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
     }
   }
 
-  async function execute(token: unknown, confirm: () => MaybePromise<boolean>): Promise<CleanupResult> {
+  async function execute(token: unknown, confirm: (summary: CleanupConfirmSummary) => MaybePromise<boolean>): Promise<CleanupResult> {
     if (busy) return failure('BUSY', '正在清理或列出雲端檔案，請等一下再試');
     busy = true;
     try {
@@ -412,7 +441,9 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
       }
       issued = null;
       if (now() > current.expiresAt) return failure('TOKEN_EXPIRED', '這份清理計畫已經過期，請重新檢查一次');
-      const config = await deps.getConfig();
+      const loaded = await loadConfig(deps);
+      if ('failed' in loaded) return loaded.failed;
+      const config = loaded.config;
       if (!config) return failure('NEW_SYNC_DISABLED', '新同步沒開');
       if (connectionKeyOf(config.connection) !== current.connectionKey) {
         return failure('TOKEN_INVALID', '雲端設定改過了，請重新檢查一次');
@@ -421,7 +452,7 @@ export function createLegacyCleanup(deps: LegacyCleanupDeps): LegacyCleanup {
       // 2. 主程序的確認視窗：不是明確的 true 就當取消
       let confirmed = false;
       try {
-        confirmed = (await confirm()) === true;
+        confirmed = (await confirm(summarizeCleanupItems(current.items))) === true;
       } catch {
         confirmed = false;
       }
