@@ -189,6 +189,10 @@ export interface CleanupListEntry {
   isDir: boolean;
   /** 位元組數；資料夾或伺服器沒給時 null */
   size: number | null;
+  /** 伺服器給的 ETag（沒給時 null 或沒有這欄）；大小不明的檔刪之前用它確認沒被改過 */
+  etag?: string | null;
+  /** 伺服器給的最後修改時間（毫秒；沒給時 null 或沒有這欄）；沒有 ETag 時用它 */
+  lastModified?: number | null;
 }
 
 /** buildCleanupPlan 要的資料（主程序 electron/legacyCleanupMain.ts 從雲端和本機讀來的） */

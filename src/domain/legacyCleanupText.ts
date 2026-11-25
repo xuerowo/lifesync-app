@@ -138,6 +138,7 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   notAFile: '雲端說它是資料夾，不刪',
   newCopyMissing: '新同步的圖庫裡找不到複製過去的那份，不刪',
   newCopySizeMismatch: '新同步圖庫裡那份的大小不一樣，不刪',
+  unverifiable: '雲端沒有給這個檔案的大小（或大小是 0），也沒有別的辦法確認它在檢查之後沒被改過；為了不刪錯，先留著',
 };
 
 export const cleanupSkipReasonText = (reason: string): string => SKIP_REASON_TEXT[reason] ?? `這次不刪（${reason}）`;
