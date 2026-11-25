@@ -306,7 +306,7 @@ object BackupZip {
             progress(BackupProgress("read", 0, 0, 0, sizeHint))
             while (true) {
                 val entry = nextEntry(zin) ?: break
-                val name = entry.name
+                val name = BackupRules.normalizeEntryName(entry.name)
                 if (BackupRules.isRejectedByAndroidZipPathValidator(name)) {
                     throw BackupZipException(BackupErrorCode.CORRUPT, "Zip has an unsafe entry path")
                 }
@@ -554,10 +554,11 @@ object BackupZip {
         try {
             while (pending.isNotEmpty()) {
                 val entry = nextEntry(zin) ?: break
-                if (BackupRules.isRejectedByAndroidZipPathValidator(entry.name)) {
+                val entryName = BackupRules.normalizeEntryName(entry.name)
+                if (BackupRules.isRejectedByAndroidZipPathValidator(entryName)) {
                     throw BackupZipException(BackupErrorCode.CORRUPT, "Zip has an unsafe entry path")
                 }
-                val item = pending.remove(entry.name) ?: continue
+                val item = pending.remove(entryName) ?: continue
                 cancel.check()
                 val finalFile = File(target.galleryDir, item.name)
                 val outcome = try {

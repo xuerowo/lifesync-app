@@ -229,6 +229,48 @@ describe('沒有 manifest 的舊資料夾備份', () => {
     expect((await fs.readFile(path.join(destGallery, '貓.png'))).equals(imgs['貓.png'])).toBe(true);
   });
 
+  it('Windows PowerShell 5.1 的 Compress-Archive：項目名稱用反斜線（f\\gallery\\x.png）也讀得進來', async () => {
+    const folder = 'LifeSync_Backup_20261125_093000';
+    const zipPath = await writeZipFile(buildZip([
+      { name: `${folder}\\`, flags: 0x0800 },
+      { name: `${folder}\\gallery\\`, flags: 0x0800 },
+      { name: `${folder}\\gallery\\a.png`, data: imgs['a.png'], method: 8 },
+      { name: `${folder}\\gallery\\貓.png`, data: imgs['貓.png'], method: 8 },
+      { name: `${folder}\\lifesync-data.json`, data: Buffer.from(dataJson), method: 8 },
+    ]));
+    const read = await readBackupZip(zipPath);
+    expect(read).toMatchObject({ manifest: null, root: `${folder}/`, dataJson, imageCount: 2, problems: { ignoredEntries: 0, badImages: 0 } });
+    expect(await extractBackupGallery(zipPath, destGallery)).toMatchObject({ written: 2, failed: 0, ignored: 0 });
+    expect((await fs.readFile(path.join(destGallery, '貓.png'))).equals(imgs['貓.png'])).toBe(true);
+    expect(await listDir(destGallery)).toEqual(['a.png', '貓.png']);
+  });
+
+  it('反斜線換成 / 之後才檢查：..\\x、\\abs、C:\\x、空的段都還是被擋下；反斜線和 / 寫同一個名稱算重複', async () => {
+    const evil = fakeImage('evil');
+    const zipPath = await writeZipFile(buildZip([
+      { name: 'lifesync-data.json', data: Buffer.from(dataJson) },
+      { name: '..\\evil1.png', data: evil },
+      { name: 'gallery\\..\\evil2.png', data: evil },
+      { name: '\\evil3.png', data: evil },
+      { name: 'C:\\evil4.png', data: evil },
+      { name: 'gallery\\\\evil5.png', data: evil },
+      { name: 'gallery\\sub\\evil6.png', data: evil },
+      { name: 'gallery\\ok.png', data: fakeImage('ok') },
+    ]));
+    const read = await readBackupZip(zipPath);
+    expect(read.images.map((i) => i.name)).toEqual(['ok.png']);
+    expect(read.problems.ignoredEntries).toBe(6);
+    expect(await extractBackupGallery(zipPath, destGallery)).toMatchObject({ written: 1, ignored: 6, failed: 0 });
+    expect(await listDir(destGallery)).toEqual(['ok.png']);
+    expect(await listDir(root)).toEqual(['dest', 'made.zip']);
+    const dup = await writeZipFile(buildZip([
+      { name: 'lifesync-data.json', data: Buffer.from(dataJson) },
+      { name: 'gallery/a.png', data: imgs['a.png'] },
+      { name: 'gallery\\a.png', data: imgs['a.png'] },
+    ]), 'dup.zip');
+    await expect(readBackupZip(dup)).rejects.toMatchObject({ code: 'CORRUPT' });
+  });
+
   it('直接壓資料夾裡面的東西（資料在最上層）；本機同名：內容相同略過、不同算衝突', async () => {
     const zipPath = await writeZipFile(buildZip([
       { name: 'lifesync-data.json', data: Buffer.from(dataJson), method: 8 },

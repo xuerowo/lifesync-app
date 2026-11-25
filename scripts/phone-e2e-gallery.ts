@@ -1454,11 +1454,20 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     ev.push(`資料夾備份 ${path.basename(folder)}：gallery 裡 ${galleryFiles.length} 個檔（${galleryFiles.slice(0, 6).join('、')}…）`);
     check(legacy.every((n) => galleryFiles.includes(n)), `資料夾備份裡應該有舊名稱的圖：${legacy.filter((n) => !galleryFiles.includes(n)).join('、')}`);
     const zips: Array<{ label: string; file: string }> = [];
-    // a. Windows 內建的 PowerShell 5.1：Compress-Archive
-    const psZip = path.join(target, 'z7-compress-archive.zip');
-    const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Compress-Archive -LiteralPath '${folder.replace(/'/g, "''")}' -DestinationPath '${psZip.replace(/'/g, "''")}'`], { encoding: 'utf-8' });
-    if (ps.status === 0 && fs.existsSync(psZip)) zips.push({ label: 'Compress-Archive（Windows PowerShell 5.1）', file: psZip });
-    else ev.push(`Compress-Archive 做不出 zip：${(ps.stderr || '').trim().slice(0, 200)}`);
+    // a. Windows 內建的 PowerShell 5.1（powershell.exe）：Compress-Archive 的項目名稱用反斜線（gallery\x.png）
+    const compress = (exe: string, file: string) => spawnSync(exe, ['-NoProfile', '-NonInteractive', '-Command', `Compress-Archive -LiteralPath '${folder.replace(/'/g, "''")}' -DestinationPath '${file.replace(/'/g, "''")}'`], { encoding: 'utf-8' });
+    const psZip = path.join(target, 'z7-compress-archive-ps51.zip');
+    const ps = compress('powershell.exe', psZip);
+    if (ps.status === 0 && fs.existsSync(psZip)) {
+      zips.push({ label: 'Compress-Archive（Windows PowerShell 5.1，powershell.exe）', file: psZip });
+      // 直接看項目名稱，不靠「5.1 就是反斜線」的假設
+      ev.push(`PowerShell 5.1 的 zip 項目名稱${fs.readFileSync(psZip).includes(Buffer.from('gallery\\')) ? '用反斜線（gallery\\…）' : '沒有用反斜線（這台的 5.1 行為不同）'}`);
+    } else ev.push(`PowerShell 5.1 的 Compress-Archive 做不出 zip：${(ps.stderr || '').trim().slice(0, 200)}`);
+    // a2. PowerShell 7（pwsh，有裝才做）：項目名稱用 /
+    const pwshZip = path.join(target, 'z7-compress-archive-pwsh7.zip');
+    const pw = compress('pwsh', pwshZip);
+    if (!pw.error && pw.status === 0 && fs.existsSync(pwshZip)) zips.push({ label: 'Compress-Archive（PowerShell 7，pwsh）', file: pwshZip });
+    else ev.push(`這台沒有 PowerShell 7（pwsh），略過這一種：${(pw.error?.message ?? pw.stderr ?? '').trim().slice(0, 120)}`);
     // b. 檔案總管「傳送到 → 壓縮的資料夾」用的引擎（Shell.Application 的 CopyHere）
     const shellZip = path.join(target, 'z7-explorer.zip');
     const script = [
@@ -1471,7 +1480,7 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     const sh = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], { encoding: 'utf-8', timeout: 120_000 });
     if (fs.existsSync(shellZip) && fs.statSync(shellZip).size > 22) zips.push({ label: '檔案總管的壓縮（Shell.Application）', file: shellZip });
     else ev.push(`檔案總管的壓縮做不出 zip：${(sh.stderr || '').trim().slice(0, 200)}`);
-    check(zips.length > 0, '兩種 Windows 壓縮都做不出 zip');
+    check(zips.some((z) => z.file === psZip), 'Windows PowerShell 5.1 的 Compress-Archive 做不出 zip（Z7 一定要測這一種）');
     const folderShas = new Map(galleryFiles.map((n) => [n, fileSha(path.join(folder, 'gallery', n))]));
     const failures: string[] = [];
     for (const z of zips) {
@@ -1487,7 +1496,7 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     }
     await syncAll(ctx);
     check(failures.length === 0, failures.join('；'));
-    if (zips.length < 2) manual.push('有一種 Windows 壓縮方式這台做不出來：在真的 Windows 檔案總管對資料夾備份按右鍵「傳送到 → 壓縮的 (zipped) 資料夾」，放到小米 14 上還原一次');
+    if (!zips.some((z) => z.file === shellZip)) manual.push('有一種 Windows 壓縮方式這台做不出來：在真的 Windows 檔案總管對資料夾備份按右鍵「傳送到 → 壓縮的 (zipped) 資料夾」，放到小米 14 上還原一次');
   },
 
   async Z8(ctx, ev) {

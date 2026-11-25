@@ -697,7 +697,7 @@ const TITLES: Record<ScenarioId, string> = {
   Z4: '以前的資料夾備份：電腦新同步打開保留既有＋衝突訊息；沒打開照舊蓋掉',
   Z5: '匯出到一半取消 → 寫到一半的 zip 刪掉',
   Z6: '截斷、改過的 zip → 拒絕，什麼都沒變',
-  Z7: 'Windows 壓縮的資料夾備份（檔案總管、Compress-Archive）→ 手機還原得了',
+  Z7: 'Windows 壓縮的資料夾備份（檔案總管、PowerShell 5.1 與 7 的 Compress-Archive）→ 手機還原得了',
   Z8: '手機匯出時有圖片手機沒有 → D18 的詢問',
 };
 
@@ -1353,18 +1353,22 @@ const scenarios: Record<Exclude<ScenarioId, GalleryScenarioId>, ScenarioFn> = {
     const shots: string[] = [];
     const problems: string[] = [];
     const overlayCheck = async (label: string) => {
-      // 最上層的全螢幕視窗：內容的頂端不能在狀態列底下
-      const r = await ctx.phone.eval<{ found: boolean; contentTop: number; contentBottom: number; padTop: number; padBottom: number; inset: number; insetBottom: number; height: number }>(
-        `(() => { const cs = getComputedStyle(document.documentElement); const inset = parseFloat(cs.getPropertyValue('--safe-area-inset-top')) || 0; const insetBottom = parseFloat(cs.getPropertyValue('--safe-area-inset-bottom')) || 0; const roots = [...document.querySelectorAll('.fixed.inset-0')].filter((e) => getComputedStyle(e).position === 'fixed' && e.getBoundingClientRect().height > 0); const root = roots[roots.length - 1]; if (!root) return { found: false, contentTop: 0, contentBottom: 0, padTop: 0, padBottom: 0, inset, insetBottom, height: innerHeight }; const rs = getComputedStyle(root); const child = root.firstElementChild || root; const rect = child.getBoundingClientRect(); return { found: true, contentTop: rect.top, contentBottom: rect.bottom, padTop: parseFloat(rs.paddingTop) || 0, padBottom: parseFloat(rs.paddingBottom) || 0, inset, insetBottom, height: innerHeight }; })()`,
+      // 最上層的全螢幕視窗（內容區 = 面板裡最外層、可捲動的非表單元素，textarea 自己也會捲動但不算）。手機上它是「從下面滑上來的面板」（SHEET_BACKDROP 把外層留白清成 0、面板貼齊底部，
+      // 讓開狀態列靠面板的 max-height、讓開導覽列靠內容區的底部留白），所以不能只量外層的 padding，要量面板和內容區：
+      //  - 上：面板頂端不能在狀態列底下（外層留白＋面板離外層頂端的距離，直接用面板的 top 就等於兩者相加）
+      //  - 下：面板底端到畫面底端的距離＋最底下那個可捲動內容區的底部留白，要 ≥ 導覽列高度（內容捲到底時不被導覽列蓋住）
+      const r = await ctx.phone.eval<{ found: boolean; panelTop: number; panelBottom: number; padTop: number; padBottom: number; bodyPadBottom: number; hasBody: boolean; inset: number; insetBottom: number; height: number }>(
+        `(() => { const cs = getComputedStyle(document.documentElement); const inset = parseFloat(cs.getPropertyValue('--safe-area-inset-top')) || 0; const insetBottom = parseFloat(cs.getPropertyValue('--safe-area-inset-bottom')) || 0; const roots = [...document.querySelectorAll('.fixed.inset-0')].filter((e) => getComputedStyle(e).position === 'fixed' && e.getBoundingClientRect().height > 0); const root = roots[roots.length - 1]; const empty = { found: false, panelTop: 0, panelBottom: 0, padTop: 0, padBottom: 0, bodyPadBottom: 0, hasBody: false, inset, insetBottom, height: innerHeight }; if (!root || !/(撰寫|編輯)筆記/.test(root.innerText)) return empty; const rs = getComputedStyle(root); const panel = root.firstElementChild || root; const rect = panel.getBoundingClientRect(); const scrollers = [...panel.querySelectorAll('*')].filter((e) => !e.matches('textarea, input, select') && /(auto|scroll)/.test(getComputedStyle(e).overflowY)); const body = scrollers[0]; return { found: true, panelTop: rect.top, panelBottom: rect.bottom, padTop: parseFloat(rs.paddingTop) || 0, padBottom: parseFloat(rs.paddingBottom) || 0, bodyPadBottom: body ? parseFloat(getComputedStyle(body).paddingBottom) || 0 : 0, hasBody: !!body, inset, insetBottom, height: innerHeight }; })()`,
       );
       if (!r.found) {
         problems.push(`${label}：找不到全螢幕視窗`);
         return;
       }
-      ev.push(`${label}：視窗留白 上 ${r.padTop}px／下 ${r.padBottom}px（狀態列 ${r.inset}px、導覽列 ${r.insetBottom}px），內容 ${r.contentTop.toFixed(0)}～${r.contentBottom.toFixed(0)}px／畫面高 ${r.height}px`);
-      if (r.padTop < r.inset) problems.push(`${label} 的上方留白比狀態列少`);
-      if (r.padBottom < r.insetBottom) problems.push(`${label} 的下方留白比導覽列少`);
-      if (r.contentTop < r.inset) problems.push(`${label} 的內容被狀態列蓋到`);
+      const bottomGap = r.height - r.panelBottom;
+      const bottomClear = bottomGap + (r.hasBody ? r.bodyPadBottom : 0) + r.padBottom;
+      ev.push(`${label}：面板 ${r.panelTop.toFixed(0)}～${r.panelBottom.toFixed(0)}px／畫面高 ${r.height}px（狀態列 ${r.inset}px、導覽列 ${r.insetBottom}px）；外層留白 上 ${r.padTop}px／下 ${r.padBottom}px，內容區底部留白 ${r.hasBody ? `${r.bodyPadBottom}px` : '（沒有可捲動的內容區）'}，面板底端離畫面底端 ${bottomGap.toFixed(0)}px → 內容底下空 ${bottomClear.toFixed(0)}px`);
+      if (r.panelTop < r.inset - 0.5) problems.push(`${label} 的面板頂端（${r.panelTop.toFixed(0)}px）被狀態列（${r.inset}px）蓋到`);
+      if (bottomClear < r.insetBottom - 0.5) problems.push(`${label} 的內容底下只空 ${bottomClear.toFixed(0)}px，會被導覽列（${r.insetBottom}px）蓋到`);
     };
     try {
       for (const night of ['no', 'yes']) {
@@ -1378,7 +1382,8 @@ const scenarios: Record<Exclude<ScenarioId, GalleryScenarioId>, ScenarioFn> = {
         await sleep(400);
         await ctx.phone.clickText('生活筆記');
         await sleep(400);
-        await ctx.phone.eval(`document.querySelector('[aria-label="編輯筆記"]')?.click()`);
+        // 測試資料沒有任何筆記，所以開「撰寫新筆記」的編輯視窗（`[aria-label="編輯筆記"]` 在空清單裡不存在，以前點了沒反應、量到的是別的東西）
+        check(await ctx.phone.clickText('撰寫新筆記'), '點不到「撰寫新筆記」');
         await sleep(800);
         await overlayCheck(`筆記視窗（深色 ${night}）`);
         const overlay = path.join(ctx.workDir, `S14-note-editor-night-${night}.png`);
