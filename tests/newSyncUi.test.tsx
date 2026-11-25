@@ -101,7 +101,8 @@ describe('設定頁', () => {
 });
 
 // 手機版的設定頁（WP10）加進來之前存下的畫面：電腦版（新同步沒開、沙盒加 --new-sync）和沙盒的面板要逐字一樣。
-// 檔案在 tests/__snapshots__/；真的要改電腦版畫面時才用 vitest -u 更新
+// 檔案在 tests/__snapshots__/；真的要改電腦版畫面時才用 vitest -u 更新。
+// 第 3 階段 WP8 更新過一次：只多了 max-md:（768 寬以下才生效）的樣式，768 以上的畫面經截圖比對沒有變
 describe('電腦版、沙盒的畫面和手機版加入前逐字一樣', () => {
   const at = new Date(2026, 10, 24, 14, 3).getTime();
   const offline = { status: 'offline', step: 'list', code: 'NETWORK', message: 'x', notices: [], stats: {} } as unknown as SyncOutcome;

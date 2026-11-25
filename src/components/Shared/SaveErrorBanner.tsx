@@ -25,10 +25,11 @@ const SaveErrorBanner = ({ saveError, isRetrying = false, onRetry, device }: Sav
     <div className="fixed top-0 inset-x-0 z-[700] px-3 pt-[calc(0.75rem+var(--app-safe-top))] pointer-events-none">
       <div
         role="alert"
-        className="pointer-events-auto mx-auto max-w-3xl flex items-start gap-3 rounded-2xl border-2 border-rose-300 bg-rose-600 text-white px-4 py-3 shadow-2xl"
+        className="pointer-events-auto mx-auto max-w-3xl flex items-start gap-3 max-md:flex-wrap rounded-2xl border-2 border-rose-300 bg-rose-600 text-white px-4 py-3 shadow-2xl"
       >
+        {/* 手機上（768 以下）「立即重試」換到文字下面一行、對齊文字開頭，文字不會被擠窄 */}
         <AlertOctagon className="w-6 h-6 shrink-0 mt-0.5" />
-        <div className="flex-1 min-w-0 text-sm leading-relaxed">
+        <div className="flex-1 min-w-0 max-md:basis-[calc(100%-2.5rem)] text-sm leading-relaxed">
           <p className="font-black text-base">{text.title}</p>
           {text.lines.map((line, i) => (
             <p key={i} className="font-bold">{line}</p>
@@ -42,7 +43,7 @@ const SaveErrorBanner = ({ saveError, isRetrying = false, onRetry, device }: Sav
             type="button"
             onClick={onRetry}
             disabled={isRetrying}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-rose-700 text-xs font-black hover:bg-rose-50 transition-colors disabled:opacity-60"
+            className="shrink-0 max-md:ml-9 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-rose-700 text-xs font-black hover:bg-rose-50 transition-colors disabled:opacity-60"
           >
             <RefreshCw className={`w-4 h-4 ${isRetrying ? 'animate-spin' : ''}`} />
             {isRetrying ? '重試中……' : '立即重試'}

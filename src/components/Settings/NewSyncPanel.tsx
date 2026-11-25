@@ -1,7 +1,7 @@
 // 設定頁的新同步區塊：狀態、立即同步、提醒（重複完成可以撤銷其中一筆）、另一組資料的選擇、存檔點（建立、讀回、刪除）。
 // 文字都在 src/domain/newSyncText.ts。兩種樣子（variant）：
 // - 'sandbox'（預設）：電腦版的「新同步（測試中）」，只在新同步打開時（沙盒加 --new-sync）出現，平常完全看不到。
-//   畫面和加入手機版之前逐字一樣（tests/newSyncUi.test.tsx 的快照）。
+//   768 寬以上的畫面和加入手機版之前一樣（tests/newSyncUi.test.tsx 的快照；第 3 階段 WP8 只多了 768 以下才生效的 max-md: 樣式）。
 // - 'phone'：Android App 的「雲端同步」（第 2 階段計畫 D11）。手機只會加入雲端上的資料，所以沒有「用這台的」；
 //   測試版有「測試版：連到電腦上的模擬雲端」標籤；雲端設定（PhoneCloudSettings）放在存檔點上面。
 import { useState } from 'react';
@@ -60,6 +60,10 @@ const TONE_CLASS: Record<Message['tone'], string> = {
 
 const buttonClass =
   'px-4 py-2 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 text-xs md:text-sm font-black hover:bg-sky-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+// 手機上（768 以下）：按鈕列排成一個一個整排寬（BUTTON_ROW）；存檔點那幾列的說明文字自己一行，按鈕在下一行平分寬度（ROW_TEXT、rowButtonClass）
+const BUTTON_ROW = 'flex flex-wrap gap-3 max-md:flex-col';
+const ROW_TEXT = 'max-md:basis-full max-md:break-words';
+const rowButtonClass = `${buttonClass} max-md:flex-1`;
 
 const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null }: NewSyncPanelProps) => {
   const phone = variant === 'phone';
@@ -241,7 +245,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
           ))}
       </div>
 
-      <div className="flex flex-wrap gap-3">
+      <div className={BUTTON_ROW}>
         <button type="button" onClick={handleSyncNow} disabled={disabled} className={buttonClass}>
           <span className="inline-flex items-center gap-2">
             <RefreshCw className={`w-4 h-4 ${status.syncing ? 'animate-spin' : ''}`} /> 立即同步
@@ -273,7 +277,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             {phone ? PHONE_CONFLICT_TEXT : '雲端上有另一組資料，和這台的不是同一組。要用哪一組？選了之後，沒被選的那組會移到雲端的舊版區保留。'}
           </p>
-          <div className="flex flex-wrap gap-3">
+          <div className={BUTTON_ROW}>
             <button type="button" onClick={() => handleResolve('useCloud')} disabled={disabled} className={buttonClass}>
               用雲端的
             </button>
@@ -298,7 +302,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
         <p className="text-[11px] md:text-xs font-bold text-sky-700">
           存檔點是某個時候的完整資料，之後可以讀回來。讀回時兩台裝置都會回到那個時候。
         </p>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 max-md:flex-col max-md:items-stretch">
           <input
             type="text"
             value={name}
@@ -306,7 +310,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
             maxLength={60}
             placeholder="名稱（可以不填）"
             aria-label="存檔點名稱"
-            className="flex-1 min-w-[12rem] px-4 py-2 rounded-2xl bg-white border-2 border-sky-100 focus:border-sky-400 outline-none text-sm font-medium"
+            className="flex-1 max-md:flex-none min-w-[12rem] px-4 py-2 rounded-2xl bg-white border-2 border-sky-100 focus:border-sky-400 outline-none text-sm font-medium"
           />
           <button type="button" onClick={handleCreate} disabled={disabled} className={buttonClass}>
             建立存檔點
@@ -321,13 +325,13 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
             <p className="text-xs md:text-sm font-black text-amber-800">{SAVEPOINTS_FULL_TEXT}</p>
             {fullList.map((point) => (
               <div key={point.id} className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white/80">
-                <span className="flex-1 min-w-[10rem] text-xs md:text-sm font-bold">
+                <span className={`flex-1 min-w-[10rem] text-xs md:text-sm font-bold ${ROW_TEXT}`}>
                   {restorePointTitle(point)}（{formatSyncTime(point.time)}）
                 </span>
-                <button type="button" onClick={() => handleReplace(point)} disabled={disabled} className={buttonClass}>
+                <button type="button" onClick={() => handleReplace(point)} disabled={disabled} className={rowButtonClass}>
                   用新的取代這個
                 </button>
-                <button type="button" onClick={() => handleDeleteFromFull(point)} disabled={disabled} className={buttonClass}>
+                <button type="button" onClick={() => handleDeleteFromFull(point)} disabled={disabled} className={rowButtonClass}>
                   刪掉這個
                 </button>
               </div>
@@ -356,7 +360,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
                   const row = restorePointRow(point, status.deviceId);
                   return (
                     <div key={`${point.type}:${point.id}`} className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white/80 border border-sky-100">
-                      <div className="flex-1 min-w-[12rem]">
+                      <div className={`flex-1 min-w-[12rem] ${ROW_TEXT}`}>
                         <p className="text-xs md:text-sm font-black text-sky-900">{row.title}</p>
                         {row.details.length > 0 && (
                           <p className="text-[11px] md:text-xs font-bold text-sky-600">{row.details.join('・')}</p>
@@ -366,12 +370,12 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
                         type="button"
                         onClick={() => handleRestore(point)}
                         disabled={disabled || (point.type === 'savepoint' && Boolean(point.unreadable))}
-                        className={buttonClass}
+                        className={rowButtonClass}
                       >
                         讀回
                       </button>
                       {point.type === 'savepoint' && (
-                        <button type="button" onClick={() => handleDelete(point)} disabled={disabled} className={buttonClass}>
+                        <button type="button" onClick={() => handleDelete(point)} disabled={disabled} className={rowButtonClass}>
                           刪除
                         </button>
                       )}

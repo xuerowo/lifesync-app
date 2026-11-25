@@ -407,7 +407,7 @@ const SettingsView = () => {
                     <ImageIcon className="w-5 h-5 md:w-6 md:h-6 text-sky-500" />
                     <h3 className="text-base md:text-lg font-black text-sky-900 text-sky-950">雲端圖庫備份</h3>
                 </div>
-                <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
+                <div className="flex flex-wrap max-md:flex-col gap-3 md:gap-4 text-sky-950">
                     <button
                         disabled={isSyncing || phoneNotYet}
                         onClick={handleSyncGallery}
@@ -434,7 +434,9 @@ const SettingsView = () => {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
-      
+      {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
+          （手機鬧鐘設定、圖庫和完整備份）也做成一張卡片插在這一層；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
+
       {/* 新同步：電腦版只在沙盒加 --new-sync 時出現；手機上一定有（「雲端同步」，控制器沒建好時顯示原因） */}
       {onPhone ? (
         newSync && newSyncStatus ? (
@@ -507,7 +509,7 @@ const SettingsView = () => {
         {/* 教學區塊 */}
         {showHelp && (
             <div className="mb-8 md:mb-10 bg-white/90 rounded-3xl md:rounded-[40px] border-2 border-sky-200 overflow-hidden shadow-2xl animate-in slide-down text-sky-950">
-                <div className="p-6 md:p-10 space-y-8 md:space-y-10">
+                <div className="p-4 md:p-10 space-y-8 md:space-y-10">
                     <div className="flex items-center gap-3 md:gap-4 text-sky-900 font-black text-lg md:text-xl border-b-2 border-sky-50 pb-5 md:pb-6 text-sky-950">
                         <div className="w-10 h-10 md:w-12 md:h-12 bg-sky-500 rounded-xl md:rounded-2xl flex items-center justify-center text-white shadow-lg shrink-0">
                             <Info className="w-5 h-5 md:w-6 md:h-6" />
@@ -518,7 +520,7 @@ const SettingsView = () => {
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8 text-sky-950">
-                        <div className="group space-y-3 md:space-y-4 p-5 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
+                        <div className="group space-y-3 md:space-y-4 p-4 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
                             <div className="absolute top-0 right-0 text-sky-100 font-black text-6xl md:text-8xl opacity-40 group-hover:scale-110 transition-transform pointer-events-none select-none leading-none -translate-y-2 translate-x-2">1</div>
                             <h4 className="font-black text-sky-600 flex items-center gap-2 relative z-10 text-sky-950 text-sm md:text-base">
                                 <Link2 className="w-4 h-4 md:w-5 md:h-5" /> WebDAV 服務
@@ -539,7 +541,7 @@ const SettingsView = () => {
                             </div>
                         </div>
 
-                        <div className="group space-y-3 md:space-y-4 p-5 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
+                        <div className="group space-y-3 md:space-y-4 p-4 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
                             <div className="absolute top-0 right-0 text-sky-100 font-black text-6xl md:text-8xl opacity-40 group-hover:scale-110 transition-transform pointer-events-none select-none leading-none -translate-y-2 translate-x-2 text-sky-950">2</div>
                             <h4 className="font-black text-sky-600 flex items-center gap-2 relative z-10 text-sky-950 text-sm md:text-base">
                                 <User className="w-4 h-4 md:w-5 md:h-5 text-sky-950" /> 帳號與密碼
@@ -560,7 +562,7 @@ const SettingsView = () => {
                             </div>
                         </div>
 
-                        <div className="group space-y-3 md:space-y-4 p-5 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
+                        <div className="group space-y-3 md:space-y-4 p-4 md:p-6 bg-sky-50/50 rounded-2xl md:rounded-[32px] border border-sky-100/50 relative overflow-hidden text-sky-950">
                             <div className="absolute top-0 right-0 text-sky-100 font-black text-6xl md:text-8xl opacity-40 group-hover:scale-110 transition-transform pointer-events-none select-none leading-none -translate-y-2 translate-x-2 text-sky-950">3</div>
                             <h4 className="font-black text-sky-600 flex items-center gap-2 relative z-10 text-sky-950 text-sm md:text-base">
                                 <Lock className="w-4 h-4 md:w-5 md:h-5 text-sky-950" /> 資料加密主密碼
@@ -583,34 +585,35 @@ const SettingsView = () => {
                             <Server className="w-5 h-5 text-sky-500 text-sky-950" /> 不同服務商的差別
                         </div>
                         <div className="overflow-hidden rounded-[32px] border-2 border-sky-100 bg-white text-sky-950 shadow-sm">
-                            <table className="w-full text-left border-collapse text-sky-950">
-                                <thead className="bg-sky-50 text-sky-950">
-                                    <tr className="text-sky-950">
-                                        <th className="p-5 text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">服務商</th>
-                                        <th className="p-5 text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">免費空間</th>
-                                        <th className="p-5 text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">特點</th>
+                            {/* 手機上三欄太擠：每一列改成「服務商｜免費空間」一行，特點整行放在下面（表頭的「特點」不顯示） */}
+                            <table className="w-full text-left border-collapse text-sky-950 max-md:block">
+                                <thead className="bg-sky-50 text-sky-950 max-md:block">
+                                    <tr className="text-sky-950 max-md:grid max-md:grid-cols-2">
+                                        <th className="p-5 max-md:p-3 text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">服務商</th>
+                                        <th className="p-5 max-md:p-3 text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">免費空間</th>
+                                        <th className="p-5 max-md:hidden text-xs font-black text-sky-600 uppercase tracking-widest border-b border-sky-100 text-sky-950">特點</th>
                                     </tr>
                                 </thead>
-                                <tbody className="text-sky-950">
-                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950">
-                                        <td className="p-5 border-b border-sky-50 font-black text-sky-900 text-sky-950">Koofr</td>
-                                        <td className="p-5 border-b border-sky-50 font-bold text-sky-700 text-sky-950">2 GB</td>
-                                        <td className="p-5 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950">
+                                <tbody className="text-sky-950 max-md:block">
+                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950 max-md:grid max-md:grid-cols-2">
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-black text-sky-900 text-sky-950">Koofr</td>
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-bold text-sky-700 text-sky-950">2 GB</td>
+                                        <td className="p-5 max-md:p-3 max-md:pt-1 max-md:col-span-2 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950">
                                             <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-600 px-2 py-0.5 rounded-full text-[10px] mb-1">最推薦</span><br/>
                                             設定很簡單，連線穩定，受歐洲隱私法保護。
                                         </td>
                                     </tr>
-                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950">
-                                        <td className="p-5 border-b border-sky-50 font-black text-sky-900 font-mono text-sky-950 text-sky-950">Infomaniak</td>
-                                        <td className="p-5 border-b border-sky-50 font-bold text-sky-700 text-sky-950 text-sky-950">15 GB</td>
-                                        <td className="p-5 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950 text-sky-950">
+                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950 max-md:grid max-md:grid-cols-2">
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-black text-sky-900 font-mono text-sky-950 text-sky-950">Infomaniak</td>
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-bold text-sky-700 text-sky-950 text-sky-950">15 GB</td>
+                                        <td className="p-5 max-md:p-3 max-md:pt-1 max-md:col-span-2 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950 text-sky-950">
                                             瑞士主機，空間大。WebDAV 設定稍微麻煩（要另外建立 kDrive 的連線）。
                                         </td>
                                     </tr>
-                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950">
-                                        <td className="p-5 border-b border-sky-50 font-black text-sky-900 text-sky-950">Nextcloud</td>
-                                        <td className="p-5 border-b border-sky-50 font-bold text-sky-700 text-sky-950">自選</td>
-                                        <td className="p-5 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950">
+                                    <tr className="hover:bg-sky-50/30 transition-colors text-sky-950 max-md:grid max-md:grid-cols-2">
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-black text-sky-900 text-sky-950">Nextcloud</td>
+                                        <td className="p-5 max-md:p-3 max-md:pb-1 max-md:border-b-0 max-md:text-[14px] border-b border-sky-50 font-bold text-sky-700 text-sky-950">自選</td>
+                                        <td className="p-5 max-md:p-3 max-md:pt-1 max-md:col-span-2 border-b border-sky-50 text-xs font-medium text-sky-800 text-sky-950">
                                             如果你有自己的 NAS（家用網路硬碟）或伺服器，這是最能自己掌控的選擇。
                                         </td>
                                     </tr>
@@ -620,7 +623,7 @@ const SettingsView = () => {
                     </div>
 
                     {/* URL Examples */}
-                    <div className="bg-sky-50/80 p-6 md:p-8 rounded-[24px] md:rounded-[32px] border-2 border-sky-100 space-y-4 shadow-inner text-sky-950">
+                    <div className="bg-sky-50/80 p-4 md:p-8 rounded-[24px] md:rounded-[32px] border-2 border-sky-100 space-y-4 shadow-inner text-sky-950">
                         <p className="text-[10px] md:text-xs font-black text-sky-600 flex items-center gap-2">
                             <Link2 className="w-3.5 h-3.5 md:w-4 md:h-4" /> 伺服器網址參考：
                         </p>
@@ -769,7 +772,7 @@ const SettingsView = () => {
           {/* 雲端備份按鈕 */}
           <div className="pt-2 md:pt-4 space-y-4">
             {phoneNotYet && <PhoneNotYetNote />}
-            <div className="flex flex-wrap gap-3 md:gap-4 text-sky-950">
+            <div className="flex flex-wrap max-md:flex-col gap-3 md:gap-4 text-sky-950">
               <button
                 disabled={phoneNotYet}
                 onClick={testCloudConnection}
