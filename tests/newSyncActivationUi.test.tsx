@@ -683,6 +683,135 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
   });
 });
 
+describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正在跑的那一步（F12 第 3 點）', () => {
+  it('複製舊圖庫跑到一半卸載 → 再掛上：不會再開一個複製，看得到進度，「取消」照樣有用，結果留著', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok });
+    let progress: ((p: LegacyCopyProgress) => void) | undefined;
+    let signal: { aborted: boolean } | undefined;
+    let finish: (() => void) | undefined;
+    steps.runLegacyGalleryCopy.mockImplementation(
+      (ctx: { controller: DesktopSync }, options: { onProgress: (p: LegacyCopyProgress) => void; signal: { aborted: boolean } }) => {
+        progress = options.onProgress;
+        signal = options.signal;
+        return new Promise((resolve) => {
+          finish = () => {
+            void ctx.controller
+              .recordActivation({ galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 3, copied: 2, already: 0, failed: 0 } })
+              .then(() => resolve({ status: 'ran', result: copyResult({ status: 'cancelled', copied: 2 }), overwroteServer: false }));
+          };
+        });
+      },
+    );
+    steps.createActivationSavepoint.mockResolvedValue({ status: 'unavailable', reason: 'notReady' });
+
+    const first = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    act(() => progress!({ phase: 'copying', done: 0, total: 3, current: 'cat.jpg' }));
+    expect(textOf(stepItem(first.container, 'galleryCopy'))).toContain('正在複製第 1／3 張：cat.jpg');
+    // 離開設定頁：複製不會停
+    first.unmount();
+    expect(signal!.aborted).toBe(false);
+    // 不在設定頁時進度照樣往前
+    progress!({ phase: 'copying', done: 1, total: 3, current: 'dog.png' });
+
+    // 回到設定頁：接上同一個複製
+    const second = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    expect(stepState(second, 'galleryCopy')).toBe('current');
+    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('正在複製第 2／3 張：dog.png');
+    act(() => progress!({ phase: 'copying', done: 2, total: 3, current: 'fox.gif' }));
+    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('正在複製第 3／3 張：fox.gif');
+    // 正在跑時沒有「再試一次」（不會再開一個）
+    expect(hasButton(stepItem(second.container, 'galleryCopy'), '再試一次')).toBe(false);
+
+    // 新畫面的「取消」停得了原本那個複製
+    click(button(stepItem(second.container, 'galleryCopy'), '取消'));
+    expect(signal!.aborted).toBe(true);
+    act(() => finish!());
+    await settle();
+    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('已經取消');
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+
+    // 再卸載、再掛上：結果還在，取消後也不會自己又開始
+    second.unmount();
+    const third = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    expect(textOf(stepItem(third.container, 'galleryCopy'))).toContain('已經取消');
+    expect(hasButton(stepItem(third.container, 'galleryCopy'), '再試一次')).toBe(true);
+    third.unmount();
+  });
+
+  it('同時掛著兩個（例如畫面重建）：還是只跑一個複製', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok });
+    steps.runLegacyGalleryCopy.mockImplementation(() => new Promise(() => {}));
+    const a = mountProgress(c);
+    const b = mountProgress(c);
+    await settle();
+    expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
+    expect(stepState(a, 'galleryCopy')).toBe('current');
+    expect(stepState(b, 'galleryCopy')).toBe('current');
+    a.unmount();
+    b.unmount();
+  });
+
+  it('檢查圖庫、建立存檔點也一樣：跑到一半卸載再掛上，不會再做一次', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok });
+    let finishProbe: (() => void) | undefined;
+    steps.runGalleryProbe.mockImplementation(
+      (ctx: { controller: DesktopSync }) =>
+        new Promise((resolve) => {
+          finishProbe = () => {
+            void ctx.controller
+              .recordActivation({ galleryProbe: { ...ok, detail: 'ok' }, galleryCopy: { ...ok, status: 'nothingToCopy', total: 0 } })
+              .then(() => resolve({ status: 'ok', result: { ok: true, reportsSize: true, move: 'keepsExisting', copy: 'keepsExisting', problems: [] } }));
+          };
+        }),
+    );
+    let finishSavepoint: (() => void) | undefined;
+    steps.createActivationSavepoint.mockImplementation(
+      (ctx: { controller: DesktopSync }) =>
+        new Promise((resolve) => {
+          finishSavepoint = () => {
+            void ctx.controller
+              .recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at })
+              .then(() => resolve({ status: 'created', uploaded: true, result: {} }));
+          };
+        }),
+    );
+
+    const first = mountProgress(c);
+    await settle();
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
+    first.unmount();
+    const second = mountProgress(c);
+    await settle();
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
+    expect(textOf(stepItem(second.container, 'galleryProbe'))).toContain('正在檢查圖庫');
+    second.unmount();
+
+    // 不在設定頁時檢查做完：下一步（存檔點）要等回到設定頁才自動開始
+    finishProbe!();
+    await settle();
+    expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
+    const third = mountProgress(c);
+    await settle();
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    third.unmount();
+    const fourth = mountProgress(c);
+    await settle();
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    expect(textOf(stepItem(fourth.container, 'savepoint'))).toContain('正在建立存檔點');
+    act(() => finishSavepoint!());
+    await settle();
+    expect(nextActivationStep(c.status.activation)).toBe('completed');
+    expect(fourth.html()).toContain('data-activation="done"');
+    fourth.unmount();
+  });
+});
+
 describe('nextActivationStep：選了不複製舊圖庫（skipped）時，圖庫檢查沒通過也往下走', () => {
   it('noSize + skipped → savepoint；沒有 skipped 時停在 galleryProbe', () => {
     const base: ActivationRecord = { probe: ok, firstSync: ok, galleryProbe: { ...ok, ok: false, detail: 'noSize' } };
