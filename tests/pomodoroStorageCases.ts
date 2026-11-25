@@ -40,7 +40,7 @@ export const pomodoroStorageCases = (count: number, seed = 20261125): StorageCas
     // 時間軸：從某個時間開始，一筆一筆往後加
     let t = BASE + int(0, 3600) * SEC;
     const startMs = t;
-    const events: Record<string, unknown>[] = [];
+    const events: (Record<string, unknown> | null)[] = [];
     const firstType = status === 'flow' ? pick(['focus_start', 'flow_start']) : status === 'break' ? pick(['focus_start', 'break_start']) : 'focus_start';
     if (!chance(0.08)) events.push({ type: firstType, time: new Date(t).toISOString() });
     let paused = false;
