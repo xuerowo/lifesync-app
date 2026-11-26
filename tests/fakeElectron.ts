@@ -14,6 +14,8 @@ export const fakeElectron = {
   paths: new Map<string, string>(),
   /** app.relaunch()、app.quit() 依序被呼叫的紀錄 */
   appCalls: [] as string[],
+  /** shell.trashItem 被呼叫時的紀錄（預設只記下路徑，不動檔案） */
+  trashItem: vi.fn(async (_filePath: string): Promise<void> => {}),
   dialog: {
     showSaveDialog: vi.fn(async (..._args: unknown[]): Promise<{ canceled: boolean; filePath?: string }> => ({ canceled: true })),
     showOpenDialog: vi.fn(async (..._args: unknown[]): Promise<{ canceled: boolean; filePaths: string[] }> => ({ canceled: true, filePaths: [] })),
@@ -78,5 +80,5 @@ export const fakeElectronModule = {
   },
   dialog: fakeElectron.dialog,
   session: { defaultSession: { setPermissionRequestHandler: () => {} } },
-  shell: { openExternal: async () => {} },
+  shell: { openExternal: async () => {}, trashItem: fakeElectron.trashItem },
 };

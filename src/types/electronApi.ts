@@ -27,6 +27,7 @@ import type {
   NewSyncSettingSetResult,
 } from '../shared/newSyncSetting.ts';
 import type { CleanupPlanResult, CleanupResult } from '../shared/legacyCleanup.ts';
+import type { UnusedImagesExecuteRequest, UnusedImagesPlanRequest, UnusedImagesPlanResult, UnusedImagesResult } from '../shared/unusedImages.ts';
 import type {
   BackupZipExportRequest,
   BackupZipExportResponse,
@@ -419,6 +420,12 @@ export interface ElectronAPI {
   legacyCleanupPlan(): Promise<CleanupPlanResult>;
   /** 照權杖刪：主程序先跳一個 Windows 視窗最後確認（預設按鈕是「取消」），按了「刪除」才一個一個刪 */
   legacyCleanupExecute(token: string): Promise<CleanupResult>;
+  // 清掉沒用到的圖片（src/shared/unusedImages.ts、electron/unusedImagesWiring.ts）：只有電腦版、新同步關著時有用；
+  // 新同步打開時兩個都回 NEW_SYNC_ENABLED、什麼都不做
+  /** 列出這台電腦的圖庫和雲端 /gallery/ 裡沒用到的圖；refs 是畫面目前資料用到的每個圖片路徑。有東西可以清時附一個權杖（只能用一次、10 分鐘內有效） */
+  unusedImagesPlan(request: UnusedImagesPlanRequest): Promise<UnusedImagesPlanResult>;
+  /** 照權杖刪：主程序先跳一個 Windows 視窗最後確認（預設按鈕是「取消」），按了「刪除」才一張一張刪（本機放進資源回收筒、雲端直接刪） */
+  unusedImagesExecute(request: UnusedImagesExecuteRequest): Promise<UnusedImagesResult>;
 }
 
 declare global {

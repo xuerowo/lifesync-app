@@ -20,6 +20,8 @@ import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
 import NewSyncActivationCard from './NewSyncActivationCard.tsx';
 import LegacyCleanupCard from './LegacyCleanupCard.tsx';
+import UnusedImagesBlock from './UnusedImagesBlock.tsx';
+import { imageReferencesOf } from '../../shared/unusedImages.ts';
 import { DESKTOP_USER_CLOUD_SETTINGS_TITLE, MASTER_LOCKED_NOTE } from '../../domain/newSyncEnableText.ts';
 import GalleryCard from './GalleryCard.tsx';
 import BackupZipActions from './BackupZipActions.tsx';
@@ -432,6 +434,11 @@ const SettingsView = () => {
                         {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Download className="w-4 h-4 md:w-5 md:h-5" />}
                         下載圖庫
                     </button>
+                    <UnusedImagesBlock
+                        api={typeof window === 'undefined' ? undefined : window.electronAPI}
+                        getRefs={() => imageReferencesOf(data)}
+                        disabled={isSyncing}
+                    />
                 </div>
                 <p className="mt-3 md:mt-4 text-[8px] md:text-[10px] text-sky-400 font-bold uppercase tracking-widest text-sky-950">
                     {COMPUTER_GALLERY_NOTE}

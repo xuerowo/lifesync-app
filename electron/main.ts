@@ -12,6 +12,9 @@ import type { CloseSyncHandle } from './newSyncMain.ts';
 import { createNewSyncSettingStore, dataFileHasSyncMeta, dataFileSyncDataSetId, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
 import { createLegacyCleanup } from './legacyCleanupMain.ts';
 import { readDataFileSyncMeta, readUserCloudConnection, sandboxDialogAnswer, setupLegacyCleanupHandlers } from './legacyCleanupWiring.ts';
+import { createUnusedImages } from './unusedImagesMain.ts';
+import { moveToSandboxTrash, readDiskImageRefs, sandboxRecentMs, sandboxTrashDir, sandboxUnusedImagesDialogAnswer, setupUnusedImagesHandlers, userCloudConnectionOrNull } from './unusedImagesWiring.ts';
+import { createGalleryLock, GALLERY_BUSY_MESSAGE } from './galleryLock.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByContent, removeLeftoverGalleryTemps } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -301,8 +304,11 @@ app.on('window-all-closed', () => {
 
 // --- IPC Handlers (遷移自 server.ts) ---
 
+// 圖庫的共用鎖：上傳圖庫、下載圖庫、從資料夾加入圖片、清掉沒用到的圖片不能同時進行
+const galleryLock = createGalleryLock();
+
 // 註冊雲端處理程序
-setupCloudHandlers(ipcMain, { GALLERY_DIR });
+setupCloudHandlers(ipcMain, { GALLERY_DIR, galleryLock });
 
 // 新同步的開關（第 6 階段 S1–S3）：沙盒加 --new-sync（測試開關），或用戶在設定頁打開的開關檔
 // <userData>/lifesync-new-sync.json。啟動時讀一次就固定，改開關要重新啟動 App 才生效。
@@ -364,6 +370,26 @@ if (NEW_SYNC_ENABLED && NEW_SYNC_CONFIG_SOURCE === 'user') {
     autoAnswer: sandboxDialogAnswer(process.env, SANDBOX_DATA_DIR !== null),
   });
 }
+
+// 清掉沒用到的圖片（電腦版、新同步關著時；electron/unusedImagesWiring.ts）：一律註冊，新同步打開時全部回 NEW_SYNC_ENABLED、什麼都不做。
+// 放進資源回收筒用 shell.trashItem（沙盒裡另外設 LIFESYNC_SANDBOX_TRASH_DIR 時改成移進那個資料夾）；最後確認是主程序的 Windows 訊息框
+// （預設按鈕是「取消」；沙盒裡另外設 LIFESYNC_SANDBOX_UNUSED_IMAGES_DIALOG=confirm|cancel 時不跳視窗、照那個值回答，只給自動測試用）
+const SANDBOX_TRASH_DIR = sandboxTrashDir(process.env, SANDBOX_DATA_DIR);
+setupUnusedImagesHandlers(ipcMain, {
+  enabled: NEW_SYNC_ENABLED,
+  unused: createUnusedImages({
+    enabled: NEW_SYNC_ENABLED,
+    galleryDir: GALLERY_DIR,
+    lock: galleryLock,
+    recentMs: sandboxRecentMs(process.env, SANDBOX_DATA_DIR !== null),
+    getLoadStatus: () => storage.getLoadStatus(),
+    readDiskRefs: () => readDiskImageRefs(storage.dataFile),
+    getCloudConnection: () => userCloudConnectionOrNull(storage.dataFile, decryptSecret),
+    trashItem: SANDBOX_TRASH_DIR ? moveToSandboxTrash(SANDBOX_TRASH_DIR) : (filePath) => shell.trashItem(filePath),
+  }),
+  showDialog: (options) => (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options)),
+  autoAnswer: sandboxUnusedImagesDialogAnswer(process.env, SANDBOX_DATA_DIR !== null),
+});
 
 // 新同步打開時：啟動先清掉圖庫裡上次當機留下的暫存檔（第 5 階段計畫修訂 C7、C9）。
 // 圖庫同步、解 zip、加圖片都先等它做完，不會刪到正在寫的暫存檔。沒開時什麼都不做、不碰圖庫。
@@ -646,6 +672,9 @@ ipcMain.handle('scan-folder', async (event, folderPath: string): Promise<ScanFol
 
 // 同步圖片到本地資料夾
 ipcMain.handle('sync-images', async (event, imagePaths: string[]): Promise<SyncImagesResult> => {
+  // 清掉沒用到的圖片（或上傳、下載圖庫）進行中時不能同時加圖片
+  const releaseGalleryLock = galleryLock.tryAcquire();
+  if (!releaseGalleryLock) return { success: false, error: GALLERY_BUSY_MESSAGE };
   try {
     await ensureGalleryDir();
     await galleryTempsCleaned;
@@ -677,6 +706,8 @@ ipcMain.handle('sync-images', async (event, imagePaths: string[]): Promise<SyncI
   } catch (error) {
     console.error('[Sync] Error:', error);
     return { success: false, error: nodeError(error).message };
+  } finally {
+    releaseGalleryLock();
   }
 });
 

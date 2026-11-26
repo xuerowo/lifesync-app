@@ -3,6 +3,7 @@
 // - sync-images 用內容雜湊檔名；import-full-backup 不蓋掉同名的圖（相同略過、不同保留本機的並列出）
 // - sync-gallery 接到 performSyncGallery：上傳的暫存檔一定要是這台身分檔的裝置代號
 // - 完整備份 zip 的 IPC：存檔對話框 → 匯出；開檔對話框 → 讀出資料；解圖庫不覆蓋
+// - 清掉沒用到的圖片（只給新同步關著的電腦版）：IPC 有註冊，但新同步打開時一律回 NEW_SYNC_ENABLED，不連雲端、不碰圖庫、不跳視窗
 // 真的載入 main.ts（electron 換成 tests/fakeElectron.ts），連本機測試伺服器（scripts/mock-webdav.ts）。
 import fs from 'fs';
 import os from 'os';
@@ -16,6 +17,7 @@ import type { BackupZipExportResponse, BackupZipOpenResponse, BackupZipRestoreGa
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
 import { NEW_SYNC_IPC } from '../src/shared/newSyncSetting.ts';
 import { LEGACY_CLEANUP_IPC } from '../src/shared/legacyCleanup.ts';
+import { UNUSED_IMAGES_IPC } from '../src/shared/unusedImages.ts';
 import { encryptedSize, parseContentHashName } from '../src/shared/galleryNames.ts';
 import { galleryTempPath } from '../src/sync/cloudLayout.ts';
 import type { ImportFullBackupResult, SyncImagesResult } from '../src/types/electronApi.ts';
@@ -27,6 +29,7 @@ let tmpRoot: string;
 let dataDir: string;
 let galleryDir: string;
 let server: MockWebDavServer;
+const requests: string[] = [];
 let access: { connection: { url: string; username: string; password: string }; masterPassword: string };
 const LEFTOVERS = ['.download-0123456789abcdef.download.tmp', '.import-fedcba9876543210.download.tmp', '.zip-restore-00112233445566ff.download.tmp'];
 const NOT_LEFTOVERS = ['keep.download.tmp', '.download-XYZ.download.tmp', 'old.png'];
@@ -38,7 +41,7 @@ beforeAll(async () => {
   galleryDir = path.join(dataDir, 'gallery');
   fs.mkdirSync(galleryDir, { recursive: true });
   for (const name of [...LEFTOVERS, ...NOT_LEFTOVERS]) fs.writeFileSync(path.join(galleryDir, name), 'x');
-  server = await startMockWebDav({ root: path.join(tmpRoot, 'mock'), port: 0, log: () => {} });
+  server = await startMockWebDav({ root: path.join(tmpRoot, 'mock'), port: 0, log: (line) => requests.push(line) });
   access = { connection: { url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD }, masterPassword: 'test-master' };
 
   process.env.LIFESYNC_DATA_DIR = dataDir;
@@ -216,6 +219,22 @@ describe('新同步打開時 main.ts 的接線', () => {
     // 改開關檔不影響這次（測試開關還在）：不重新啟動
     expect((await invoke(NEW_SYNC_IPC.settingSet, { enabled: true })).result).toEqual({ ok: true, relaunching: false });
     expect(fakeElectron.appCalls).toEqual([]);
+  });
+
+  it('清掉沒用到的圖片：新同步打開時兩個 IPC 都回 NEW_SYNC_ENABLED，不連雲端、不動圖庫、不跳視窗、不動資源回收筒', async () => {
+    for (const channel of Object.values(UNUSED_IMAGES_IPC)) expect(fakeElectron.handlers.has(channel), channel).toBe(true);
+    const before = fs.readdirSync(galleryDir).sort();
+    const requestsBefore = requests.length;
+    fakeElectron.dialog.showMessageBox.mockClear();
+    for (const request of [{ refs: [] }, { refs: ['gallery\\a.png'] }, { token: 'a'.repeat(64), refs: [] }, 'garbage', null]) {
+      for (const channel of Object.values(UNUSED_IMAGES_IPC)) {
+        expect((await invoke(channel, request)).result, channel).toMatchObject({ ok: false, code: 'NEW_SYNC_ENABLED' });
+      }
+    }
+    expect(requests.length).toBe(requestsBefore);
+    expect(fs.readdirSync(galleryDir).sort()).toEqual(before);
+    expect(fakeElectron.dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(fakeElectron.trashItem).not.toHaveBeenCalled();
   });
 
   it('對話框按取消回 CANCELLED', async () => {

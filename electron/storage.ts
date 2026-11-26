@@ -528,5 +528,7 @@ export function createStorage({
     snapshot,
     snapshotCurrent,
     restoreLatestBackup,
+    /** 最近一次讀檔的狀態（還沒讀過是 null）；「清掉沒用到的圖片」只在 'ok' 時才動作 */
+    getLoadStatus: (): LoadStatus | null => lastLoadStatus,
   };
 }

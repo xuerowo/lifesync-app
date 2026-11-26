@@ -111,7 +111,7 @@ export interface LegacyCleanup {
 // ── 很窄的 WebDAV 動作 ───────────────────────────────────────────────────────
 
 /** 雲端動作失敗（代號同 sync-dav） */
-class CleanupDavError extends Error {
+export class CleanupDavError extends Error {
   readonly info: SyncDavErrorInfo;
   constructor(info: SyncDavErrorInfo) {
     super(info.message);
@@ -119,7 +119,7 @@ class CleanupDavError extends Error {
   }
 }
 
-const davError = (code: SyncDavErrorInfo['code'], message: string) =>
+export const davError = (code: SyncDavErrorInfo['code'], message: string) =>
   new CleanupDavError({ code, message, status: null, serverDate: null, serverTime: null });
 
 /** 可以列出的資料夾（寫死，不接受別的） */
@@ -159,7 +159,7 @@ function isAllowed(op: SyncDavOp, path: string, deviceId: string): boolean {
 
 const sameSegments = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((s, i) => s === b[i]);
 
-interface CleanupDav {
+export interface CleanupDav {
   /** 列出資料夾裡直接的項目；資料夾不存在時 null */
   list(path: string): Promise<CleanupListEntry[] | null>;
   /** 查一個項目；不存在時 null */
@@ -168,14 +168,21 @@ interface CleanupDav {
   delete(path: string): Promise<void>;
 }
 
-interface DavOptions {
+export interface DavOptions {
   mode: GuardMode;
   timeoutMs: number;
   clientFactory: (url: string, credentials: DavCredentials) => WebDAVClient;
 }
 
-/** 照用戶的雲端設定建一組很窄的動作；網址不能用時丟 CleanupDavError */
-function createCleanupDav(connection: SyncDavConnection, deviceId: string, options: DavOptions): CleanupDav {
+/** 哪些動作可以碰哪些路徑（送出前就擋，不符合的丟 PATH_NOT_ALLOWED） */
+export type CleanupDavAllow = (op: SyncDavOp, path: string) => boolean;
+
+/**
+ * 照用戶的雲端設定建一組很窄的動作；網址不能用時丟 CleanupDavError。
+ * allow 預設是清掉舊版雲端檔案的規則（isAllowed）；「清掉沒用到的圖片」（electron/unusedImagesMain.ts）傳入更窄的規則。
+ */
+export function createCleanupDav(connection: SyncDavConnection, deviceId: string, options: DavOptions, allow?: CleanupDavAllow): CleanupDav {
+  const allowed: CleanupDavAllow = allow ?? ((op, path) => isAllowed(op, path, deviceId));
   const isAllowedHost = options.mode === 'loopback-only' ? isLoopbackHost : null;
   if (typeof connection?.url !== 'string') throw davError('INVALID_ARGUMENT', 'connection must have a url');
   try {
@@ -199,7 +206,7 @@ function createCleanupDav(connection: SyncDavConnection, deviceId: string, optio
 
   async function request(op: SyncDavOp, path: string, maxBytes = 0) {
     // 送出前先擋：只准這個動作的那幾種路徑
-    if (!isAllowed(op, path, deviceId)) throw davError('PATH_NOT_ALLOWED', `Legacy cleanup cannot ${op} ${path}`);
+    if (!allowed(op, path)) throw davError('PATH_NOT_ALLOWED', `${allow ? 'Cleanup' : 'Legacy cleanup'} cannot ${op} ${path}`);
     const url = urlOf(path);
     try {
       checkConnection(url, isAllowedHost);

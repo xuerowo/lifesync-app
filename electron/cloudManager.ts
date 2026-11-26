@@ -7,7 +7,9 @@ import { toSafeLocalName, resolveInsideDir, pushError, ENCRYPTED_EXT, DOWNLOAD_T
 import { keepPreviousVersion, pruneOldVersions, MAX_CLOUD_VERSIONS } from './cloudVersions.ts';
 import { describeCloudError } from '../src/shared/errorMessages.ts';
 import { nodeError } from './nodeError.ts';
-import type { IpcMain } from 'electron';
+import { GALLERY_BUSY_MESSAGE } from './galleryLock.ts';
+import type { GalleryLock } from './galleryLock.ts';
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { CloudConfig } from '../src/types/data.ts';
 import type {
   CloudDownloadPayload,
@@ -48,7 +50,21 @@ function createCloudClient(config: CloudConfig): WebDAVClient {
   });
 }
 
-export function setupCloudHandlers(ipcMain: Pick<IpcMain, 'handle'>, { GALLERY_DIR }: { GALLERY_DIR: string }): void {
+export function setupCloudHandlers(ipcMain: Pick<IpcMain, 'handle'>, { GALLERY_DIR, galleryLock }: { GALLERY_DIR: string; galleryLock?: GalleryLock }): void {
+  // 上傳圖庫、下載圖庫和「清掉沒用到的圖片」不能同時進行（共用鎖；沒給鎖時照舊）
+  const guardGallery = <R extends { success: boolean }>(
+    handler: (event: IpcMainInvokeEvent, payload: CloudGalleryPayload) => Promise<R>,
+  ): ((event: IpcMainInvokeEvent, payload: CloudGalleryPayload) => Promise<R | { success: false; error: string }>) =>
+    async (event, payload) => {
+      const release = galleryLock ? galleryLock.tryAcquire() : () => {};
+      if (!release) return { success: false, error: GALLERY_BUSY_MESSAGE };
+      try {
+        return await handler(event, payload);
+      } finally {
+        release();
+      }
+    };
+
   // 注意：取消功能現在由 main.ts 統一調用 setAbortFlag
 
   ipcMain.handle('cloud-test-connection', async (event, config: CloudConfig): Promise<CloudTestResult> => {
@@ -107,7 +123,7 @@ export function setupCloudHandlers(ipcMain: Pick<IpcMain, 'handle'>, { GALLERY_D
     }
   });
 
-  ipcMain.handle('cloud-sync-gallery', async (event, { config, masterPassword }: CloudGalleryPayload): Promise<CloudSyncGalleryResult> => {
+  ipcMain.handle('cloud-sync-gallery', guardGallery(async (event, { config, masterPassword }): Promise<CloudSyncGalleryResult> => {
     setAbortFlag(false);
 
     try {
@@ -163,9 +179,9 @@ export function setupCloudHandlers(ipcMain: Pick<IpcMain, 'handle'>, { GALLERY_D
     } catch (error) {
       return { success: false, error: describeCloudError(error, { action: 'gallery-upload' }) };
     }
-  });
+  }));
 
-  ipcMain.handle('cloud-restore-gallery', async (event, { config, masterPassword }: CloudGalleryPayload): Promise<CloudRestoreGalleryResult> => {
+  ipcMain.handle('cloud-restore-gallery', guardGallery(async (event, { config, masterPassword }): Promise<CloudRestoreGalleryResult> => {
     setAbortFlag(false);
 
     try {
@@ -239,5 +255,5 @@ export function setupCloudHandlers(ipcMain: Pick<IpcMain, 'handle'>, { GALLERY_D
     } catch (error) {
       return { success: false, error: describeCloudError(error, { action: 'gallery-download' }) };
     }
-  });
+  }));
 }

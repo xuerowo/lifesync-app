@@ -2,6 +2,7 @@
 // - 新的 IPC（sync-gallery、完整備份 zip、資料夾還原的兩步）有註冊，但每個都只回 NEW_SYNC_DISABLED：不開對話框、不碰圖庫、不連網路
 // - sync-images 照舊保留原檔名；import-full-backup 照舊蓋掉同名的圖（回傳格式和以前一樣，沒有多的欄位）
 // - 不建立身分檔、啟動時不清圖庫裡的暫存檔、本機假雲端收不到任何請求
+// - 清掉沒用到的圖片（新同步關著時才有的功能）：兩個 IPC 有註冊，但沒被呼叫之前不連網路、不碰圖庫、不碰資源回收筒
 // - 第 6 階段：沒有開關檔＝關；開關檔只讀不建立，開關的 IPC 有註冊但不連網路（啟用前的檢查只在呼叫時才連）
 // 真的載入 main.ts（electron 換成 tests/fakeElectron.ts），測的是實際接線，不是另外抄一份。
 import fs from 'fs';
@@ -16,6 +17,7 @@ import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncS
 import { LEGACY_CLEANUP_IPC } from '../src/shared/legacyCleanup.ts';
 import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
+import { UNUSED_IMAGES_IPC } from '../src/shared/unusedImages.ts';
 import type { ImportFullBackupResult, SyncImagesResult } from '../src/types/electronApi.ts';
 
 vi.mock('electron', async () => (await import('./fakeElectron.ts')).fakeElectronModule);
@@ -69,6 +71,13 @@ describe('新同步沒打開時 main.ts 的新功能不起作用', () => {
     ]) {
       expect(fakeElectron.handlers.has(channel), channel).toBe(true);
     }
+  });
+
+  it('清掉沒用到的圖片的兩個 IPC 有註冊；沒被呼叫之前不連雲端、不動圖庫、不動資源回收筒', () => {
+    for (const channel of Object.values(UNUSED_IMAGES_IPC)) expect(fakeElectron.handlers.has(channel), channel).toBe(true);
+    expect(requests).toEqual([]);
+    expect(fs.existsSync(path.join(galleryDir, LEFTOVER_TEMP))).toBe(true);
+    expect(fakeElectron.trashItem).not.toHaveBeenCalled();
   });
 
   it('sync-gallery 每一種動作都回 NEW_SYNC_DISABLED，不送請求、不碰圖庫', async () => {
