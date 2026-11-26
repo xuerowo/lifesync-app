@@ -398,7 +398,7 @@ export interface ElectronAPI {
   /** 匯出、讀取、解圖庫的進度（帶請求時給的 requestId） */
   onBackupZipProgress(callback: (event: BackupZipProgressEvent) => void): Unsubscribe;
   // 電腦版新同步開關（第 6 階段，src/shared/newSyncSetting.ts、electron/newSyncSetting.ts）。
-  // 這四個一定有註冊（新同步關著時也有），因為「啟用新同步…」要在關著時用
+  // 這四個一定有註冊（新同步關著時也有），因為「啟用自動同步…」要在關著時用
   /** 這次啟動有沒有開新同步、用哪份雲端設定、開關檔內容 */
   newSyncSettingGet(): Promise<NewSyncSettingResult>;
   /**

@@ -1,15 +1,17 @@
-// 設定頁最上面的「雲端同步（新）」卡片（第 6 階段 §2「Desktop OFF」、S4、WP7）：只在電腦版、新同步關著時出現。
-// 按「啟用新同步…」打開檢查清單，每一項過了才能做下一項：
-// ① 先留一份更新前那一版的安裝檔（勾選）→ ② 雲端設定填好、測試連線 → ③ 主密碼打得開雲端上的舊備份（沒有舊備份就略過）
-// → ④ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有新同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
+// 設定頁「雲端加密備份」卡片裡的「和手機自動同步」小區塊（第 6 階段 §2「Desktop OFF」、S4、WP7）：只在電腦版、新同步關著時出現，
+// 放在備份按鈕和「雲端圖庫備份」小區塊的下面（SettingsView.tsx 放它）。
+// 按「啟用自動同步…」打開檢查清單，每一項過了才能做下一項：
+// ① 雲端設定填好、測試連線 → ② 主密碼打得開雲端備份（沒有雲端備份就略過）
+// → ③ 啟用前檢查（new-sync-preflight：轉址擋下；雲端已有自動同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
 //   而且這台沒開過 → 啟用時再問一次；這台開過、雲端上是同一組資料 → 接著用；這台開過、雲端上是另一組 → 啟用時再問一次）
-// → ⑤（建議，可以不做）再上傳一次舊備份 → ⑥ 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
-// 檢查過之後雲端設定改了，②③④ 要重做。收起來的時候（沒按「啟用新同步…」）畫面上只有標題、說明和那個按鈕。
+// → ④（可以不做）先上傳到雲端一次 → ⑤ 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
+// 檢查過之後雲端設定改了，①②③ 要重做。每一步只有標題、狀態小字、按鈕和結果訊息，沒有另外的說明。
+// 收起來的時候（沒按「啟用自動同步…」）畫面上只有標題、一兩句說明和那個按鈕。
 // 文字都在 src/domain/newSyncEnableText.ts。
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { CheckCircle2, Circle, CloudCog, Lock } from 'lucide-react';
+import { CheckCircle2, Circle, Lock, Smartphone } from 'lucide-react';
 import {
   CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_USE_CLOUD,
@@ -57,10 +59,10 @@ import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 import { checkNewSyncMaster } from './newSyncMasterCheck.ts';
 import type { DecodeDeviceFile } from './newSyncMasterCheck.ts';
 
-/** 舊的整份雲端備份的檔名（設定頁「上傳到雲端」用的那個） */
+/** 雲端備份的檔名（設定頁「上傳到雲端」存的那份） */
 const LEGACY_BACKUP_FILE = 'lifesync_backup_e2ee.dat';
 
-/** 這張卡片用到的主程序功能（瀏覽器模式沒有 electronAPI） */
+/** 這個小區塊用到的主程序功能（瀏覽器模式沒有 electronAPI） */
 export type EnableApi = Partial<Pick<ElectronAPI, 'cloudTestConnection' | 'cloudDownload' | 'newSyncPreflight' | 'newSyncSettingSet' | 'snapshotData'>>;
 
 export interface NewSyncActivationCardProps {
@@ -73,9 +75,9 @@ export interface NewSyncActivationCardProps {
   api: EnableApi | undefined;
   /** 把還在等的存檔存完（F7）；回傳有沒有存好 */
   flushPendingSave: () => Promise<boolean>;
-  /** 設定頁原本的「上傳到雲端」（會先確認）；回傳有沒有上傳成功 */
+  /** 設定頁的「上傳到雲端」（會先確認）；回傳有沒有上傳成功 */
   onCloudUpload: () => Promise<boolean>;
-  /** 測試用：解密（舊備份、新同步的同步檔）、確認對話框（預設 confirmDestructive：預設按鈕是「取消」） */
+  /** 測試用：解密（雲端備份、自動同步的同步檔）、確認對話框（預設 confirmDestructive：預設按鈕是「取消」） */
   decrypt?: (data: Uint8Array, password: string) => Promise<string>;
   decodeDeviceFile?: DecodeDeviceFile;
   confirmAction?: (message: string) => boolean;
@@ -123,13 +125,11 @@ function MessageBox({ message }: { message: Message }) {
 function StepItem({
   number,
   title,
-  hint,
   state,
   children,
 }: {
   number: string;
   title: string;
-  hint: string;
   state: 'done' | 'locked' | 'todo' | 'failed' | 'optional';
   children?: ReactNode;
 }) {
@@ -144,7 +144,6 @@ function StepItem({
         </h3>
         <span className="text-[11px] md:text-xs font-black text-sky-600">{enableStepStateText(state)}</span>
       </div>
-      <p className="text-[11px] md:text-xs font-bold text-sky-700 leading-relaxed">{hint}</p>
       {!locked && children}
     </li>
   );
@@ -163,7 +162,6 @@ const NewSyncActivationCard = ({
 }: NewSyncActivationCardProps) => {
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
-  const [keptInstaller, setKeptInstaller] = useState(false);
   const [connection, setConnection] = useState<Check<null>>(null);
   const [master, setMaster] = useState<Check<null>>(null);
   const [preflight, setPreflight] = useState<Check<NewSyncPreflightResult>>(null);
@@ -175,7 +173,7 @@ const NewSyncActivationCard = ({
   const missing = missingFields(config);
   // 做檢查時的設定和現在的一樣才算數
   const valid = <T,>(check: Check<T>) => (check && check.key === key ? check : null);
-  const connectionOk = keptInstaller && valid(connection)?.passed === true;
+  const connectionOk = valid(connection)?.passed === true;
   const masterOk = connectionOk && valid(master)?.passed === true;
   const preflightOk = masterOk && valid(preflight)?.passed === true;
   const configChanged = Boolean(connection && connection.key !== key);
@@ -192,7 +190,7 @@ const NewSyncActivationCard = ({
     }
   };
 
-  // ② 測試連線（和下面「雲端加密備份」的測試連線同一個 IPC）
+  // ① 測試連線（和上面「測試連線」按鈕同一個 IPC）
   const handleTestConnection = () =>
     run(ENABLE_CONNECTION_RUNNING, async () => {
       const at = key;
@@ -208,7 +206,7 @@ const NewSyncActivationCard = ({
       }
     });
 
-  // ③ 主密碼：下載舊的整份備份、在畫面這邊解密（解得開＝同一個主密碼）。雲端上沒有舊備份 → 說明一下、可以往下
+  // ② 主密碼：下載雲端備份、在畫面這邊解密（解得開＝同一個主密碼）。雲端上沒有雲端備份 → 說明一下、可以往下
   const handleCheckMaster = () =>
     run(ENABLE_MASTER_RUNNING, async () => {
       const at = key;
@@ -235,7 +233,7 @@ const NewSyncActivationCard = ({
       }
     });
 
-  // ④ 啟用前檢查（主程序 new-sync-preflight：只列出、不跟轉址）。雲端上已經有新同步的資料時，
+  // ③ 啟用前檢查（主程序 new-sync-preflight：只列出、不跟轉址）。雲端上已經有新同步的資料時，
   // 主程序另外下載最小的一個同步檔（deviceFile），這裡用填的主密碼解開，確認主密碼和新同步的資料一樣（F10 ②）
   const handlePreflight = () =>
     run(ENABLE_PREFLIGHT_RUNNING, async () => {
@@ -257,13 +255,13 @@ const NewSyncActivationCard = ({
       setPreflight({ key: at, passed: result.ok, message: text, value: result });
     });
 
-  // ⑤ 再上傳一次（設定頁原本的「上傳到雲端」，會先確認）
+  // ④ 先上傳一次（設定頁的「上傳到雲端」，會先確認）
   const handleUpload = () =>
     run('upload', async () => {
       if (await onCloudUpload()) setUploaded(true);
     });
 
-  // ⑥ 啟用：快照 → 存好 → 寫開關（主程序寫好後重新啟動 App）
+  // ⑤ 啟用：快照 → 存好 → 寫開關（主程序寫好後重新啟動 App）
   const handleEnable = () => {
     const pre = valid(preflight)?.value;
     if (!pre || !preflightOk) return;
@@ -311,11 +309,12 @@ const NewSyncActivationCard = ({
     done ? 'done' : !unlocked ? 'locked' : check && !check.passed ? 'failed' : 'todo';
 
   return (
-    <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950 space-y-5">
+    <div className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-sky-900/5 border-2 border-dashed border-sky-200 text-sky-950 space-y-4">
       <div className="space-y-2">
-        <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-          <CloudCog className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> {ENABLE_CARD_TITLE}
-        </h2>
+        <div className="flex items-center gap-2 md:gap-3">
+          <Smartphone className="w-5 h-5 md:w-6 md:h-6 text-sky-500" />
+          <h3 className="text-base md:text-lg font-black text-sky-900">{ENABLE_CARD_TITLE}</h3>
+        </div>
         <p className="text-[12px] md:text-xs font-bold text-sky-700 leading-relaxed">{ENABLE_CARD_INTRO}</p>
       </div>
       <div className="flex flex-wrap gap-3 max-md:flex-col">
@@ -328,26 +327,7 @@ const NewSyncActivationCard = ({
 
       {open && available && (
         <ol className="space-y-3">
-          <StepItem number="①" title={ENABLE_STEP_TEXT.installer.title} hint={ENABLE_STEP_TEXT.installer.hint} state={keptInstaller ? 'done' : 'todo'}>
-            <label className="flex items-center gap-2 text-xs md:text-sm font-black text-sky-800 cursor-pointer">
-              <input
-                type="checkbox"
-                name="keptInstaller"
-                checked={keptInstaller}
-                onChange={(e) => setKeptInstaller(e.target.checked)}
-                disabled={running !== null}
-                className="w-4 h-4"
-              />
-              {ENABLE_STEP_TEXT.installer.checkbox}
-            </label>
-          </StepItem>
-
-          <StepItem
-            number="②"
-            title={ENABLE_STEP_TEXT.connection.title}
-            hint={ENABLE_STEP_TEXT.connection.hint}
-            state={stepState(connectionOk, keptInstaller, connectionCheck)}
-          >
+          <StepItem number="①" title={ENABLE_STEP_TEXT.connection.title} state={stepState(connectionOk, true, connectionCheck)}>
             {missing.length > 0 && <MessageBox message={{ tone: 'warning', text: enableConfigMissingText(missing) }} />}
             {missing.length === 0 && masterEditing && <MessageBox message={{ tone: 'warning', text: ENABLE_MASTER_EDITING_TEXT }} />}
             {configChanged && !connectionCheck && <MessageBox message={{ tone: 'warning', text: ENABLE_CONFIG_CHANGED_TEXT }} />}
@@ -363,7 +343,7 @@ const NewSyncActivationCard = ({
             {connectionCheck && running !== ENABLE_CONNECTION_RUNNING && <MessageBox message={connectionCheck.message} />}
           </StepItem>
 
-          <StepItem number="③" title={ENABLE_STEP_TEXT.master.title} hint={ENABLE_STEP_TEXT.master.hint} state={stepState(masterOk, connectionOk, masterCheck)}>
+          <StepItem number="②" title={ENABLE_STEP_TEXT.master.title} state={stepState(masterOk, connectionOk, masterCheck)}>
             <button type="button" onClick={handleCheckMaster} disabled={disabled || masterEditing} className={buttonClass}>
               {ENABLE_STEP_TEXT.master.button}
             </button>
@@ -371,12 +351,7 @@ const NewSyncActivationCard = ({
             {masterCheck && running !== ENABLE_MASTER_RUNNING && <MessageBox message={masterCheck.message} />}
           </StepItem>
 
-          <StepItem
-            number="④"
-            title={ENABLE_STEP_TEXT.preflight.title}
-            hint={ENABLE_STEP_TEXT.preflight.hint}
-            state={stepState(preflightOk, masterOk, preflightCheck)}
-          >
+          <StepItem number="③" title={ENABLE_STEP_TEXT.preflight.title} state={stepState(preflightOk, masterOk, preflightCheck)}>
             <button type="button" onClick={handlePreflight} disabled={disabled || masterEditing} className={buttonClass}>
               {ENABLE_STEP_TEXT.preflight.button}
             </button>
@@ -384,19 +359,14 @@ const NewSyncActivationCard = ({
             {preflightCheck && running !== ENABLE_PREFLIGHT_RUNNING && <MessageBox message={preflightCheck.message} />}
           </StepItem>
 
-          <StepItem
-            number="⑤"
-            title={ENABLE_STEP_TEXT.upload.title}
-            hint={ENABLE_STEP_TEXT.upload.hint}
-            state={uploaded ? 'done' : preflightOk ? 'optional' : 'locked'}
-          >
+          <StepItem number="④" title={ENABLE_STEP_TEXT.upload.title} state={uploaded ? 'done' : preflightOk ? 'optional' : 'locked'}>
             <button type="button" onClick={handleUpload} disabled={disabled || masterEditing} className={buttonClass}>
               {ENABLE_STEP_TEXT.upload.button}
             </button>
             {uploaded && <MessageBox message={{ tone: 'ok', text: ENABLE_UPLOAD_DONE }} />}
           </StepItem>
 
-          <StepItem number="⑥" title={ENABLE_STEP_TEXT.enable.title} hint={ENABLE_STEP_TEXT.enable.hint} state={preflightOk ? 'todo' : 'locked'}>
+          <StepItem number="⑤" title={ENABLE_STEP_TEXT.enable.title} state={preflightOk ? 'todo' : 'locked'}>
             <button type="button" onClick={handleEnable} disabled={disabled || masterEditing} className={primaryButtonClass}>
               {ENABLE_STEP_TEXT.enable.button}
             </button>

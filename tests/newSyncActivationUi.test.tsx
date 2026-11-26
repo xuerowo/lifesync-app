@@ -1,6 +1,6 @@
-// 第 6 階段 WP7：電腦版設定頁的「啟用新同步」畫面（第 6 階段計畫 §2、S4、S5、F6、F7）。
-// - 新同步關著：「雲端同步（新）」卡片的檢查清單（NewSyncActivationCard）：一項過了才開下一項；主密碼不對、轉址擋下；
-//   雲端上已經有新同步的資料時再問一次；啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停
+// 第 6 階段 WP7：電腦版設定頁的「啟用自動同步」（新同步關著時）畫面（第 6 階段計畫 §2、S4、S5、F6、F7）。
+// - 新同步關著：「雲端加密備份」卡片裡「和手機自動同步」小區塊的檢查清單（NewSyncActivationCard）：一項過了才開下一項；主密碼不對、轉址擋下；
+//   雲端上已經有自動同步的資料時再問一次；啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停
 // - 用自己的雲端設定開著：啟用進度（NewSyncActivationProgress）每一步的樣子、複製舊圖庫的取消和再試一次、略過複製；
 //   「關閉新同步…」的確認；「雲端設定」的主密碼唯讀規則
 // - 網址或帳號改了要重新檢查雲端（cloudTargetChanged；控制器那邊的測試在 tests/newSyncActivation.test.ts）
@@ -98,7 +98,7 @@ const stepItem = (root: FakeElement, step: string) => {
   return found;
 };
 
-// ── 新同步關著：「雲端同步（新）」卡片 ─────────────────────────────────────────
+// ── 新同步關著：「和手機自動同步」小區塊 ─────────────────────────────────────────
 
 const filledData = (patch: Partial<LifeSyncData['cloudConfig']> = {}): LifeSyncData => {
   const d = createDefaultData();
@@ -196,22 +196,14 @@ function mountCard(
   return { ...m, data, rerender: (d) => m.render(element(d)) };
 }
 
-const checkInstaller = (root: FakeElement) => {
-  // react-dom 把 input 的 type、name 設成屬性值（property），假 DOM 的 attributes 裡沒有：用旁邊的文字找
-  const label = findElement(root, (el) => el.localName === 'label' && el.textContent.includes('我已經留好安裝檔了'));
-  const box = label && findElement(label, (el) => el.localName === 'input');
-  act(() => (reactProps(box!).onChange as (e: unknown) => void)({ target: { checked: true } }));
-};
-
 /** 走到某一項之前的所有檢查 */
-async function passUntil(m: Mounted, last: '②' | '③' | '④') {
-  click(button(m.container, '啟用新同步…'));
-  checkInstaller(m.container);
-  await press(button(stepItem(m.container, '②'), '測試連線'));
+async function passUntil(m: Mounted, last: '①' | '②' | '③') {
+  click(button(m.container, '啟用自動同步…'));
+  await press(button(stepItem(m.container, '①'), '測試連線'));
+  if (last === '①') return;
+  await press(button(stepItem(m.container, '②'), '檢查主密碼'));
   if (last === '②') return;
-  await press(button(stepItem(m.container, '③'), '檢查主密碼'));
-  if (last === '③') return;
-  await press(button(stepItem(m.container, '④'), '檢查雲端'));
+  await press(button(stepItem(m.container, '③'), '檢查雲端'));
 }
 
 const stateOf = (m: Mounted, step: string) => {
@@ -219,46 +211,37 @@ const stateOf = (m: Mounted, step: string) => {
   return findElement(li, (el) => el.localName === 'span' && el.getAttribute('class')?.includes('text-sky-600') === true)?.textContent;
 };
 
-describe('新同步關著：「雲端同步（新）」卡片的檢查清單', () => {
-  it('收著時只有說明和「啟用新同步…」；打開後一項過了才開下一項（①→②→③→④→⑤⑥）', async () => {
+describe('新同步關著：「和手機自動同步」小區塊的檢查清單', () => {
+  it('收著時只有標題、說明和「啟用自動同步…」；打開後一項過了才開下一項（①→②→③→④⑤）', async () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    expect(m.html()).toContain('雲端同步（新）');
+    expect(m.html()).toContain('和手機自動同步');
     expect(m.html()).not.toContain('data-step');
-    click(button(m.container, '啟用新同步…'));
+    click(button(m.container, '啟用自動同步…'));
     expect(stateOf(m, '①')).toBe(enableStepStateText('todo'));
-    // ① 要留的是更新前（沒有新同步）的那一版；只裝回舊版不會關掉新同步（F12 第 2 點）
-    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.installer.title);
-    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.installer.hint);
-    expect(ENABLE_STEP_TEXT.installer.title).toBe('先留一份更新前那一版的安裝檔');
-    expect(ENABLE_STEP_TEXT.installer.hint).toContain('更新到這一版之前用的那份 LifeSync 安裝檔');
-    expect(ENABLE_STEP_TEXT.installer.hint).toContain('只裝回舊版不會關掉新同步');
-    expect(ENABLE_STEP_TEXT.installer.hint).toContain('「關閉新同步…」');
-    expect(ENABLE_STEP_TEXT.installer.hint).not.toContain('重新安裝這一版');
-    for (const s of ['②', '③', '④', '⑤', '⑥']) expect(stateOf(m, s)).toBe(enableStepStateText('locked'));
+    // 每一步只有標題、狀態、按鈕和結果訊息；沒有安裝檔那一步、也沒有每一步底下的說明
+    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.connection.title);
+    expect(findElement(m.container, (el) => el.localName === 'li' && el.textContent.includes('安裝檔'))).toBeNull();
+    expect(findElement(stepItem(m.container, '①'), (el) => el.localName === 'p')).toBeNull();
+    for (const s of ['②', '③', '④', '⑤']) expect(stateOf(m, s)).toBe(enableStepStateText('locked'));
     // 鎖著的項目沒有按鈕
-    expect(hasButton(stepItem(m.container, '②'), '測試連線')).toBe(false);
+    expect(hasButton(stepItem(m.container, '②'), '檢查主密碼')).toBe(false);
 
-    checkInstaller(m.container);
+    await press(button(stepItem(m.container, '①'), '測試連線'));
     expect(stateOf(m, '①')).toBe(enableStepStateText('done'));
     expect(stateOf(m, '②')).toBe(enableStepStateText('todo'));
     expect(stateOf(m, '③')).toBe(enableStepStateText('locked'));
 
-    await press(button(stepItem(m.container, '②'), '測試連線'));
-    expect(stateOf(m, '②')).toBe(enableStepStateText('done'));
+    await press(button(stepItem(m.container, '②'), '檢查主密碼'));
+    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_OK);
     expect(stateOf(m, '③')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
 
-    await press(button(stepItem(m.container, '③'), '檢查主密碼'));
-    expect(textOf(stepItem(m.container, '③'))).toContain(ENABLE_MASTER_OK);
-    expect(stateOf(m, '④')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
-
-    await press(button(stepItem(m.container, '④'), '檢查雲端'));
-    expect(stateOf(m, '④')).toBe(enableStepStateText('done'));
-    expect(textOf(stepItem(m.container, '④'))).toContain('雲端上還沒有新同步的資料');
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('optional'));
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+    await press(button(stepItem(m.container, '③'), '檢查雲端'));
+    expect(stateOf(m, '③')).toBe(enableStepStateText('done'));
+    expect(textOf(stepItem(m.container, '③'))).toContain('雲端上還沒有自動同步的資料');
+    expect(stateOf(m, '④')).toBe(enableStepStateText('optional'));
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
     expect(f.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat', 'preflight']);
     // 只讀：還沒拍快照、還沒改開關
     expect(f.calls.some((c) => c.startsWith('snapshot') || c.startsWith('set'))).toBe(false);
@@ -268,70 +251,68 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
   it('雲端設定沒填完、主密碼還在修改：「測試連線」按不下去', async () => {
     const f = fakeEnable();
     const m = mountCard(f, { data: filledData({ password: '', masterPassword: '' }) });
-    click(button(m.container, '啟用新同步…'));
-    checkInstaller(m.container);
-    expect(textOf(stepItem(m.container, '②'))).toContain('還沒填：「應用程式密碼」、「資料加密主密碼」');
-    expect(isDisabled(button(stepItem(m.container, '②'), '測試連線'))).toBe(true);
+    click(button(m.container, '啟用自動同步…'));
+    expect(textOf(stepItem(m.container, '①'))).toContain('還沒填：「應用程式密碼」、「資料加密主密碼」');
+    expect(isDisabled(button(stepItem(m.container, '①'), '測試連線'))).toBe(true);
     m.unmount();
 
     const editing = mountCard(f, { masterEditing: true });
-    click(button(editing.container, '啟用新同步…'));
-    checkInstaller(editing.container);
-    expect(textOf(stepItem(editing.container, '②'))).toContain('主密碼還在修改中');
-    expect(isDisabled(button(stepItem(editing.container, '②'), '測試連線'))).toBe(true);
+    click(button(editing.container, '啟用自動同步…'));
+    expect(textOf(stepItem(editing.container, '①'))).toContain('主密碼還在修改中');
+    expect(isDisabled(button(stepItem(editing.container, '①'), '測試連線'))).toBe(true);
     editing.unmount();
   });
 
-  it('主密碼解不開雲端上的舊備份：擋下，④ 不會打開', async () => {
+  it('主密碼解不開雲端備份：擋下，③ 不會打開', async () => {
     const f = fakeEnable();
     const m = mountCard(f, {
       decrypt: async () => {
         throw Object.assign(new Error('bad'), { code: 'DECRYPT_FAILED' });
       },
     });
-    await passUntil(m, '③');
-    expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
-    expect(textOf(stepItem(m.container, '③'))).toContain(ENABLE_MASTER_WRONG);
-    expect(ENABLE_MASTER_WRONG).toContain('主密碼和雲端上舊備份用的不一樣');
-    expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
+    await passUntil(m, '②');
+    expect(stateOf(m, '②')).toBe(enableStepStateText('failed'));
+    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_WRONG);
+    expect(ENABLE_MASTER_WRONG).toContain('主密碼和雲端備份用的不一樣');
+    expect(stateOf(m, '③')).toBe(enableStepStateText('locked'));
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
     m.unmount();
   });
 
-  it('雲端上沒有舊備份：說明一下，可以往下做；下載失敗（其他原因）擋下', async () => {
+  it('雲端上還沒有雲端備份：說明一下，可以往下做；下載失敗（其他原因）擋下', async () => {
     const f = fakeEnable();
     f.download = { success: false, error: `${CLOUD_DOWNLOAD_NOT_FOUND_REASON}\n（技術細節：404 Not Found）` };
     const m = mountCard(f);
-    await passUntil(m, '③');
-    expect(textOf(stepItem(m.container, '③'))).toContain(ENABLE_MASTER_NO_BACKUP);
-    expect(stateOf(m, '④')).toBe(enableStepStateText('todo'));
+    await passUntil(m, '②');
+    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_NO_BACKUP);
+    expect(stateOf(m, '③')).toBe(enableStepStateText('todo'));
     m.unmount();
 
     const g = fakeEnable();
     g.download = { success: false, error: '連不上伺服器，請檢查網址和網路。' };
     const n = mountCard(g);
-    await passUntil(n, '③');
-    expect(stateOf(n, '③')).toBe(enableStepStateText('failed'));
-    expect(stateOf(n, '④')).toBe(enableStepStateText('locked'));
+    await passUntil(n, '②');
+    expect(stateOf(n, '②')).toBe(enableStepStateText('failed'));
+    expect(stateOf(n, '③')).toBe(enableStepStateText('locked'));
     n.unmount();
   });
 
-  it('伺服器要求轉址（REDIRECT）：擋下，請用戶檢查網址或回報；⑥ 不會打開', async () => {
+  it('伺服器要求轉址（REDIRECT）：擋下，請用戶檢查網址或回報；⑤ 不會打開', async () => {
     const f = fakeEnable();
     f.preflight = { ok: false, code: 'REDIRECT', error: 'server redirected to https://elsewhere.example.test/' };
     const m = mountCard(f);
-    await passUntil(m, '④');
-    expect(stateOf(m, '④')).toBe(enableStepStateText('failed'));
-    const text = textOf(stepItem(m.container, '④'));
+    await passUntil(m, '③');
+    expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
+    const text = textOf(stepItem(m.container, '③'));
     expect(text).toContain('伺服器要求轉到別的網址');
     expect(text).toContain('LifeSync 不會跟著轉');
     expect(text).toContain('REDIRECT');
+    expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
     expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
     m.unmount();
   });
 
-  it('這台以前開過新同步、雲端上是同一組資料（資料組代號一樣）：說「接著用」，啟用時不再問', async () => {
+  it('這台之前開過自動同步、雲端上是同一組資料（資料組代號一樣）：說「接著用」，啟用時不再問', async () => {
     const f = fakeEnable();
     f.preflight = {
       ok: true,
@@ -344,17 +325,17 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     };
     const asked: string[] = [];
     const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), true) });
-    await passUntil(m, '④');
-    expect(textOf(stepItem(m.container, '④'))).toContain('這次會接著用原本那份同步資料');
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+    await passUntil(m, '③');
+    expect(textOf(stepItem(m.container, '③'))).toContain('這次會接著用原本那份同步資料');
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
     f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(asked).toEqual([]);
     expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
     m.unmount();
   });
 
-  it('這台以前開過新同步，但雲端上是另一組資料（或認不出是哪一組）：不說「接著用」，啟用時再問一次；按取消什麼都不做', async () => {
+  it('這台之前開過自動同步，但雲端上是另一組資料（或認不出是哪一組）：不說「接著用」，啟用時再問一次；按取消什麼都不做', async () => {
     const cases: Array<Partial<Extract<NewSyncPreflightResult, { ok: true }>>> = [
       { localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
       { localDataSetId: null, cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
@@ -367,25 +348,25 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
       const asked: string[] = [];
       let answer = false;
       const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), answer) });
-      await passUntil(m, '④');
-      const text = textOf(stepItem(m.container, '④'));
+      await passUntil(m, '③');
+      const text = textOf(stepItem(m.container, '③'));
       expect(text, JSON.stringify(ids)).toContain(CLOUD_OTHER_DATA_SET_TEXT);
       expect(text).not.toContain('這次會接著用原本那份同步資料');
-      expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+      expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
       f.calls.length = 0;
-      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
       expect(asked).toEqual([CONFIRM_ENABLE_OTHER_DATA_SET]);
       expect(f.calls).toEqual([]);
       answer = true;
-      await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+      await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
       expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
       m.unmount();
     }
-    // 雲端上沒有同步檔（只有這台以前留下的 _sync）：接著用
+    // 雲端上沒有同步檔（只有這台之前留下的 _sync）：接著用
     expect(preflightKind({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: true, localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: null })).toBe('resume');
   });
 
-  it('雲端上已經有新同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，⑤⑥ 不會打開', async () => {
+  it('雲端上已經有自動同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，④⑤ 不會打開', async () => {
     for (const localHasSync of [true, false]) {
       const f = fakeEnable();
       f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync, deviceFile: DEVICE_FILE };
@@ -396,17 +377,17 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
           throw new LsyncError('LSYNC_WRONG_PASSWORD', '主密碼不正確');
         },
       });
-      await passUntil(m, '④');
+      await passUntil(m, '③');
       expect(tried).toEqual([[DEVICE_FILE.data.byteLength, 'master-1']]);
-      expect(stateOf(m, '④')).toBe(enableStepStateText('failed'));
-      expect(textOf(stepItem(m.container, '④'))).toContain('主密碼和雲端上新同步的資料用的不一樣');
+      expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
+      expect(textOf(stepItem(m.container, '③'))).toContain('主密碼和雲端上自動同步的資料用的不一樣');
+      expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
       expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
-      expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
       m.unmount();
     }
   });
 
-  it('雲端上已經有新同步的資料，但沒下載到同步檔、讀不懂、或是比較新版本存的：一樣擋下', async () => {
+  it('雲端上已經有自動同步的資料，但沒下載到同步檔、讀不懂、或是比較新版本存的：一樣擋下', async () => {
     const cases: Array<[NewSyncPreflightResult, (() => Promise<unknown>) | null, string]> = [
       [{ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false }, null, 'NO_DEVICE_FILE'],
       [{ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE }, async () => { throw new LsyncError('LSYNC_TRUNCATED', 'x'); }, 'LSYNC_TRUNCATED'],
@@ -416,10 +397,10 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
       const f = fakeEnable();
       f.preflight = preflight;
       const m = mountCard(f, decode ? { decodeDeviceFile: decode } : {});
-      await passUntil(m, '④');
-      expect(stateOf(m, '④')).toBe(enableStepStateText('failed'));
-      expect(textOf(stepItem(m.container, '④'))).toContain(expected);
-      expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
+      await passUntil(m, '③');
+      expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
+      expect(textOf(stepItem(m.container, '③'))).toContain(expected);
+      expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
       m.unmount();
     }
   });
@@ -427,11 +408,11 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
   it('啟用：照「快照 before-enable-new-sync → 存好 → 寫開關」的順序；成功時說 App 正在重新開啟', async () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    await passUntil(m, '④');
+    await passUntil(m, '③');
     f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
-    expect(textOf(stepItem(m.container, '⑥'))).toContain(ENABLE_RELAUNCHING_TEXT);
+    expect(textOf(stepItem(m.container, '⑤'))).toContain(ENABLE_RELAUNCHING_TEXT);
     m.unmount();
   });
 
@@ -439,22 +420,22 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     const f = fakeEnable();
     f.snapshotOk = false;
     const m = mountCard(f);
-    await passUntil(m, '④');
+    await passUntil(m, '③');
     f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(f.calls).toEqual(['snapshot:before-enable-new-sync']);
-    expect(textOf(stepItem(m.container, '⑥'))).toContain('沒辦法先備份目前的資料，所以這次沒有啟用');
-    expect(textOf(stepItem(m.container, '⑥'))).toContain('磁碟空間不足');
+    expect(textOf(stepItem(m.container, '⑤'))).toContain('沒辦法先備份目前的資料，所以這次沒有啟用');
+    expect(textOf(stepItem(m.container, '⑤'))).toContain('磁碟空間不足');
     m.unmount();
 
     const g = fakeEnable();
     g.flushOk = false;
     const n = mountCard(g);
-    await passUntil(n, '④');
+    await passUntil(n, '③');
     g.calls.length = 0;
-    await press(button(stepItem(n.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(n.container, '⑤'), '啟用自動同步'));
     expect(g.calls).toEqual(['snapshot:before-enable-new-sync', 'flush']);
-    expect(textOf(stepItem(n.container, '⑥'))).toContain(ENABLE_FLUSH_FAILED_TEXT);
+    expect(textOf(stepItem(n.container, '⑤'))).toContain(ENABLE_FLUSH_FAILED_TEXT);
     n.unmount();
   });
 
@@ -462,18 +443,18 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     const f = fakeEnable();
     delete f.api.snapshotData;
     const m = mountCard(f);
-    await passUntil(m, '④');
+    await passUntil(m, '③');
     f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(f.calls).toEqual([]);
-    const text = textOf(stepItem(m.container, '⑥'));
+    const text = textOf(stepItem(m.container, '⑤'));
     expect(text).toContain(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT);
     expect(text).not.toContain(ENABLE_NOT_AVAILABLE_TEXT);
-    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（新同步還是關著，什麼都沒有改）');
+    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（自動同步還是關著，什麼都沒有改）');
     m.unmount();
   });
 
-  it('雲端上已經有新同步的資料、這台沒開過：④ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
+  it('雲端上已經有自動同步的資料、這台沒開過：③ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
     const f = fakeEnable();
     f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
     const asked: string[] = [];
@@ -484,16 +465,16 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
         return answer;
       },
     });
-    await passUntil(m, '④');
-    expect(textOf(stepItem(m.container, '④'))).toContain(CLOUD_HAS_DATA_TEXT);
-    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有新同步的資料，這台會改用雲端上的資料（先拍快照）。');
+    await passUntil(m, '③');
+    expect(textOf(stepItem(m.container, '③'))).toContain(CLOUD_HAS_DATA_TEXT);
+    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。');
     f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(asked).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
     expect(f.calls).toEqual([]);
 
     answer = true;
-    await press(button(stepItem(m.container, '⑥'), '啟用新同步'));
+    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
     expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
     m.unmount();
   });
@@ -519,31 +500,31 @@ describe('新同步關著：「雲端同步（新）」卡片的檢查清單', (
     const data = await encodeLsync(doc as never, 'old-master');
     const file = { name: `${deviceId}.lsync`, data };
     expect(await checkNewSyncMaster(file, 'old-master')).toBeNull();
-    expect(await checkNewSyncMaster(file, 'new-master')).toContain('主密碼和雲端上新同步的資料用的不一樣');
+    expect(await checkNewSyncMaster(file, 'new-master')).toContain('主密碼和雲端上自動同步的資料用的不一樣');
     expect(await checkNewSyncMaster({ ...file, data: data.subarray(0, data.length - 5) }, 'old-master')).toContain('LSYNC_TRUNCATED');
     expect(await checkNewSyncMaster(undefined, 'old-master')).toContain('NO_DEVICE_FILE');
   });
 
-  it('檢查過之後改了雲端設定：②③④ 要重做，⑥ 又鎖起來', async () => {
+  it('檢查過之後改了雲端設定：①②③ 要重做，⑤ 又鎖起來', async () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    await passUntil(m, '④');
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('todo'));
+    await passUntil(m, '③');
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
     m.rerender(filledData({ url: 'https://other.example.test/dav' }));
-    expect(stateOf(m, '②')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '③')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑥')).toBe(enableStepStateText('locked'));
-    expect(textOf(stepItem(m.container, '②'))).toContain('雲端設定改過了');
+    expect(stateOf(m, '①')).toBe(enableStepStateText('todo'));
+    expect(stateOf(m, '②')).toBe(enableStepStateText('locked'));
+    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
+    expect(textOf(stepItem(m.container, '①'))).toContain('雲端設定改過了');
     m.unmount();
   });
 
-  it('⑤ 可以不做；按了就用設定頁原本的「上傳到雲端」', async () => {
+  it('④ 可以不做；按了就用設定頁原本的「上傳到雲端」', async () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    await passUntil(m, '④');
-    await press(button(stepItem(m.container, '⑤'), '上傳到雲端'));
+    await passUntil(m, '③');
+    await press(button(stepItem(m.container, '④'), '上傳到雲端'));
     expect(f.calls).toContain('upload');
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('done'));
+    expect(stateOf(m, '④')).toBe(enableStepStateText('done'));
     m.unmount();
   });
 });
@@ -1085,9 +1066,9 @@ describe('「關閉新同步…」', () => {
           decodeDeviceFile={async () => ({})}
         />,
       );
-      await passUntil(card, '④');
+      await passUntil(card, '③');
       f.calls.length = 0;
-      await press(button(stepItem(card.container, '⑥'), '啟用新同步'));
+      await press(button(stepItem(card.container, '⑤'), '啟用自動同步'));
       expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
       expect(f.calls).toEqual([]);
       expect(plain).not.toHaveBeenCalled();
@@ -1132,7 +1113,7 @@ const renderSettings = (extra: Partial<AppDataContextValue>) => {
 const userSync = { configSource: 'user' } as unknown as DesktopSync;
 
 describe('設定頁：新同步開著（用自己的雲端設定）', () => {
-  it('「雲端加密備份」變成「雲端設定」：欄位和測試連線；沒有上傳到雲端、上傳圖庫／下載圖庫、從雲端還原；沒有「雲端同步（新）」卡片', () => {
+  it('「雲端加密備份」變成「雲端設定」：欄位和測試連線；沒有上傳到雲端、上傳圖庫／下載圖庫、從雲端還原；沒有「和手機自動同步」小區塊', () => {
     const html = renderSettings({ data: filledData(), newSync: userSync, newSyncStatus: baseStatus({ activation: null }) });
     expect(html).toContain('雲端設定</h2>');
     expect(html).not.toContain('雲端加密備份</h2>');
@@ -1142,7 +1123,7 @@ describe('設定頁：新同步開著（用自己的雲端設定）', () => {
     expect(html).not.toContain('上傳圖庫');
     expect(html).not.toContain('下載圖庫');
     expect(html).not.toContain('從雲端還原');
-    expect(html).not.toContain('雲端同步（新）');
+    expect(html).not.toContain('和手機自動同步');
     expect(html).not.toContain('新同步（測試中）');
     expect(html).toContain('關閉新同步…');
   });
@@ -1159,10 +1140,14 @@ describe('設定頁：新同步開著（用自己的雲端設定）', () => {
     expect(empty).not.toMatch(/name="masterPassword"[^>]*readOnly/);
   });
 
-  it('新同步關著：主密碼可以改，有「雲端同步（新）」卡片', () => {
+  it('新同步關著：主密碼可以改，「雲端加密備份」卡片裡有「和手機自動同步」小區塊（在圖庫備份下面、提醒上面），設定頁最上面沒有單獨的卡片', () => {
     const html = renderSettings({ data: filledData() });
-    expect(html).toContain('雲端同步（新）');
-    expect(html).toContain('啟用新同步…');
+    expect(html).toContain('和手機自動同步');
+    expect(html).toContain('啟用自動同步…');
+    expect(html).not.toContain('雲端同步（新）');
+    expect(html.indexOf('雲端加密備份')).toBeLessThan(html.indexOf('和手機自動同步'));
+    expect(html.indexOf('雲端圖庫備份')).toBeLessThan(html.indexOf('和手機自動同步'));
+    expect(html.indexOf('和手機自動同步')).toBeLessThan(html.indexOf('* 提醒：'));
     expect(html).not.toContain(MASTER_LOCKED_NOTE);
     expect(html).toContain('再輸入一次主密碼');
   });

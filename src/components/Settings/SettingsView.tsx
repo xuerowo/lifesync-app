@@ -278,7 +278,7 @@ const SettingsView = () => {
     }
   };
 
-  // 回傳有沒有上傳成功（「啟用新同步…」的檢查清單用）
+  // 回傳有沒有上傳成功（「啟用自動同步…」的檢查清單用）
   const handleCloudUpload = async (): Promise<boolean> => {
     if (blockedByMasterPassword('上傳到雲端')) return false;
     if (!data.cloudConfig.masterPassword) {
@@ -445,7 +445,8 @@ const SettingsView = () => {
           也做成一張卡片插在這一層（手機鬧鐘設定是 PhoneAlarmCard、雲端圖庫是 GalleryCard）；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
 
       {/* 新同步：手機上一定有（「雲端同步」，控制器沒建好時顯示原因）。電腦版：沙盒加 --new-sync 時是「新同步（測試中）」；
-          用自己的雲端設定開著時是「雲端同步」（variant desktopUser）；關著時是「雲端同步（新）」卡片（第 6 階段） */}
+          用自己的雲端設定開著時是「雲端同步」（variant desktopUser）；關著時這裡什麼都不放，
+          「和手機自動同步」小區塊在下面「雲端加密備份」卡片裡（第 6 階段） */}
       {onPhone ? (
         newSync && newSyncStatus ? (
           <NewSyncPanel
@@ -473,19 +474,7 @@ const SettingsView = () => {
         ) : (
           <NewSyncPanel sync={newSync} status={newSyncStatus} />
         )
-      ) : (
-        // 電腦版、新同步關著（你裝的電腦版）：「雲端同步（新）」卡片，按「啟用新同步…」才打開檢查清單（S4）
-        !newSync && (
-          <NewSyncActivationCard
-            data={data}
-            masterEditing={masterState.changed}
-            busy={isSyncing}
-            api={typeof window === 'undefined' ? undefined : window.electronAPI}
-            flushPendingSave={flushPendingSave}
-            onCloudUpload={handleCloudUpload}
-          />
-        )
-      )}
+      ) : null}
 
       {/* 本機完整備份 */}
       <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-center text-sky-950">
@@ -865,6 +854,18 @@ const SettingsView = () => {
 
             {/* 雲端圖庫：新同步打開時改成自動同步（下面的「雲端圖庫」卡片），不顯示舊的上傳圖庫／下載圖庫 */}
             {!newSync && renderGalleryBlock()}
+
+            {/* 和手機自動同步（電腦版、新同步關著時）：按「啟用自動同步…」才打開檢查清單（S4） */}
+            {!onPhone && !newSync && (
+              <NewSyncActivationCard
+                data={data}
+                masterEditing={masterState.changed}
+                busy={isSyncing}
+                api={typeof window === 'undefined' ? undefined : window.electronAPI}
+                flushPendingSave={flushPendingSave}
+                onCloudUpload={handleCloudUpload}
+              />
+            )}
           </div>
 
           {testResult && (

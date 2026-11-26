@@ -1,4 +1,4 @@
-// 電腦版「啟用新同步」的自動測試（第 6 階段計畫 WP9、§5 的 A1–A9）。
+// 電腦版「啟用自動同步」的自動測試（第 6 階段計畫 WP9、§5 的 A1–A9）。
 //
 // 用法（在專案資料夾執行；同一時間只跑一份）：
 //   npm run activation:e2e
@@ -12,7 +12,7 @@
 // 1. 在這支程式裡開假雲端（scripts/mock-webdav.ts，127.0.0.1:8766，系統暫存資料夾裡的全新資料夾），記下每個請求。
 //    8765 是別的測試（phone:e2e、沙盒 --new-sync）用的，這支程式完全不碰；8766 已經有人用就不跑。
 // 2. 電腦沙盒：node scripts/dev-sandbox.ts --built --debug-port <空的連接埠>（不加 --new-sync），
-//    像用戶一樣在設定頁填雲端設定（網址指到假雲端），用 CDP 點畫面：「上傳到雲端」「上傳圖庫」、啟用檢查清單 ①–⑥。
+//    像用戶一樣在設定頁填雲端設定（網址指到假雲端），用 CDP 點畫面：「上傳到雲端」「上傳圖庫」、啟用檢查清單 ①–⑤。
 //    開關檔寫在沙盒自己的 .electron-userdata\lifesync-new-sync.json。
 // 3. App 自己重新開啟（app.relaunch）之後，新的 Electron 不是沙盒程式的子程序：用同一個連接埠重新接上 CDP；
 //    結束時依指令列找出還開著的 Electron（指令列含沙盒資料夾），一個一個關掉。
@@ -105,7 +105,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const LEGACY_BACKUP = 'lifesync_backup_e2ee.dat';
 
 const TITLES: Record<ActivationScenarioId, string> = {
-  A1: '關著：設定頁只多一張「雲端同步（新）」卡；舊按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
+  A1: '關著：「雲端加密備份」裡多一個「和手機自動同步」小區塊；上傳、還原、圖庫按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
   A2: '主密碼和雲端上的舊 .dat 不一樣 → 擋下，開關檔沒寫',
   A3: '啟用前檢查遇到轉址（/LifeSync/ 回 302）→ 擋下、白話說明，不跟著轉',
   A4: '啟用 → 快照 before-enable-new-sync；第一次資料 PUT 之前先探測；雲端只有一個 .lsync',
@@ -770,7 +770,7 @@ async function clickForAlert(p: Page, text: string, exclude: string | null, time
   }, { timeoutMs });
 }
 
-/** 關著時的舊按鈕：上傳到雲端（不是檢查清單 ⑤ 裡那個） */
+/** 關著時原本就有的按鈕：上傳到雲端（不是檢查清單 ④ 裡那個） */
 const oldUpload = (p: Page) => clickForAlert(p, '上傳到雲端', 'li[data-step]');
 
 /** 準備好一個「關著」的沙盒：新假雲端、圖庫放幾張圖、填雲端設定、上傳兩次（第二次留下舊版）、上傳圖庫 */
@@ -830,31 +830,30 @@ async function runCheckStep(p: Page, step: string, runningText: string): Promise
 /** 那一項後面的小字（完成、要先做完上一項、沒有通過……） */
 const stepStateText = (p: Page, step: string) => p.eval<string>(`(() => { const li = document.querySelector(${J(`li[data-step="${step}"]`)}); const s = li && li.querySelector('span'); return s ? s.textContent : ''; })()`);
 
-/** 打開「雲端同步（新）」的檢查清單，做 ①–upTo 項；回傳每一項的結果 */
-async function runEnableChecks(desktop: Desktop, upTo: 2 | 3 | 4): Promise<Record<string, string | null>> {
+/** 打開「和手機自動同步」的檢查清單，做 ①–upTo 項；回傳每一項的結果 */
+async function runEnableChecks(desktop: Desktop, upTo: 1 | 2 | 3): Promise<Record<string, string | null>> {
   const p = desktop.p;
   await p.openSettings();
   if (!(await p.exists('li[data-step="①"]'))) await p.click('button', ENABLE_OPEN_BUTTON);
-  await waitFor('檢查清單', () => p.exists('input[name="keptInstaller"]'), { timeoutMs: 10_000 });
-  await p.eval<boolean>(`(() => { const cb = document.querySelector('input[name="keptInstaller"]'); if (!cb.checked) cb.click(); return true; })()`);
+  await waitFor('檢查清單', () => p.exists('li[data-step="①"]'), { timeoutMs: 10_000 });
   await sleep(200);
   const out: Record<string, string | null> = {};
-  out['②'] = await runCheckStep(p, '②', ENABLE_CONNECTION_RUNNING);
-  if (upTo >= 3) out['③'] = await runCheckStep(p, '③', ENABLE_MASTER_RUNNING);
-  if (upTo >= 4) out['④'] = await runCheckStep(p, '④', ENABLE_PREFLIGHT_RUNNING);
+  out['①'] = await runCheckStep(p, '①', ENABLE_CONNECTION_RUNNING);
+  if (upTo >= 2) out['②'] = await runCheckStep(p, '②', ENABLE_MASTER_RUNNING);
+  if (upTo >= 3) out['③'] = await runCheckStep(p, '③', ENABLE_PREFLIGHT_RUNNING);
   return out;
 }
 
-/** 按 ⑥「啟用新同步」，等 App 重新開啟 */
+/** 按 ⑤「啟用自動同步」，等 App 重新開啟 */
 async function clickEnable(desktop: Desktop) {
   const p = desktop.p;
-  check((await stepStateText(p, '⑥')) !== enableStepStateText('locked'), '⑥ 還鎖著');
-  await p.click('li[data-step="⑥"] button');
+  check((await stepStateText(p, '⑤')) !== enableStepStateText('locked'), '⑤ 還鎖著');
+  await p.click('li[data-step="⑤"] button');
   try {
     await desktop.waitRelaunch();
   } catch (e) {
-    const msg = await p.text('li[data-step="⑥"]').catch(() => null);
-    throw new CheckFailed(`按了「啟用新同步」之後沒有重新開啟：${messageOf(e)}${msg ? `；⑥：${oneLine(msg, 300)}` : ''}`);
+    const msg = await p.text('li[data-step="⑤"]').catch(() => null);
+    throw new CheckFailed(`按了「啟用自動同步」之後沒有重新開啟：${messageOf(e)}${msg ? `；⑤：${oneLine(msg, 300)}` : ''}`);
   }
 }
 
@@ -897,10 +896,10 @@ async function desktopSyncNow(desktop: Desktop) {
   await sleep(500);
 }
 
-/** 完整啟用：檢查 ②③④ 都過、按 ⑥、等重新開啟、等啟用步驟做完 */
+/** 完整啟用：檢查 ①②③ 都過、按 ⑤、等重新開啟、等啟用步驟做完 */
 async function enableNewSync(ctx: Ctx, desktop: Desktop): Promise<{ checks: Record<string, string | null>; clickAt: number; reqAt: number }> {
-  const checks = await runEnableChecks(desktop, 4);
-  for (const step of ['②', '③', '④']) {
+  const checks = await runEnableChecks(desktop, 3);
+  for (const step of ['①', '②', '③']) {
     check((await stepStateText(desktop.p, step)) === enableStepStateText('done'), `${step} 沒有通過：${oneLine(checks[step] ?? '(按鈕不能按)')}`);
   }
   const clickAt = Date.now();
@@ -945,14 +944,14 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const p = main.desktop.p;
     await p.openSettings();
     const body = (await p.text()) ?? '';
-    const cardCount = await p.eval<number>(`[...document.querySelectorAll('h2')].filter((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)})).length`);
-    ev.push(`設定頁「${ENABLE_CARD_TITLE}」卡 ${cardCount} 張；「立即同步」按鈕 ${body.includes('立即同步') ? '有' : '沒有'}；「（測試中）」${body.includes('測試中') ? '有' : '沒有'}`);
-    check(cardCount === 1, '「雲端同步（新）」卡應該剛好一張');
+    const cardCount = await p.eval<number>(`[...document.querySelectorAll('h3')].filter((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)})).length`);
+    ev.push(`設定頁「${ENABLE_CARD_TITLE}」小區塊 ${cardCount} 個；「立即同步」按鈕 ${body.includes('立即同步') ? '有' : '沒有'}；「（測試中）」${body.includes('測試中') ? '有' : '沒有'}`);
+    check(cardCount === 1, '「和手機自動同步」小區塊應該剛好一個');
     check(!body.includes('立即同步'), '關著時不該有新同步的「立即同步」');
     for (const b of ['上傳到雲端', '從雲端還原', '上傳圖庫', '下載圖庫']) {
-      check(await p.eval<boolean>(`[...document.querySelectorAll('button')].some((e) => e.offsetParent !== null && !e.closest('li[data-step]') && e.textContent.includes(${J(b)}))`), `舊按鈕「${b}」不見了`);
+      check(await p.eval<boolean>(`[...document.querySelectorAll('button')].some((e) => e.offsetParent !== null && !e.closest('li[data-step]') && e.textContent.includes(${J(b)}))`), `按鈕「${b}」不見了`);
     }
-    ev.push('舊按鈕都在：上傳到雲端、從雲端還原、上傳圖庫、下載圖庫');
+    ev.push('按鈕都在：上傳到雲端、從雲端還原、上傳圖庫、下載圖庫');
     // 準備時已經按過「上傳到雲端」兩次、「上傳圖庫」一次；這裡再按「下載圖庫」
     const download = await clickForAlert(p, '下載圖庫', null);
     ev.push(`上傳到雲端 ×2：雲端有 ${LEGACY_BACKUP} 和 ${prevVersions(ctx).length} 個舊版；上傳圖庫：/gallery/ ${main.images.length} 張；下載圖庫：${oneLine(download, 80)}`);
@@ -983,13 +982,13 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     await d.p.openSettings();
     await setMasterPassword(d, wrong);
     try {
-      const r = await runEnableChecks(d, 4);
-      ev.push(`② ${oneLine(r['②'] ?? '(不能按)', 40)}；③ ${oneLine(r['③'] ?? '(不能按)', 80)}`);
-      check(r['③']?.includes(ENABLE_MASTER_WRONG), '③ 應該說主密碼和舊備份不一樣');
-      const s4 = await stepStateText(d.p, '④');
-      const s6 = await stepStateText(d.p, '⑥');
-      ev.push(`④「${s4}」、⑥「${s6}」；④ 的按鈕${r['④'] === null ? '不能按' : '按得到'}`);
-      check(r['④'] === null && s4 === enableStepStateText('locked') && s6 === enableStepStateText('locked'), '③ 沒過時 ④⑥ 應該鎖著');
+      const r = await runEnableChecks(d, 3);
+      ev.push(`① ${oneLine(r['①'] ?? '(不能按)', 40)}；② ${oneLine(r['②'] ?? '(不能按)', 80)}`);
+      check(r['②']?.includes(ENABLE_MASTER_WRONG), '② 應該說主密碼和雲端備份不一樣');
+      const s4 = await stepStateText(d.p, '③');
+      const s6 = await stepStateText(d.p, '⑤');
+      ev.push(`③「${s4}」、⑤「${s6}」；③ 的按鈕${r['③'] === null ? '不能按' : '按得到'}`);
+      check(r['③'] === null && s4 === enableStepStateText('locked') && s6 === enableStepStateText('locked'), '② 沒過時 ③⑤ 應該鎖著');
       check(!fs.existsSync(d.settingFile), '開關檔不該寫');
       const lifeSync = ctx.requests.slice(reqAt).filter((r2) => isLifeSyncPath(r2.path));
       check(lifeSync.length === 0, `主密碼不對時不該碰 /LifeSync：${lifeSync.length} 個請求`);
@@ -1007,12 +1006,12 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const fault = ctx.mock!.faults.add(rule);
     const reqAt = ctx.requests.length;
     try {
-      const r = await runEnableChecks(d, 4);
+      const r = await runEnableChecks(d, 3);
       const expected = preflightResultText({ ok: false, code: 'REDIRECT', error: '' }).text.split('\n')[0];
-      ev.push(`③ ${oneLine(r['③'] ?? '', 40)}；④ ${oneLine(r['④'] ?? '(不能按)', 160)}`);
-      check(r['③']?.includes(ENABLE_MASTER_OK), '③ 應該通過');
-      check(r['④']?.includes(expected), '④ 應該說伺服器要求轉址、不能啟用');
-      check((await stepStateText(d.p, '⑥')) === enableStepStateText('locked'), '⑥ 應該鎖著');
+      ev.push(`② ${oneLine(r['②'] ?? '', 40)}；③ ${oneLine(r['③'] ?? '(不能按)', 160)}`);
+      check(r['②']?.includes(ENABLE_MASTER_OK), '② 應該通過');
+      check(r['③']?.includes(expected), '③ 應該說伺服器要求轉址、不能啟用');
+      check((await stepStateText(d.p, '⑤')) === enableStepStateText('locked'), '⑤ 應該鎖著');
       const reqs = ctx.requests.slice(reqAt);
       const redirected = reqs.filter((x) => x.path === '/LifeSync' && x.status === 302);
       const followed = reqs.filter((x) => x.path.startsWith('/e2e-redirect-target'));
@@ -1031,7 +1030,7 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const backupsBefore = snapshotNames(d.dir);
     const { checks, reqAt, clickAt } = await enableNewSync(ctx, d);
     main.phase = 'on';
-    ev.push(`④ ${oneLine(checks['④'] ?? '', 60)}`);
+    ev.push(`③ ${oneLine(checks['③'] ?? '', 60)}`);
     const snaps = snapshotNames(d.dir).filter((n) => !backupsBefore.includes(n) && n.includes('before-enable-new-sync'));
     ev.push(`快照：${snaps.join('、') || '(沒有)'}`);
     check(snaps.length === 1, '應該剛好多一份 before-enable-new-sync 快照');
@@ -1108,8 +1107,8 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
       const rootGalleryBefore = listTree(path.join(davDir(ctx), 'gallery')).files;
       // 每個 COPY 慢 1.5 秒，才來得及按取消
       const slow = ctx.mock!.faults.add({ method: 'COPY', action: { type: 'delay', ms: 1_500 } });
-      const checks = await runEnableChecks(s.desktop, 4);
-      for (const step of ['②', '③', '④']) check((await stepStateText(s.desktop.p, step)) === enableStepStateText('done'), `${step} 沒有通過：${oneLine(checks[step] ?? '')}`);
+      const checks = await runEnableChecks(s.desktop, 3);
+      for (const step of ['①', '②', '③']) check((await stepStateText(s.desktop.p, step)) === enableStepStateText('done'), `${step} 沒有通過：${oneLine(checks[step] ?? '')}`);
       await clickEnable(s.desktop);
       const p = s.desktop.p;
       await p.openSettings();
@@ -1245,18 +1244,18 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     await d.waitRelaunch();
     await d.p.openSettings();
     const off = d.readSetting();
-    const cardShown = await d.p.eval<boolean>(`[...document.querySelectorAll('h2')].some((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)}))`);
-    ev.push(`關閉後：開關檔 enabled=${off?.enabled}；設定頁有「${ENABLE_CARD_TITLE}」卡：${cardShown}；dataSetId ${d.dataSetId()}`);
+    const cardShown = await d.p.eval<boolean>(`[...document.querySelectorAll('h3')].some((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)}))`);
+    ev.push(`關閉後：開關檔 enabled=${off?.enabled}；設定頁有「${ENABLE_CARD_TITLE}」小區塊：${cardShown}；dataSetId ${d.dataSetId()}`);
     check(off?.enabled === false && cardShown, '關閉後應該回到關著的畫面');
     check(d.dataSetId() === id0, '關閉後資料檔的 dataSetId 不該變');
     main.phase = 'off';
     // 關 → 開
     const reqAt = ctx.requests.length;
-    const checks = await runEnableChecks(d, 4);
+    const checks = await runEnableChecks(d, 3);
     // 同一組資料（雲端同步檔和本機 _sync 的資料組代號一樣）才是「接著用」
     const resume = preflightResultText({ ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: true, localDataSetId: id0, cloudDataSetId: id0 }).text;
-    ev.push(`④ ${oneLine(checks['④'] ?? '', 60)}`);
-    check(checks['④']?.includes(resume), '④ 應該說這台以前開過、接著用');
+    ev.push(`③ ${oneLine(checks['③'] ?? '', 60)}`);
+    check(checks['③']?.includes(resume), '③ 應該說這台之前開過、接著用');
     await clickEnable(d);
     main.phase = 'on';
     await waitActivationDone(ctx, d);

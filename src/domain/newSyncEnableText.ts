@@ -1,70 +1,34 @@
-// 電腦版「啟用新同步」和「關閉新同步」的白話文字（第 6 階段 §2、WP7）。
-// - 新同步關著時：設定頁最上面的「雲端同步（新）」卡片和裡面的檢查清單（NewSyncActivationCard.tsx）
+// 電腦版「啟用自動同步」和「關閉新同步」的白話文字（第 6 階段 §2、WP7）。
+// - 新同步關著時：設定頁「雲端加密備份」卡片裡的「和手機自動同步」小區塊和裡面的檢查清單（NewSyncActivationCard.tsx）。
+//   這一段的文字用戶看到的功能名稱叫「自動同步」，不講以前的版本或做法；檢查清單每一步只有標題、狀態、按鈕和結果訊息。
 // - 用自己的雲端設定開著時：「雲端同步」裡的啟用進度、關閉新同步、「雲端設定」的主密碼說明
-//   （NewSyncActivationProgress.tsx、NewSyncPanel.tsx 的 variant 'desktopUser'、SettingsView.tsx）
+//   （NewSyncActivationProgress.tsx、NewSyncPanel.tsx 的 variant 'desktopUser'、SettingsView.tsx）。這一段還叫「新同步」，沒有改。
 // 啟用步驟每一步的名稱和說明、檢查圖庫和複製舊圖庫的結果在 newSyncText.ts（WP2）。純文字，不碰 React。
 
 import { formatSyncTime, galleryNameList, legacyExistingDiffersText, legacyKeptSeparatelyText } from './newSyncText.ts';
 import { galleryCopyUndecided } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult } from '../shared/newSyncSetting.ts';
 
-// ── 新同步關著：「雲端同步（新）」卡片 ─────────────────────────────────────────
+// ── 新同步關著：「和手機自動同步」小區塊 ───────────────────────────────────────
 
-export const ENABLE_CARD_TITLE = '雲端同步（新）';
+export const ENABLE_CARD_TITLE = '和手機自動同步';
 
 export const ENABLE_CARD_INTRO =
-  '新同步會讓這台電腦和手機自動互相同步資料和圖庫，不用再自己按「上傳到雲端」。' +
-  '打開之前要先做幾項檢查，每一項過了才能做下一項；最後按「啟用新同步」，App 會自己重新開一次。';
+  '讓這台電腦和手機自動互相同步資料和圖庫。要先做幾項檢查，最後按「啟用自動同步」，App 會自己重新開一次。';
 
-export const ENABLE_OPEN_BUTTON = '啟用新同步…';
+export const ENABLE_OPEN_BUTTON = '啟用自動同步…';
 export const ENABLE_CLOSE_BUTTON = '先不要，收起來';
 
 /** 不是電腦版 App（例如瀏覽器模式）：沒有開關可以改 */
-export const ENABLE_NOT_AVAILABLE_TEXT = '只有在電腦版的 LifeSync App 裡才能啟用新同步。';
+export const ENABLE_NOT_AVAILABLE_TEXT = '只有在電腦版的 LifeSync App 裡才能啟用自動同步。';
 
-/** 檢查清單每一項的名稱和說明（照順序；⑤ 可以不做） */
+/** 檢查清單每一項的名稱和按鈕（照順序；④ 可以不做）。每一項只有標題、狀態、按鈕和結果訊息，沒有另外的說明 */
 export const ENABLE_STEP_TEXT = {
-  installer: {
-    title: '先留一份更新前那一版的安裝檔',
-    hint:
-      '請把更新到這一版之前用的那份 LifeSync 安裝檔（沒有新同步的舊版「LifeSync Setup ….exe」）另外留一份在你找得到的地方，' +
-      '萬一啟用之後出了問題，可以用它裝回舊版。' +
-      '但只裝回舊版不會關掉新同步：要先用設定頁的「關閉新同步…」關掉（或照啟用指南的「退回」步驟做），再裝。',
-    checkbox: '我已經留好安裝檔了',
-  },
-  connection: {
-    title: '填好雲端設定，按「測試連線」',
-    hint: '在下面的「雲端加密備份」填好伺服器網址、使用者名稱、應用程式密碼和資料加密主密碼，再按這裡的「測試連線」。',
-    button: '測試連線',
-  },
-  master: {
-    title: '確認主密碼',
-    hint:
-      '用你填的主密碼打開雲端上的舊備份（以前按「上傳到雲端」存的那份），確認是同一個主密碼。' +
-      '只會下載來看，不會改雲端上的任何東西。',
-    button: '檢查主密碼',
-  },
-  preflight: {
-    title: '看看雲端上有沒有新同步的資料',
-    hint:
-      '列出雲端上新同步的資料夾裡有什麼；已經有新同步的資料時，再下載其中一個同步檔，用你填的主密碼試著打開，確認是同一個主密碼' +
-      '（只會列出來、下載來看，不會改任何東西）。',
-    button: '檢查雲端',
-  },
-  upload: {
-    title: '（建議）啟用前再按一次「上傳到雲端」',
-    hint:
-      '把這台現在的資料再存一份到雲端上的舊備份。萬一之後要關閉新同步、回到以前的方式，雲端上的舊備份就是最新的。這一項可以不做。',
-    button: '上傳到雲端',
-  },
-  enable: {
-    title: '啟用新同步',
-    hint:
-      '按下去之後會先把目前的資料備份一份（程式資料夾裡 backups 資料夾中，檔名有「before-enable-new-sync」的那個檔；' +
-      '最近兩次啟用前的這種備份會一直留著，不會被之後的備份擠掉），存好資料，再打開新同步，App 會自己重新開一次。' +
-      '重新開啟後，到設定頁最上面的「雲端同步」看接下來的步驟。',
-    button: '啟用新同步',
-  },
+  connection: { title: '填好上面的雲端設定，按「測試連線」', button: '測試連線' },
+  master: { title: '檢查主密碼', button: '檢查主密碼' },
+  preflight: { title: '檢查雲端上有沒有自動同步的資料', button: '檢查雲端' },
+  upload: { title: '（可以不做）先上傳到雲端一次', button: '上傳到雲端' },
+  enable: { title: '啟用自動同步', button: '啟用自動同步' },
 } as const;
 
 /** 每一項後面的小字 */
@@ -83,43 +47,43 @@ export function enableStepStateText(state: 'done' | 'locked' | 'todo' | 'failed'
   }
 }
 
-// ② 雲端設定、測試連線
+// ① 雲端設定、測試連線
 
 const CONFIG_FIELD_NAMES = { url: '伺服器網址', username: '使用者名稱', password: '應用程式密碼', masterPassword: '資料加密主密碼' } as const;
 export type EnableConfigField = keyof typeof CONFIG_FIELD_NAMES;
 
 /** 雲端設定還有欄位沒填 */
 export function enableConfigMissingText(missing: readonly EnableConfigField[]): string {
-  return `下面的「雲端加密備份」還沒填：${missing.map((f) => `「${CONFIG_FIELD_NAMES[f]}」`).join('、')}。填好之後再按「測試連線」。`;
+  return `上面的雲端設定還沒填：${missing.map((f) => `「${CONFIG_FIELD_NAMES[f]}」`).join('、')}。填好之後再按「測試連線」。`;
 }
 
-export const ENABLE_MASTER_EDITING_TEXT = '主密碼還在修改中：請先在下面按「確認主密碼」，或按「取消修改」，再按「測試連線」。';
+export const ENABLE_MASTER_EDITING_TEXT = '主密碼還在修改中：請先在上面按「確認主密碼」，或按「取消修改」，再按「測試連線」。';
 export const ENABLE_CONNECTION_RUNNING = '正在測試連線……';
 export const ENABLE_CONNECTION_OK = '連線成功。';
 export const enableConnectionFailedText = (error: string): string => `連線失敗：${error}`;
 /** 檢查過之後改了雲端設定：前面做過的檢查要重做 */
 export const ENABLE_CONFIG_CHANGED_TEXT = '雲端設定改過了，請再按一次「測試連線」，後面的檢查也要重新做。';
 
-// ③ 主密碼
+// ② 主密碼
 
-export const ENABLE_MASTER_RUNNING = '正在下載雲端上的舊備份並檢查……';
-export const ENABLE_MASTER_OK = '主密碼正確，打得開雲端上的舊備份。';
+export const ENABLE_MASTER_RUNNING = '正在下載雲端備份並檢查……';
+export const ENABLE_MASTER_OK = '主密碼正確，打得開雲端備份。';
 export const ENABLE_MASTER_NO_BACKUP =
-  '雲端上沒有舊備份（以前沒有按過「上傳到雲端」，或已經用「清掉舊版雲端檔案」刪掉了），這一項不用檢查，可以往下做。之後手機要填和這台一樣的主密碼。';
+  '雲端上還沒有雲端備份（還沒有按過「上傳到雲端」），這一項不用檢查，可以往下做。之後手機要填和這台一樣的主密碼。';
 export const ENABLE_MASTER_WRONG =
-  '主密碼和雲端上舊備份用的不一樣，所以現在不能啟用（每台裝置要用同一個主密碼）。' +
-  '請在下面的「資料加密主密碼」改成以前上傳時用的那一個，再按一次「檢查主密碼」。';
+  '主密碼和雲端備份用的不一樣，所以現在不能啟用（每台裝置要用同一個主密碼）。' +
+  '請在上面的「資料加密主密碼」改成上傳到雲端時用的那一個，再按一次「檢查主密碼」。';
 export const enableMasterDownloadFailedText = (error: string): string =>
-  `沒辦法下載雲端上的舊備份，所以還沒檢查到主密碼。請確認網路，再按一次「檢查主密碼」。\n${error}`;
+  `沒辦法下載雲端備份，所以還沒檢查到主密碼。請確認網路，再按一次「檢查主密碼」。\n${error}`;
 
-// ④ 啟用前檢查（new-sync-preflight）
+// ③ 啟用前檢查（new-sync-preflight）
 
 export const ENABLE_PREFLIGHT_RUNNING = '正在列出雲端上的資料……';
 
 /**
- * 檢查雲端結果的種類：first＝雲端上還沒有新同步；cloudHasData＝要改用雲端上的；
- * resume＝這台以前開過，雲端上是同一組資料（或雲端上沒有同步檔），接著用；
- * otherDataSet＝這台以前開過，但雲端上的同步檔是另一組資料（或認不出是哪一組）：第一次同步會停下來讓用戶選
+ * 檢查雲端結果的種類：first＝雲端上還沒有自動同步；cloudHasData＝要改用雲端上的；
+ * resume＝這台之前開過，雲端上是同一組資料（或雲端上沒有同步檔），接著用；
+ * otherDataSet＝這台之前開過，但雲端上的同步檔是另一組資料（或認不出是哪一組）：第一次同步會停下來讓用戶選
  */
 export type PreflightKind = 'first' | 'cloudHasData' | 'resume' | 'otherDataSet' | 'redirect' | 'error';
 
@@ -135,12 +99,12 @@ export function preflightKind(result: NewSyncPreflightResult): PreflightKind {
   return 'first';
 }
 
-/** 雲端上已經有新同步的資料、這台沒開過（§2 的說法） */
-export const CLOUD_HAS_DATA_TEXT = '雲端上已經有新同步的資料，這台會改用雲端上的資料（先拍快照）。';
+/** 雲端上已經有自動同步的資料、這台沒開過（§2 的說法） */
+export const CLOUD_HAS_DATA_TEXT = '雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。';
 
-/** 這台以前開過新同步，但雲端上的同步資料是另一組（otherDataSet） */
+/** 這台之前開過自動同步，但雲端上的同步資料是另一組（otherDataSet） */
 export const CLOUD_OTHER_DATA_SET_TEXT =
-  '雲端上已經有新同步的資料，但和這台以前開新同步時用的不是同一組（可能在別台裝置上重新開始過新同步）。';
+  '雲端上已經有自動同步的資料，但和這台之前開自動同步時用的不是同一組（可能在別台裝置上重新開始過自動同步）。';
 
 const PREFLIGHT_CODE_HINTS: Record<string, string> = {
   AUTH_FAILED: '雲端不讓這個帳號登入：使用者名稱或應用程式密碼不對（應用程式密碼不是你的登入密碼）。',
@@ -158,18 +122,18 @@ const PREFLIGHT_CODE_HINTS: Record<string, string> = {
 export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok' | 'warning' | 'error'; text: string } {
   switch (preflightKind(result)) {
     case 'first':
-      return { tone: 'ok', text: '雲端上還沒有新同步的資料。啟用後，會用這台的資料開始新同步，放上雲端。' };
+      return { tone: 'ok', text: '雲端上還沒有自動同步的資料。啟用後，會用這台的資料開始自動同步，放上雲端。' };
     case 'resume':
       return {
         tone: 'ok',
-        text: '這台以前開過新同步，這次會接著用原本那份同步資料，不會重新開始一份。關閉期間在這台做的修改，啟用後會一起同步上去。',
+        text: '這台之前開過自動同步，這次會接著用原本那份同步資料，不會重新開始一份。關閉期間在這台做的修改，啟用後會一起同步上去。',
       };
     case 'cloudHasData':
       return {
         tone: 'warning',
         text:
           `${CLOUD_HAS_DATA_TEXT}\n` +
-          '換之前，這台目前的資料會先備份到 backups 資料夾；換了之後，這台和雲端上的是同一份資料。按「啟用新同步」時會再問你一次。',
+          '換之前，這台目前的資料會先備份到 backups 資料夾；換了之後，這台和雲端上的是同一份資料。按「啟用自動同步」時會再問你一次。',
       };
     case 'otherDataSet':
       return {
@@ -177,7 +141,7 @@ export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok
         text:
           `${CLOUD_OTHER_DATA_SET_TEXT}\n` +
           '啟用後第一次同步會先停下來，在設定頁最上面的「雲端同步」問你要「用雲端的」還是「用這台的」；選之前，兩邊的資料都不會被換掉。' +
-          '按「啟用新同步」時會再問你一次。',
+          '按「啟用自動同步」時會再問你一次。',
       };
     case 'redirect': {
       const r = result as Extract<NewSyncPreflightResult, { ok: false }>;
@@ -185,7 +149,7 @@ export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok
         tone: 'error',
         text:
           '檢查時，伺服器要求轉到別的網址。為了安全，LifeSync 不會跟著轉，所以現在不能啟用（什麼都沒有改）。' +
-          '請確認下面的「WebDAV 伺服器網址」有沒有打完整（例如 Koofr 是 https://app.koofr.net/dav/Koofr）；' +
+          '請確認上面的「WebDAV 伺服器網址」有沒有打完整（例如 Koofr 是 https://app.koofr.net/dav/Koofr）；' +
           `網址沒有錯的話，請把下面的技術細節回報給開發者。\n（技術細節：${r.code}：${r.error}）`,
       };
     }
@@ -198,63 +162,63 @@ export function preflightResultText(result: NewSyncPreflightResult): { tone: 'ok
 }
 
 /**
- * ④ 雲端上已經有新同步的資料時，用填的主密碼解開其中一個同步檔（F10 ②）。
- * 主密碼解不開：和雲端上新同步的資料用的不一樣（例如關閉新同步期間改了主密碼）
+ * ③ 雲端上已經有自動同步的資料時，用填的主密碼解開其中一個同步檔（F10 ②）。
+ * 主密碼解不開：和雲端上自動同步的資料用的不一樣（例如關閉新同步期間改了主密碼）
  */
 export const ENABLE_NEW_SYNC_MASTER_WRONG =
-  '主密碼和雲端上新同步的資料用的不一樣，所以現在不能啟用（雲端上的同步資料和手機，用的都是以前開新同步時的主密碼）。\n' +
-  '請在下面的「資料加密主密碼」改回以前開新同步時用的那一個，再從「測試連線」重新做一次。' +
-  '改回去之後，如果「檢查主密碼」說和雲端上的舊備份不一樣，先在下面按一次「上傳到雲端」，再檢查一次。';
+  '主密碼和雲端上自動同步的資料用的不一樣，所以現在不能啟用（雲端上的同步資料和手機，用的都是之前開自動同步時的主密碼）。\n' +
+  '請在上面的「資料加密主密碼」改回之前開自動同步時用的那一個，再從「測試連線」重新做一次。' +
+  '改回去之後，如果「檢查主密碼」說和雲端備份不一樣，先在上面按一次「上傳到雲端」，再檢查一次。';
 
-/** 雲端上新同步的資料是比較新版本的 LifeSync 存的（資料格式或加密方式這一版看不懂） */
+/** 雲端上自動同步的資料是比較新版本的 LifeSync 存的（資料格式或加密方式這一版看不懂） */
 export const ENABLE_NEW_SYNC_TOO_NEW =
-  '雲端上新同步的資料是比較新版本的 LifeSync 存的，這一版看不懂，所以現在不能啟用。請先把電腦版的 LifeSync 更新到最新版，再啟用新同步。';
+  '雲端上自動同步的資料是比較新版本的 LifeSync 存的，這一版看不懂，所以現在不能啟用。請先把電腦版的 LifeSync 更新到最新版，再啟用自動同步。';
 
 /** 雲端上的同步檔讀不懂（可能另一台正在上傳），沒辦法確認主密碼 */
 export const enableNewSyncUncheckedText = (code: string): string =>
-  '雲端上已經有新同步的資料，但這次讀不懂下載下來的同步檔（可能另一台裝置正在上傳），所以還沒確認到主密碼。' +
+  '雲端上已經有自動同步的資料，但這次讀不懂下載下來的同步檔（可能另一台裝置正在上傳），所以還沒確認到主密碼。' +
   `請等一下再按一次「檢查雲端」。\n（技術細節：${code}）`;
 
-/** 按「啟用新同步」時，雲端上已經有新同步的資料、這台沒開過：再問一次（預設按取消＝不啟用） */
+/** 按「啟用自動同步」時，雲端上已經有自動同步的資料、這台沒開過：再問一次（預設按取消＝不啟用） */
 export const CONFIRM_ENABLE_USE_CLOUD =
   `${CLOUD_HAS_DATA_TEXT}\n\n` +
   '這台目前的資料會先備份一份到 backups 資料夾，然後換成雲端上的那一份。\n' +
   '要找回這台原本的資料：到設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」，選那份備份' +
   '（注意：匯入後另一台同步時也會跟著換成那份資料）。\n\n' +
-  '確定要啟用新同步嗎？';
+  '確定要啟用自動同步嗎？';
 
-/** 按「啟用新同步」時，這台以前開過、雲端上卻是另一組資料：再問一次（預設按取消＝不啟用） */
+/** 按「啟用自動同步」時，這台之前開過、雲端上卻是另一組資料：再問一次（預設按取消＝不啟用） */
 export const CONFIRM_ENABLE_OTHER_DATA_SET =
   `${CLOUD_OTHER_DATA_SET_TEXT}\n\n` +
   '啟用時這台目前的資料會先備份一份到 backups 資料夾。啟用後第一次同步會先停下來，在「雲端同步」問你要用哪一組：\n' +
   '・用雲端的：這台的資料整個換成雲端上的那一組（換之前會再備份一份）。\n' +
-  '・用這台的：雲端上那一組會移到雲端的舊版區保留，之後雲端只用這台這組；正在用那一組的裝置，下次同步時也要重新選擇。\n\n' +
-  '確定要啟用新同步嗎？';
+  '・用這台的：雲端上那一組會另外保留在雲端上，不會直接刪掉，之後雲端只用這台這組；正在用那一組的裝置，下次同步時也要重新選擇。\n\n' +
+  '確定要啟用自動同步嗎？';
 
-// ⑤ 再上傳一次
+// ④ 先上傳一次
 
 export const ENABLE_UPLOAD_DONE = '已經上傳到雲端。';
 
-// ⑥ 啟用
+// ⑤ 啟用
 
 export const ENABLE_RUNNING_SNAPSHOT = '正在備份目前的資料……';
 export const ENABLE_RUNNING_FLUSH = '正在存檔……';
-export const ENABLE_RUNNING_SET = '正在打開新同步……';
+export const ENABLE_RUNNING_SET = '正在打開自動同步……';
 export const enableSnapshotFailedText = (reason: string): string =>
-  `沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n原因：${reason}`;
+  `沒辦法先備份目前的資料，所以這次沒有啟用（自動同步還是關著，什麼都沒有改）。\n原因：${reason}`;
 /**
  * 拍快照被略過（snapshotBeforeOverwrite 回 skipped）：畫面拿不到主程序「備份目前資料」的功能
  * （electronAPI 裡沒有 snapshotData，例如程式檔案新舊混在一起）。沒有備份就不啟用
  */
 export const ENABLE_SNAPSHOT_UNAVAILABLE_TEXT =
-  '沒辦法先備份目前的資料，所以這次沒有啟用（新同步還是關著，什麼都沒有改）。\n' +
+  '沒辦法先備份目前的資料，所以這次沒有啟用（自動同步還是關著，什麼都沒有改）。\n' +
   '原因：這個 LifeSync 程式裡找不到「備份目前資料」的功能，可能是安裝不完整。請重新安裝 LifeSync 之後再試；一直這樣的話，請回報給開發者。';
 export const ENABLE_FLUSH_FAILED_TEXT =
-  '目前的修改沒有存好，所以這次沒有啟用（新同步還是關著）。請等畫面上方的存檔錯誤提示消失之後，再按一次「啟用新同步」。';
+  '目前的修改沒有存好，所以這次沒有啟用（自動同步還是關著）。請等畫面上方的存檔錯誤提示消失之後，再按一次「啟用自動同步」。';
 export const enableSetFailedText = (code: string, error: string): string =>
-  `沒有啟用成功，新同步還是關著。可以再按一次「啟用新同步」；一直不行的話，請把下面的技術細節回報給開發者。\n（技術細節：${code}：${error}）`;
-export const ENABLE_RELAUNCHING_TEXT = '新同步已經打開，App 正在重新開啟……';
-export const ENABLE_NO_RELAUNCH_TEXT = '新同步的設定已經寫好，但 App 沒有自己重新開啟。請把 LifeSync 關掉再打開。';
+  `沒有啟用成功，自動同步還是關著。可以再按一次「啟用自動同步」；一直不行的話，請把下面的技術細節回報給開發者。\n（技術細節：${code}：${error}）`;
+export const ENABLE_RELAUNCHING_TEXT = '自動同步已經打開，App 正在重新開啟……';
+export const ENABLE_NO_RELAUNCH_TEXT = '自動同步的設定已經寫好，但 App 沒有自己重新開啟。請把 LifeSync 關掉再打開。';
 
 // ── 用自己的雲端設定開著：「雲端同步」 ───────────────────────────────────────────
 

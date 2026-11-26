@@ -69,7 +69,7 @@ function withDetail(reason: string | null, error: unknown): string {
   return reason ? `${reason}\n（技術細節：${raw}）` : raw;
 }
 
-/** 下載雲端上的舊備份時 404（雲端上還沒有備份）的說明；「啟用新同步…」的主密碼檢查用它認出「沒有舊備份」 */
+/** 下載雲端備份時 404（雲端上還沒有備份）的說明；「啟用自動同步…」的主密碼檢查用它認出「沒有雲端備份」 */
 export const CLOUD_DOWNLOAD_NOT_FOUND_REASON =
   '雲端上還沒有備份，請先在另一台電腦按「上傳到雲端」。如果已經上傳過，請確認兩台電腦的「WebDAV 伺服器網址」一樣。';
 
