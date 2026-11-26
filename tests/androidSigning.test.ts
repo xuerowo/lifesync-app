@@ -72,7 +72,8 @@ describe('版本號（S10）：versionCode = 主×10000 ＋ 次×100 ＋ 修訂'
   });
   it('目前 package.json 的版本算得出代碼', () => {
     const version = JSON.parse(read('package.json')).version;
-    expect(versionCodeFor(version)).toBeGreaterThanOrEqual(10000);
+    // 要比以前寫死的 versionCode 1 大，才能裝在早期的測試版上面
+    expect(versionCodeFor(version)).toBeGreaterThan(1);
   });
 });
 

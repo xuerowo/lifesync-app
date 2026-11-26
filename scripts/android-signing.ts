@@ -262,7 +262,7 @@ export function parseBadging(output: string): { name?: string; versionCode?: str
 }
 
 /**
- * Android 的 versionCode：主版號×10000 ＋ 次版號×100 ＋ 修訂號（1.0.0 → 10000，2.0.0 → 20000）。
+ * Android 的 versionCode：主版號×10000 ＋ 次版號×100 ＋ 修訂號（0.1.0 → 100，1.0.0 → 10000）。
  * android/app/build.gradle 用同樣的算法從 package.json 算；次版號、修訂號最多 99，超過會和下一個版本撞號。
  */
 export function versionCodeFor(version: string): number {

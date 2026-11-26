@@ -2,7 +2,7 @@ apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
 // 版本號跟著專案根目錄的 package.json（第 6 階段計畫 S10），電腦版和手機版同一個版本。
-// versionCode = 主版號×10000 ＋ 次版號×100 ＋ 修訂號（1.0.0 → 10000，2.0.0 → 20000）；
+// versionCode = 主版號×10000 ＋ 次版號×100 ＋ 修訂號（0.1.0 → 100，1.0.0 → 10000）；
 // 和 scripts/android-signing.ts 的 versionCodeFor 同一個算法（tests/androidSigning.test.ts 檢查）。
 def appVersion = { ->
     def text = rootProject.file('../package.json').getText('UTF-8')
