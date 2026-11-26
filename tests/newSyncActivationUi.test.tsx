@@ -1,5 +1,5 @@
 // 第 6 階段 WP7：電腦版設定頁的「啟用自動同步」（新同步關著時）畫面（第 6 階段計畫 §2、S4、S5、F6、F7）。
-// - 新同步關著：「雲端加密備份」卡片裡「和手機自動同步」小區塊（NewSyncActivationCard）只有一顆「啟用自動同步」按鈕，
+// - 新同步關著：「雲端加密備份」卡片裡「自動同步」小區塊（NewSyncActivationCard）只有一顆「啟用自動同步」按鈕，
 //   檢查（連線、主密碼、雲端）自動一項一項做；主密碼不對、轉址擋下；雲端上已經有自動同步的資料時再問一次（預設取消）；
 //   啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停；設定改過要重做
 // - 用自己的雲端設定開著：啟用的步驟（NewSyncActivationProgress）自己做，畫面上只在進行中、出錯、要用戶決定時才有東西
@@ -104,7 +104,7 @@ const button = (root: FakeElement, label: string) => {
 };
 const hasButton = (root: FakeElement, label: string) => Boolean(findElement(root, (el) => el.localName === 'button' && el.textContent.trim() === label));
 const isDisabled = (el: FakeElement) => Boolean(reactProps(el).disabled);
-// ── 新同步關著：「和手機自動同步」小區塊 ─────────────────────────────────────────
+// ── 新同步關著：「自動同步」小區塊 ─────────────────────────────────────────
 
 const filledData = (patch: Partial<LifeSyncData['cloudConfig']> = {}): LifeSyncData => {
   const d = createDefaultData();
@@ -214,11 +214,11 @@ const enable = (m: Mounted) => press(button(m.container, ENABLE_BUTTON));
 const CHECKS = ['test', 'download:lifesync_backup_e2ee.dat', 'preflight'];
 const ENABLE_CALLS = ['snapshot:before-enable-new-sync', 'flush', 'set:true'];
 
-describe('新同步關著：「和手機自動同步」小區塊（一顆按鈕，檢查自動做）', () => {
+describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查自動做）', () => {
   it('平時只有標題、說明和一顆「啟用自動同步」；沒有步驟清單、沒有「…」、沒有別的按鈕', () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    expect(m.html()).toContain('和手機自動同步');
+    expect(m.html()).toContain('讓這台電腦和手機自動互相同步資料和圖庫');
     expect(textOf(m.container)).toContain(ENABLE_CARD_INTRO);
     expect(ENABLE_CARD_INTRO).not.toContain('檢查清單');
     expect(ENABLE_CARD_INTRO).not.toContain('要先做幾項檢查');
@@ -1295,7 +1295,7 @@ const renderSettings = (extra: Partial<AppDataContextValue>) => {
 const userSync = { configSource: 'user' } as unknown as DesktopSync;
 
 describe('設定頁：新同步開著（用自己的雲端設定）', () => {
-  it('「雲端加密備份」變成「雲端設定」：欄位和測試連線；沒有上傳到雲端、上傳圖庫／下載圖庫、從雲端還原；沒有「和手機自動同步」小區塊', () => {
+  it('「雲端加密備份」變成「雲端設定」：欄位和測試連線；沒有上傳到雲端、上傳圖庫／下載圖庫、從雲端還原；沒有「自動同步」小區塊', () => {
     const html = renderSettings({ data: filledData(), newSync: userSync, newSyncStatus: baseStatus({ activation: null }) });
     expect(html).toContain('雲端設定</h2>');
     expect(html).not.toContain('雲端加密備份</h2>');
@@ -1305,7 +1305,7 @@ describe('設定頁：新同步開著（用自己的雲端設定）', () => {
     expect(html).not.toContain('上傳圖庫');
     expect(html).not.toContain('下載圖庫');
     expect(html).not.toContain('從雲端還原');
-    expect(html).not.toContain('和手機自動同步');
+    expect(html).not.toContain('讓這台電腦和手機自動互相同步資料和圖庫');
     expect(html).not.toContain('新同步（測試中）');
     expect(html).toContain('關閉新同步…');
   });
@@ -1322,16 +1322,16 @@ describe('設定頁：新同步開著（用自己的雲端設定）', () => {
     expect(empty).not.toMatch(/name="masterPassword"[^>]*readOnly/);
   });
 
-  it('新同步關著：主密碼可以改，「雲端加密備份」卡片裡有「和手機自動同步」小區塊（在圖庫備份下面、提醒上面），設定頁最上面沒有單獨的卡片', () => {
+  it('新同步關著：主密碼可以改，「雲端加密備份」卡片裡有「自動同步」小區塊（在圖庫備份下面、提醒上面），設定頁最上面沒有單獨的卡片', () => {
     const html = renderSettings({ data: filledData() });
-    expect(html).toContain('和手機自動同步');
+    expect(html).toContain('讓這台電腦和手機自動互相同步資料和圖庫');
     expect(html).toContain('啟用自動同步</button>');
     expect(html).not.toContain('啟用自動同步…');
     expect(html).not.toContain('先不要，收起來');
     expect(html).not.toContain('雲端同步（新）');
-    expect(html.indexOf('雲端加密備份')).toBeLessThan(html.indexOf('和手機自動同步'));
-    expect(html.indexOf('雲端圖庫備份')).toBeLessThan(html.indexOf('和手機自動同步'));
-    expect(html.indexOf('和手機自動同步')).toBeLessThan(html.indexOf('* 提醒：'));
+    expect(html.indexOf('雲端加密備份')).toBeLessThan(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫'));
+    expect(html.indexOf('雲端圖庫備份')).toBeLessThan(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫'));
+    expect(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫')).toBeLessThan(html.indexOf('* 提醒：'));
     expect(html).not.toContain(MASTER_LOCKED_NOTE);
     expect(html).toContain('再輸入一次主密碼');
   });

@@ -1,5 +1,5 @@
 // 電腦版「啟用自動同步」和「關閉新同步」的白話文字（第 6 階段 §2、WP7）。
-// - 新同步關著時：設定頁「雲端加密備份」卡片裡的「和手機自動同步」小區塊（NewSyncActivationCard.tsx）。
+// - 新同步關著時：設定頁「雲端加密備份」卡片裡的「自動同步」小區塊（NewSyncActivationCard.tsx）。
 //   用戶看到的功能名稱叫「自動同步」，不講以前的版本或做法。畫面上只有一顆「啟用自動同步」按鈕，
 //   按下去之後檢查自動一項一項做，進行中只有一行「正在做什麼」，出錯時才多一個訊息框。
 // - 用自己的雲端設定開著時：「雲端同步」裡出錯或要用戶決定時才出現的啟用提示、關閉新同步、「雲端設定」的主密碼說明
@@ -10,9 +10,9 @@ import { formatSyncTime, galleryNameList, legacyExistingDiffersText, legacyKeptS
 import { galleryCopyUndecided } from '../shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncPreflightResult } from '../shared/newSyncSetting.ts';
 
-// ── 新同步關著：「和手機自動同步」小區塊 ───────────────────────────────────────
+// ── 新同步關著：「自動同步」小區塊 ───────────────────────────────────────
 
-export const ENABLE_CARD_TITLE = '和手機自動同步';
+export const ENABLE_CARD_TITLE = '自動同步';
 
 export const ENABLE_CARD_INTRO =
   '讓這台電腦和手機自動互相同步資料和圖庫。按下「啟用自動同步」後，App 會先自動檢查，再重新開一次。';

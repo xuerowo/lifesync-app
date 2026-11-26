@@ -450,7 +450,7 @@ const SettingsView = () => {
 
       {/* 新同步：手機上一定有（「雲端同步」，控制器沒建好時顯示原因）。電腦版：沙盒加 --new-sync 時是「新同步（測試中）」；
           用自己的雲端設定開著時是「雲端同步」（variant desktopUser）；關著時這裡什麼都不放，
-          「和手機自動同步」小區塊在下面「雲端加密備份」卡片裡（第 6 階段） */}
+          「自動同步」小區塊在下面「雲端加密備份」卡片裡（第 6 階段） */}
       {onPhone ? (
         newSync && newSyncStatus ? (
           <NewSyncPanel
@@ -859,7 +859,7 @@ const SettingsView = () => {
             {/* 雲端圖庫：新同步打開時改成自動同步（下面的「雲端圖庫」卡片），不顯示舊的上傳圖庫／下載圖庫 */}
             {!newSync && renderGalleryBlock()}
 
-            {/* 和手機自動同步（電腦版、新同步關著時）：一顆「啟用自動同步」按鈕，按下去自動檢查再啟用（S4） */}
+            {/* 自動同步（電腦版、新同步關著時）：一顆「啟用自動同步」按鈕，按下去自動檢查再啟用（S4） */}
             {!onPhone && !newSync && (
               <NewSyncActivationCard
                 data={data}

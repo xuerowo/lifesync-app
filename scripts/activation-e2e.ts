@@ -109,7 +109,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const LEGACY_BACKUP = 'lifesync_backup_e2ee.dat';
 
 const TITLES: Record<ActivationScenarioId, string> = {
-  A1: '關著：「雲端加密備份」裡多一個「和手機自動同步」小區塊；上傳、還原、圖庫按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
+  A1: '關著：「雲端加密備份」裡多一個「自動同步」小區塊；上傳、還原、圖庫按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
   A2: '主密碼和雲端上的舊 .dat 不一樣 → 擋下，開關檔沒寫',
   A3: '啟用前檢查遇到轉址（/LifeSync/ 回 302）→ 擋下、白話說明，不跟著轉',
   A4: '啟用 → 快照 before-enable-new-sync；第一次資料 PUT 之前先探測；雲端只有一個 .lsync',
@@ -812,13 +812,13 @@ const lsyncFiles = (ctx: Ctx) => {
 };
 const lsyncHeader = (ctx: Ctx, name: string) => peekHeader(new Uint8Array(fs.readFileSync(path.join(davDir(ctx), 'LifeSync', 'sync', name))));
 
-/** 「和手機自動同步」小區塊進行中會出現的那一行字（有這些字＝還在做） */
+/** 「自動同步」小區塊進行中會出現的那一行字（有這些字＝還在做） */
 const ENABLE_RUNNING_TEXTS = [ENABLE_CONNECTION_RUNNING, ENABLE_MASTER_RUNNING, ENABLE_PREFLIGHT_RUNNING, ENABLE_RUNNING_SNAPSHOT, ENABLE_RUNNING_FLUSH, ENABLE_RUNNING_SET];
 
-/** 「和手機自動同步」小區塊裡的訊息框文字（最後一則；沒有時 null）和進行中的那一行字 */
+/** 「自動同步」小區塊裡的訊息框文字（最後一則；沒有時 null）和進行中的那一行字 */
 const enableCardState = (p: Page) =>
   p.eval<{ running: boolean; last: string | null }>(
-    `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.includes(${J(ENABLE_CARD_TITLE)})); const card = h && h.closest('.border-dashed'); if (!card) return { running: false, last: null }; const boxes = [...card.querySelectorAll('[role="status"]')]; return { running: boxes.some((b) => ${J(ENABLE_RUNNING_TEXTS)}.includes(b.textContent)), last: boxes.length ? boxes[boxes.length - 1].textContent : null }; })()`,
+    `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.trim() === ${J(ENABLE_CARD_TITLE)}); const card = h && h.closest('.border-dashed'); if (!card) return { running: false, last: null }; const boxes = [...card.querySelectorAll('[role="status"]')]; return { running: boxes.some((b) => ${J(ENABLE_RUNNING_TEXTS)}.includes(b.textContent)), last: boxes.length ? boxes[boxes.length - 1].textContent : null }; })()`,
   );
 
 /**
@@ -955,11 +955,11 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const p = main.desktop.p;
     await p.openSettings();
     const body = (await p.text()) ?? '';
-    const cardCount = await p.eval<number>(`[...document.querySelectorAll('h3')].filter((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)})).length`);
+    const cardCount = await p.eval<number>(`[...document.querySelectorAll('h3')].filter((h) => h.textContent.trim() === ${J(ENABLE_CARD_TITLE)}).length`);
     ev.push(`設定頁「${ENABLE_CARD_TITLE}」小區塊 ${cardCount} 個；「立即同步」按鈕 ${body.includes('立即同步') ? '有' : '沒有'}；「（測試中）」${body.includes('測試中') ? '有' : '沒有'}`);
-    check(cardCount === 1, '「和手機自動同步」小區塊應該剛好一個');
+    check(cardCount === 1, '「自動同步」小區塊應該剛好一個');
     const cardView = await p.eval<{ items: number; buttons: string[] }>(
-      `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.includes(${J(ENABLE_CARD_TITLE)})); const card = h && h.closest('.border-dashed'); return { items: card ? card.querySelectorAll('li').length : -1, buttons: card ? [...card.querySelectorAll('button')].map((b) => b.textContent.trim()) : [] }; })()`,
+      `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.trim() === ${J(ENABLE_CARD_TITLE)}); const card = h && h.closest('.border-dashed'); return { items: card ? card.querySelectorAll('li').length : -1, buttons: card ? [...card.querySelectorAll('button')].map((b) => b.textContent.trim()) : [] }; })()`,
     );
     ev.push(`小區塊裡的清單項目 ${cardView.items} 個、按鈕：${cardView.buttons.join('、')}`);
     check(cardView.items === 0 && cardView.buttons.length === 1 && cardView.buttons[0] === ENABLE_BUTTON, '小區塊應該沒有清單、只有一顆「啟用自動同步」');
@@ -1257,7 +1257,7 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     await d.waitRelaunch();
     await d.p.openSettings();
     const off = d.readSetting();
-    const cardShown = await d.p.eval<boolean>(`[...document.querySelectorAll('h3')].some((h) => h.textContent.includes(${J(ENABLE_CARD_TITLE)}))`);
+    const cardShown = await d.p.eval<boolean>(`[...document.querySelectorAll('h3')].some((h) => h.textContent.trim() === ${J(ENABLE_CARD_TITLE)})`);
     ev.push(`關閉後：開關檔 enabled=${off?.enabled}；設定頁有「${ENABLE_CARD_TITLE}」小區塊：${cardShown}；dataSetId ${d.dataSetId()}`);
     check(off?.enabled === false && cardShown, '關閉後應該回到關著的畫面');
     check(d.dataSetId() === id0, '關閉後資料檔的 dataSetId 不該變');
