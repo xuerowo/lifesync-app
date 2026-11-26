@@ -144,10 +144,18 @@ describe('main.ts 的「清掉沒用到的圖片」', () => {
     expect((await invoke('cloud-sync-gallery', { config, masterPassword: 'm' })).result).toMatchObject({ success: false, error: expect.stringContaining('圖庫正在忙') });
     expect((await invoke('cloud-restore-gallery', { config, masterPassword: 'm' })).result).toMatchObject({ success: false, error: expect.stringContaining('圖庫正在忙') });
     expect((await invoke('sync-images', [path.join(tmpRoot, 'x.png')])).result).toMatchObject({ success: false, error: expect.stringContaining('圖庫正在忙') });
+    const backupDir = path.join(tmpRoot, 'LifeSync_Backup_busy');
+    fs.mkdirSync(path.join(backupDir, 'gallery'), { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'lifesync-data.json'), JSON.stringify({ majorTasks: [] }));
+    fs.writeFileSync(path.join(backupDir, 'gallery', 'from-backup.png'), 'B');
+    expect((await invoke('import-full-backup', backupDir)).result).toMatchObject({ success: false, error: '圖庫正在忙（有別的圖庫動作進行中），請等它做完再試。' });
+    expect(fs.existsSync(path.join(galleryDir, 'from-backup.png'))).toBe(false);
     expect(await plan([])).toMatchObject({ ok: false, code: 'BUSY' });
     release({ response: 0 });
     expect(await running).toMatchObject({ ok: true, status: 'cancelled' });
     // 鎖放開之後又可以了
     expect((await invoke('sync-images', [path.join(tmpRoot, 'x.png')])).result).toMatchObject({ success: true, count: 0 });
+    expect((await invoke('import-full-backup', backupDir)).result).toMatchObject({ success: true });
+    expect(fs.existsSync(path.join(galleryDir, 'from-backup.png'))).toBe(true);
   });
 });

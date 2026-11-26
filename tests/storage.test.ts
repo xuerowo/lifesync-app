@@ -847,3 +847,28 @@ describe('_sync：格式版本保護與原封不動帶過去', () => {
     expect(readJson(dataFile)).not.toHaveProperty('_sync')
   })
 })
+
+describe('getLoadStatus（給「清掉沒用到的圖片」用）', () => {
+  it('還沒讀過是 null；第一次使用讀到 new，存過檔（非同步或同步）之後改成 ok；讀到錯誤時不會被存檔改掉', async () => {
+    const storage = makeStorage()
+    expect(storage.getLoadStatus()).toBeNull()
+    expect((await storage.load()).status).toBe('new')
+    expect(storage.getLoadStatus()).toBe('new')
+    await storage.save(createDefaultData())
+    expect(storage.getLoadStatus()).toBe('ok')
+
+    fs.rmSync(dataFile)
+    const second = makeStorage()
+    await second.load()
+    expect(second.getLoadStatus()).toBe('new')
+    second.saveSync(createDefaultData())
+    expect(second.getLoadStatus()).toBe('ok')
+
+    fs.writeFileSync(dataFile, '{ broken')
+    const broken = makeStorage()
+    expect((await broken.load()).status).toBe('error')
+    expect(broken.getLoadStatus()).toBe('error')
+    await expect(broken.save(createDefaultData())).rejects.toThrow()
+    expect(broken.getLoadStatus()).toBe('error')
+  })
+})

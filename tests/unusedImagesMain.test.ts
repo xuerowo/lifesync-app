@@ -524,25 +524,52 @@ describe('刪之前重新檢查', () => {
 });
 
 describe('出錯時', () => {
-  it('雲端刪除出錯：整批停下，那一張的本機檔還在，後面的都沒動', async () => {
+  it('雲端刪除出錯：整批停下；這張的本機已經先在資源回收筒裡（localTrashed），後面的都沒動', async () => {
     seedScene();
     putLocal('z-last.png', 'LAST');
     putCloud('/gallery/z-last.png.e2ee', 'l'.repeat(4 + 44));
     const unused = make();
     const token = planOk(await unused.plan(REFS)).token!;
+    server.faults.add({ method: 'DELETE', path: '/gallery/both.png.e2ee', action: { type: 'status', status: 500 } });
+    const result = execOk(await unused.execute(token, REFS, yes));
+    // 順序照名字：both.png（本機先進資源回收筒，雲端刪除失敗，停）→ 後面都沒處理
+    expect(result.status).toBe('partial');
+    expect(result.deleted).toEqual([]);
+    expect(result.failed).toEqual([{ name: 'both.png', code: 'SERVER_ERROR', error: expect.any(String), localTrashed: true }]);
+    expect(result).toMatchObject({ deletedLocal: 1, deletedCloud: 0 });
+    expect(trashed).toEqual(['both.png']);
+    expect(localExists('both.png')).toBe(false);
+    expect(cloudExists('/gallery/both.png.e2ee')).toBe(true);
+    expect(localExists('local-only.jpg')).toBe(true);
+    expect(localExists('z-last.png')).toBe(true);
+    expect(cloudExists('/gallery/cloud-only.gif.e2ee')).toBe(true);
+    expect(cloudExists('/gallery/z-last.png.e2ee')).toBe(true);
+  });
+
+  it('只在雲端的圖刪除失敗：沒有 localTrashed；之前處理好的不受影響', async () => {
+    seedScene();
+    const unused = make();
+    const token = planOk(await unused.plan(REFS)).token!;
     server.faults.add({ method: 'DELETE', path: '/gallery/cloud-only.gif.e2ee', action: { type: 'status', status: 500 } });
     const result = execOk(await unused.execute(token, REFS, yes));
-    // 順序照名字：both.png → cloud-only.gif（失敗，停）→ local-only.jpg、z-last.png 都沒處理
-    expect(result.status).toBe('partial');
     expect(result.deleted).toEqual(['both.png']);
     expect(result.failed).toEqual([{ name: 'cloud-only.gif', code: 'SERVER_ERROR', error: expect.any(String) }]);
     expect(localExists('local-only.jpg')).toBe(true);
-    expect(localExists('z-last.png')).toBe(true);
-    expect(cloudExists('/gallery/z-last.png.e2ee')).toBe(true);
-    expect(trashed).toEqual(['both.png']);
   });
 
-  it('本機放不進資源回收筒：跳過這張、繼續下一張；絕不永久刪除', async () => {
+  it('雲端那份在查的時候就連不上：整批停下，這張的本機檔還沒動（還沒進資源回收筒）', async () => {
+    seedScene();
+    const unused = make();
+    const token = planOk(await unused.plan(REFS)).token!;
+    server.faults.add({ method: 'PROPFIND', path: '/gallery/both.png.e2ee', action: { type: 'status', status: 500 } });
+    const result = execOk(await unused.execute(token, REFS, yes));
+    expect(result.failed).toEqual([{ name: 'both.png', code: 'SERVER_ERROR', error: expect.any(String) }]);
+    expect(trashed).toEqual([]);
+    expect(localExists('both.png')).toBe(true);
+    expect(deletes()).toEqual([]);
+  });
+
+  it('本機放不進資源回收筒：這張兩邊都不動（雲端也不刪）、跳過、繼續下一張；絕不永久刪除', async () => {
     seedScene();
     trashFails = new Set(['both.png']);
     const unused = make();
@@ -550,11 +577,41 @@ describe('出錯時', () => {
     const result = execOk(await unused.execute(token, REFS, yes));
     expect(result.status).toBe('partial');
     expect(result.skipped).toEqual([{ name: 'both.png', reason: 'trashFailed', detail: 'trash refused both.png' }]);
-    // 先刪雲端：這張的雲端已經刪了，本機的還在（沒有被永久刪除）
     expect(result.deleted.sort()).toEqual(['cloud-only.gif', 'local-only.jpg']);
-    expect(result).toMatchObject({ deletedLocal: 1, deletedCloud: 2 });
+    expect(result).toMatchObject({ deletedLocal: 1, deletedCloud: 1 });
     expect(localExists('both.png')).toBe(true);
+    expect(cloudExists('/gallery/both.png.e2ee')).toBe(true);
+    expect(deletes()).toEqual(['/gallery/cloud-only.gif.e2ee']);
     expect(trashed).toEqual(['local-only.jpg']);
+  });
+
+  it('每一張都是先放進資源回收筒、再刪雲端（順序）', async () => {
+    seedScene();
+    const deletesWhenTrashing: number[] = [];
+    const unused = make({
+      trashItem: async (p) => {
+        deletesWhenTrashing.push(deletes().length);
+        fs.mkdirSync(trashDir, { recursive: true });
+        fs.renameSync(p, path.join(trashDir, path.basename(p)));
+      },
+    });
+    const token = planOk(await unused.plan(REFS)).token!;
+    log.length = 0;
+    execOk(await unused.execute(token, REFS, yes));
+    // both.png 排第一：進資源回收筒的那一刻雲端還沒有 DELETE；local-only.jpg 進去時只有 both.png 的那一個
+    expect(deletesWhenTrashing).toEqual([0, 2]);
+    expect(deletes()).toEqual(['/gallery/both.png.e2ee', '/gallery/cloud-only.gif.e2ee']);
+  });
+
+  it('計畫上寫的雲端略過數：檔名特殊（%XX）的 .e2ee 和沒給大小的算進去，資料夾、非 .e2ee 不算', async () => {
+    seedScene();
+    putCloud('/gallery/x%41.png.e2ee', 'percent');
+    putCloud('/gallery/a%20b.png.e2ee', 'percent2');
+    putCloud('/gallery/readme.txt', 'readme');
+    putCloud('/gallery/trap.png.e2ee/inner.png.e2ee', 'folder');
+    const plan = planOk(await make().plan(REFS));
+    expect(plan.cloudSkippedCount).toBe(2);
+    expect(planOk(await make({ getCloudConnection: () => null }).plan(REFS)).cloudSkippedCount).toBe(0);
   });
 
   it('資源回收筒的函式不會收到圖庫以外的路徑', async () => {

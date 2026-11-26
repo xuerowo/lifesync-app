@@ -237,6 +237,21 @@ describe('新同步打開時 main.ts 的接線', () => {
     expect(fakeElectron.trashItem).not.toHaveBeenCalled();
   });
 
+  it('新同步打開時圖庫不拿鎖（行為和以前一樣）：兩次 sync-images、sync-images 加 import-full-backup 同時進來都能完成', async () => {
+    const first = writeSource('lock-a.png', 'lock-a');
+    const second = writeSource('lock-b.png', 'lock-b');
+    const [a, b] = await Promise.all([invoke<SyncImagesResult>('sync-images', [first]), invoke<SyncImagesResult>('sync-images', [second])]);
+    expect(a.result).toMatchObject({ success: true, count: 1 });
+    expect(b.result).toMatchObject({ success: true, count: 1 });
+    const backupDir = path.join(tmpRoot, 'LifeSync_Backup_parallel');
+    fs.mkdirSync(path.join(backupDir, 'gallery'), { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'lifesync-data.json'), JSON.stringify({ majorTasks: [] }));
+    fs.writeFileSync(path.join(backupDir, 'gallery', 'parallel.png'), 'P');
+    const [c, d] = await Promise.all([invoke<ImportFullBackupResult>('import-full-backup', backupDir), invoke<SyncImagesResult>('sync-images', [first])]);
+    expect(c.result).toMatchObject({ success: true });
+    expect(d.result).toMatchObject({ success: true });
+  });
+
   it('對話框按取消回 CANCELLED', async () => {
     fakeElectron.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true });
     expect((await invoke(BACKUP_ZIP_CHANNELS.export, { requestId: 'e2', dataJson: '{}', suggestedName: 'x.zip' })).result).toMatchObject({

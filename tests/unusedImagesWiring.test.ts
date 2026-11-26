@@ -5,6 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CleanupConfigError } from '../electron/legacyCleanupWiring.ts';
 import {
   SANDBOX_RECENT_MS_ENV,
   SANDBOX_TRASH_DIR_ENV,
@@ -127,15 +128,46 @@ describe('讀資料檔', () => {
     expect(readDiskImageRefs(file)).toEqual([]);
   });
 
-  it('userCloudConnectionOrNull：填齊時回設定；沒填齊、解不開時 null（只清本機）', () => {
+  it('userCloudConnectionOrNull：填齊時回設定；三個都空白（或沒有 cloudConfig）才是 null＝只清本機', () => {
     fs.writeFileSync(file, JSON.stringify({ cloudConfig: { url: ' https://dav.example.test/ ', username: ' u ', password: 'ENC' } }));
     expect(userCloudConnectionOrNull(file, (s) => `plain-${s}`)).toEqual({ url: 'https://dav.example.test/', username: 'u', password: 'plain-ENC' });
-    expect(userCloudConnectionOrNull(file, () => { throw new Error('bad'); })).toBeNull();
-    expect(userCloudConnectionOrNull(file, () => '')).toBeNull();
-    fs.writeFileSync(file, JSON.stringify({ cloudConfig: { url: '', username: 'u', password: 'p' } }));
+    fs.writeFileSync(file, JSON.stringify({ cloudConfig: { url: '', username: ' ', password: '' } }));
     expect(userCloudConnectionOrNull(file, (s) => s)).toBeNull();
-    fs.rmSync(file);
+    fs.writeFileSync(file, JSON.stringify({ cloudConfig: {} }));
     expect(userCloudConnectionOrNull(file, (s) => s)).toBeNull();
+    fs.writeFileSync(file, JSON.stringify({ lotteryPrizes: {} }));
+    expect(userCloudConnectionOrNull(file, (s) => s)).toBeNull();
+  });
+
+  it('userCloudConnectionOrNull：只填一部分、密碼解不開、解出空字串、資料檔讀不到或壞掉：一律拒絕（CLOUD_CONFIG_INVALID），不當成沒設定', () => {
+    const refused = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (error) {
+        expect(error).toBeInstanceOf(CleanupConfigError);
+        return (error as CleanupConfigError).code;
+      }
+      return 'no error';
+    };
+    const decrypt = (s: string) => s;
+    const write = (cloudConfig: unknown) => fs.writeFileSync(file, JSON.stringify({ cloudConfig }));
+    write({ url: 'https://x.test/', username: '', password: '' });
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    write({ url: '', username: 'u', password: '' });
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    write({ url: '', username: '', password: 'p' });
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    write({ url: 'https://x.test/', username: 'u', password: 'p' });
+    expect(refused(() => userCloudConnectionOrNull(file, () => { throw new Error('bad'); }))).toBe('CLOUD_CONFIG_INVALID');
+    expect(refused(() => userCloudConnectionOrNull(file, () => ''))).toBe('CLOUD_CONFIG_INVALID');
+    write({ url: 5, username: '', password: '' });
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    fs.writeFileSync(file, '{ broken');
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    fs.writeFileSync(file, '[1]');
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
+    fs.unlinkSync(file);
+    expect(refused(() => userCloudConnectionOrNull(file, decrypt))).toBe('CLOUD_CONFIG_INVALID');
   });
 });
 

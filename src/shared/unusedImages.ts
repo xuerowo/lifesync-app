@@ -66,6 +66,8 @@ export interface UnusedImagesPlan {
   cloudOnlyCount: number;
   /** 剛加入（10 分鐘內）所以先保留、沒列入的張數 */
   recentKeptCount: number;
+  /** 雲端上檔名特殊（例如有 %XX）、規則略過不處理的圖片檔數；沒查雲端時 0 */
+  cloudSkippedCount: number;
 }
 
 export type UnusedImagesPlanResult = { ok: true; plan: UnusedImagesPlan } | { ok: false; code: string; error: string };
@@ -92,7 +94,8 @@ export type UnusedImagesResult =
       deletedCloud: number;
       /** detail：技術細節（例如資源回收筒給的錯誤訊息），沒有時不寫 */
       skipped: { name: string; reason: string; detail?: string }[];
-      failed: { name: string; code: string; error: string }[];
+      /** localTrashed：雲端刪除失敗時，這張在這台電腦的那份已經先放進資源回收筒了 */
+      failed: { name: string; code: string; error: string; localTrashed?: boolean }[];
     }
   | { ok: false; code: string; error: string };
 

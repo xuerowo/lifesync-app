@@ -34,13 +34,28 @@ export function readDiskImageRefs(dataFile: string): string[] | null {
   }
 }
 
-/** 用戶的雲端設定；沒填齊（或應用程式密碼解不開）時 null＝這次只清這台電腦，其他錯誤照樣丟 */
+const isBlank = (v: unknown): boolean => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+
+/**
+ * 用戶的雲端設定。只有網址、帳號、應用程式密碼三個都真的是空白（或根本沒有 cloudConfig）才算「沒設定」，回 null＝這次只清這台電腦。
+ * 只填一部分、密碼這台電腦解不開、資料檔暫時讀不到或壞掉：都丟 CleanupConfigError（CLOUD_CONFIG_INVALID），
+ * 不產生計畫——這些情況雲端其實有設定，只清本機會讓雲端留著本機已刪的圖，狀態會亂。
+ * （readUserCloudConnection 本身不改，「清掉舊版雲端檔案」也在用它。）
+ */
 export function userCloudConnectionOrNull(dataFile: string, decrypt: (stored: string) => string): SyncDavConnection | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(dataFile, 'utf-8').replace(/^\u{FEFF}/u, ''));
+  } catch {
+    throw new CleanupConfigError(UNUSED_IMAGES_CODES.cloudConfigInvalid, 'The data file could not be read, so the cloud settings are unknown');
+  }
+  if (!isPlainObject(parsed)) throw new CleanupConfigError(UNUSED_IMAGES_CODES.cloudConfigInvalid, 'The data file is not in the expected format');
+  const cloud = isPlainObject(parsed.cloudConfig) ? parsed.cloudConfig : null;
+  if (!cloud || (isBlank(cloud.url) && isBlank(cloud.username) && isBlank(cloud.password))) return null;
   try {
     return readUserCloudConnection(dataFile, decrypt);
   } catch (error) {
-    if (error instanceof CleanupConfigError && error.code === 'CLOUD_CONFIG_MISSING') return null;
-    throw error;
+    throw new CleanupConfigError(UNUSED_IMAGES_CODES.cloudConfigInvalid, error instanceof Error ? error.message : String(error));
   }
 }
 

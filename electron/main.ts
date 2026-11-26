@@ -15,6 +15,7 @@ import { readDataFileSyncMeta, readUserCloudConnection, sandboxDialogAnswer, set
 import { createUnusedImages } from './unusedImagesMain.ts';
 import { moveToSandboxTrash, readDiskImageRefs, sandboxRecentMs, sandboxTrashDir, sandboxUnusedImagesDialogAnswer, setupUnusedImagesHandlers, userCloudConnectionOrNull } from './unusedImagesWiring.ts';
 import { createGalleryLock, GALLERY_BUSY_MESSAGE } from './galleryLock.ts';
+import type { GalleryLock } from './galleryLock.ts';
 import { createStorage } from './storage.ts';
 import { resolveImageReadPath, copyImageIntoGallery, copyImageIntoGalleryByContent, removeLeftoverGalleryTemps } from './galleryFiles.ts';
 import { restoreBackupGallery } from './backupGallery.ts';
@@ -305,7 +306,15 @@ app.on('window-all-closed', () => {
 // --- IPC Handlers (遷移自 server.ts) ---
 
 // 圖庫的共用鎖：上傳圖庫、下載圖庫、從資料夾加入圖片、清掉沒用到的圖片不能同時進行
-const galleryLock = createGalleryLock();
+const galleryLockCore = createGalleryLock();
+// 新同步打開時圖庫改由新同步管（自動同步），行為跟以前完全一樣：不拿鎖、不會被擋。只有新同步關著時才真的互相排隊
+// （NEW_SYNC_ENABLED 在下面才算出來，這裡每次呼叫時才看）
+const galleryLock: GalleryLock = {
+  tryAcquire: () => (NEW_SYNC_ENABLED ? () => {} : galleryLockCore.tryAcquire()),
+  get busy() {
+    return !NEW_SYNC_ENABLED && galleryLockCore.busy;
+  },
+};
 
 // 註冊雲端處理程序
 setupCloudHandlers(ipcMain, { GALLERY_DIR, galleryLock });
@@ -843,6 +852,9 @@ ipcMain.handle('export-full-backup', async (event, { targetDir, data }: ExportFu
 
 // 執行完整還原
 ipcMain.handle('import-full-backup', async (event, backupDir: string): Promise<ImportFullBackupResult> => {
+  // 會寫進 gallery\：和上傳圖庫、下載圖庫、加入圖片、清掉沒用到的圖片不能同時進行（新同步打開時不拿鎖，照舊）
+  const releaseGalleryLock = galleryLock.tryAcquire();
+  if (!releaseGalleryLock) return { success: false, error: GALLERY_BUSY_MESSAGE };
   abortLocalSync = false;
   setAbortFlag(false);
   try {
@@ -886,6 +898,8 @@ ipcMain.handle('import-full-backup', async (event, backupDir: string): Promise<I
     };
   } catch (error) {
     return { success: false, error: describeFileError(error, { action: 'restore-backup' }) };
+  } finally {
+    releaseGalleryLock();
   }
 });
 
@@ -919,6 +933,10 @@ ipcMain.handle('full-backup-read-data', async (_event, backupDir: unknown): Prom
 ipcMain.handle('full-backup-restore-gallery', async (event, backupDir: unknown): Promise<RestoreFullBackupGalleryResult> => {
   if (!NEW_SYNC_ENABLED) return FULL_BACKUP_FOLDER_DISABLED;
   if (typeof backupDir !== 'string' || backupDir === '') return { success: false, error: '沒有選備份資料夾' };
+  // 會寫進 gallery\。這個 IPC 只在新同步打開時能用，而新同步打開時 galleryLock 不拿鎖（照舊），所以實際上不會被擋；
+  // 仍然走同一把鎖，之後規則改了才不會漏
+  const releaseGalleryLock = galleryLock.tryAcquire();
+  if (!releaseGalleryLock) return { success: false, error: GALLERY_BUSY_MESSAGE };
   abortLocalSync = false;
   setAbortFlag(false);
   try {
@@ -947,5 +965,7 @@ ipcMain.handle('full-backup-restore-gallery', async (event, backupDir: unknown):
     };
   } catch (error) {
     return { success: false, error: describeFileError(error, { action: 'restore-backup' }) };
+  } finally {
+    releaseGalleryLock();
   }
 });

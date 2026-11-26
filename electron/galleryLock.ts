@@ -28,4 +28,4 @@ export function createGalleryLock(): GalleryLock {
 }
 
 /** 拿不到鎖時顯示的話 */
-export const GALLERY_BUSY_MESSAGE = '圖庫正在忙（清掉沒用到的圖片、上傳圖庫、下載圖庫或加入圖片進行中），請等它做完再試一次。';
+export const GALLERY_BUSY_MESSAGE = '圖庫正在忙（有別的圖庫動作進行中），請等它做完再試。';

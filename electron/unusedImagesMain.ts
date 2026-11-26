@@ -11,10 +11,11 @@
 // - 「有在用」＝畫面送來的引用 ∪ 磁碟上資料檔的引用，只看最後一段檔名、不分大小寫和 NFC/NFD。backups\ 不算有在用。
 // - 本機檔 10 分鐘內有新增或變動的先保留；本機只收一般檔案（不跟符號連結）。
 // - 失敗就不刪：資料讀不出來、讀檔狀態不是 ok、卡池和抽卡紀錄一張圖都沒用到但圖庫有 20 張以上，都不產生計畫。
-// - 雲端設定沒填齊：只清本機（計畫會寫明）；雲端連不上：整個不產生計畫，不會只清本機。
+// - 雲端設定三個欄位都空白才算沒設定：只清本機（計畫會寫明）；有填但用不了、或雲端連不上：整個不產生計畫，不會只清本機。
 // - 權杖只能用一次、10 分鐘內有效，綁定當時的雲端網址和帳號。execute 先拿共用鎖、問確認視窗，
-//   再重新列出重新算，只處理「權杖裡有、新的計畫也還有、大小沒變」的；一張一張先刪雲端、再把本機那張放進資源回收筒。
-//   雲端出錯整批停下；本機放不進資源回收筒就跳過那張。沒有「放不進就永久刪除」的後備做法。
+//   再重新列出重新算，只處理「權杖裡有、新的計畫也還有、大小沒變」的；一張一張先看一眼雲端那份、
+//   再把本機那張放進資源回收筒（救得回來的先做）、最後才刪雲端（救不回來的最後做）。
+//   本機放不進資源回收筒就這張兩邊都不動、跳過；雲端刪除出錯整批停下（那張的本機已在資源回收筒）。沒有「放不進就永久刪除」的後備做法。
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import type { WebDAVClient } from 'webdav';
@@ -118,6 +119,8 @@ interface Collected {
   /** 沒列入的名字和原因（used＝在用，recent＝剛加入） */
   kept: Map<string, 'used' | 'recent'>;
   cloudChecked: boolean;
+  /** 雲端上檔名特殊、不處理的 .e2ee 檔數 */
+  cloudSkipped: number;
 }
 
 interface IssuedToken {
@@ -215,15 +218,18 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
   }
 
   /** 雲端 /gallery/ 裡能刪的圖片檔（名字 → 大小）；資料夾、不能刪的寫法、清單沒給大小的都不收 */
-  async function listCloud(dav: CleanupDav): Promise<Map<string, number>> {
+  async function listCloud(dav: CleanupDav): Promise<{ files: Map<string, number>; skipped: number }> {
     const files = new Map<string, number>();
+    let skipped = 0;
     const entries = (await dav.list(LEGACY_GALLERY_DIR)) ?? [];
     for (const entry of entries) {
-      if (entry.isDir || typeof entry.size !== 'number') continue;
+      if (entry.isDir) continue;
       const name = cloudNameToGalleryName(entry.name);
-      if (name !== null) files.set(name, entry.size);
+      if (name !== null && typeof entry.size === 'number') files.set(name, entry.size);
+      // .e2ee 檔但名稱特殊（有 %XX 等）或清單沒給大小：不處理，只數一下讓畫面告訴用戶
+      else if (entry.name.endsWith('.e2ee')) skipped += 1;
     }
-    return files;
+    return { files, skipped };
   }
 
   /** 列出兩邊、算出沒用到的圖。refs 是畫面送來的；磁碟上資料檔的引用另外讀，兩者取聯集 */
@@ -238,9 +244,10 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
     const local = await listLocal();
     if (isFailure(local)) return local;
     let cloud = new Map<string, number>();
+    let cloudSkipped = 0;
     if (dav) {
       try {
-        cloud = await listCloud(dav);
+        ({ files: cloud, skipped: cloudSkipped } = await listCloud(dav));
       } catch (error) {
         return errorResult(error);
       }
@@ -264,7 +271,7 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
       }
       items.push({ name, localSize: l ? l.size : null, cloudSize: cloud.has(name) ? (cloud.get(name) as number) : null });
     }
-    return { items, kept, cloudChecked: dav !== null };
+    return { items, kept, cloudChecked: dav !== null, cloudSkipped };
   }
 
   /** 刪之前再看一次本機那張：還在、是一般檔案、大小一樣、不是剛變動過。可以刪回 null，不可以回原因 */
@@ -309,6 +316,7 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
         localOnlyCount: summary.localOnlyCount,
         cloudOnlyCount: summary.cloudOnlyCount,
         recentKeptCount: [...collected.kept.values()].filter((v) => v === 'recent').length,
+        cloudSkippedCount: collected.cloudSkipped,
       };
       return { ok: true, plan: result };
     } finally {
@@ -385,7 +393,7 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
           skipped.push({ name: item.name, reason: UNUSED_IMAGES_SKIP_REASONS.changedSincePlan });
           continue;
         }
-        // 先確認本機那張還是原樣（雲端刪了之後才發現不對的話，雲端就回不來了）
+        // 先確認本機那張還是原樣
         if (localPath) {
           const reason = await localRecheck(localPath, item.localSize as number);
           if (reason) {
@@ -393,40 +401,33 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
             continue;
           }
         }
-        // 先刪雲端：刪之前再查一次（是檔案、大小一樣）。出錯整批停下
-        if (item.cloudSize !== null && dav) {
-          const path = unusedImageCloudPath(item.name);
+        // 先看一眼雲端那份（只查不刪）：還在、是檔案、大小一樣。查不到或連不上就整批停下，這張的本機檔還沒動
+        const cloudPath = item.cloudSize !== null && dav ? unusedImageCloudPath(item.name) : null;
+        if (cloudPath && dav) {
           try {
-            const entry = await dav.stat(path);
-            if (entry === null) {
-              skipped.push({ name: item.name, reason: UNUSED_IMAGES_SKIP_REASONS.changedSincePlan });
+            const entry = await dav.stat(cloudPath);
+            const reason =
+              entry === null ? UNUSED_IMAGES_SKIP_REASONS.changedSincePlan
+              : entry.isDir ? UNUSED_IMAGES_SKIP_REASONS.notAFile
+              : entry.size !== item.cloudSize ? UNUSED_IMAGES_SKIP_REASONS.changedSincePlan
+              : null;
+            if (reason) {
+              skipped.push({ name: item.name, reason });
               continue;
             }
-            if (entry.isDir) {
-              skipped.push({ name: item.name, reason: UNUSED_IMAGES_SKIP_REASONS.notAFile });
-              continue;
-            }
-            if (entry.size !== item.cloudSize) {
-              skipped.push({ name: item.name, reason: UNUSED_IMAGES_SKIP_REASONS.changedSincePlan });
-              continue;
-            }
-            await dav.delete(path);
-            deletedCloud += 1;
           } catch (error) {
-            if (error instanceof CleanupDavError && error.info.code === 'NOT_FOUND') {
-              skipped.push({ name: item.name, reason: UNUSED_IMAGES_SKIP_REASONS.alreadyGone });
-              continue;
-            }
             const info = error instanceof CleanupDavError ? error.info : errorInfoOf(error);
             failed.push({ name: item.name, code: info.code, error: info.message });
             break;
           }
         }
-        // 再把本機那張放進資源回收筒；放不進去就跳過這張（絕不改成永久刪除）
+        // 先把本機那張放進資源回收筒（救得回來的動作先做）；放不進去就這張兩邊都不動、跳過（絕不改成永久刪除）
+        let trashed = false;
         if (localPath) {
           try {
             await deps.trashItem(localPath);
             deletedLocal += 1;
+            trashed = true;
           } catch (error) {
             skipped.push({
               name: item.name,
@@ -434,6 +435,20 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
               detail: error instanceof Error ? error.message : String(error),
             });
             continue;
+          }
+        }
+        // 最後才刪雲端（救不回來的動作最後做）。出錯整批停下；這張的本機檔已經在資源回收筒裡
+        if (cloudPath && dav) {
+          try {
+            await dav.delete(cloudPath);
+            deletedCloud += 1;
+          } catch (error) {
+            if (!(error instanceof CleanupDavError && error.info.code === 'NOT_FOUND')) {
+              const info = error instanceof CleanupDavError ? error.info : errorInfoOf(error);
+              failed.push({ name: item.name, code: info.code, error: info.message, ...(trashed ? { localTrashed: true } : {}) });
+              break;
+            }
+            // 刪的當下雲端已經沒有了：目的達成
           }
         }
         deleted.push(item.name);

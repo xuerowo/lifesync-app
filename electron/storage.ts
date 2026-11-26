@@ -295,6 +295,9 @@ export function createStorage({
     }
     committedGeneration = Math.max(committedGeneration, gen);
     committedSync = sync;
+    // 第一次使用的人存過檔之後，資料檔就是真的存在了：狀態從 'new' 改成 'ok'（canSave、快照、還原都把兩者同等看待；
+    // 只有「清掉沒用到的圖片」不信任 'new'，這樣新用戶存過檔就不用重開 App 才能清）
+    if (lastLoadStatus === 'new') lastLoadStatus = 'ok';
     return { success: true };
   };
 
@@ -342,6 +345,9 @@ export function createStorage({
     }
     committedGeneration = Math.max(committedGeneration, gen);
     committedSync = prepared.sync;
+    // 第一次使用的人存過檔之後，資料檔就是真的存在了：狀態從 'new' 改成 'ok'（canSave、快照、還原都把兩者同等看待；
+    // 只有「清掉沒用到的圖片」不信任 'new'，這樣新用戶存過檔就不用重開 App 才能清）
+    if (lastLoadStatus === 'new') lastLoadStatus = 'ok';
     return { success: true };
   };
 

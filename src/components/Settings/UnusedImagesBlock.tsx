@@ -13,7 +13,7 @@ import {
   UNUSED_CANCELLED_TEXT, UNUSED_CANCEL_BUTTON, UNUSED_CLOUD_NOT_CONFIGURED_TEXT, UNUSED_DELETE_BUTTON, UNUSED_EXECUTE_RUNNING,
   UNUSED_LIST_HIDE_BUTTON, UNUSED_LIST_SHOW_BUTTON, UNUSED_NOTHING_TEXT, UNUSED_NOT_AVAILABLE_TEXT, UNUSED_OPEN_BUTTON,
   UNUSED_PLAN_RUNNING, UNUSED_RECHECK_BUTTON,
-  unusedErrorText, unusedFailedLine, unusedListHeading, unusedRecentKeptText, unusedResultHeadline, unusedSkippedLine,
+  unusedCloudSkippedText, unusedErrorText, unusedFailedLine, unusedListHeading, unusedRecentKeptText, unusedResultHeadline, unusedSkippedLine,
   unusedSummaryText, unusedThumbHeading, unusedWhereLines,
 } from '../../domain/unusedImagesText.ts';
 import { UNUSED_IMAGES_THUMB_LIMIT } from '../../shared/unusedImages.ts';
@@ -99,7 +99,7 @@ const UnusedImagesBlock = ({ api, getRefs, disabled = false, renderThumb = defau
           tone: result.status === 'done' ? 'ok' : 'warning',
           lines: [
             unusedResultHeadline(result.status, { deleted: result.deleted.length, local: result.deletedLocal, cloud: result.deletedCloud }, result.failed.length > 0),
-            ...result.failed.map((f) => unusedFailedLine(f.name, f.code, f.error)),
+            ...result.failed.map((f) => unusedFailedLine(f.name, f.code, f.error, f.localTrashed === true)),
             ...result.skipped.map((s) => unusedSkippedLine(s.name, s.reason)),
           ],
         });
@@ -156,6 +156,7 @@ const UnusedImagesBlock = ({ api, getRefs, disabled = false, renderThumb = defau
             </>
           )}
           {plan.cloud !== 'checked' && <p className="p-3 rounded-2xl border bg-amber-50 border-amber-200 text-amber-800">{UNUSED_CLOUD_NOT_CONFIGURED_TEXT}</p>}
+          {plan.cloud === 'checked' && plan.cloudSkippedCount > 0 && <p className="text-[11px] md:text-xs text-sky-700">{unusedCloudSkippedText(plan.cloudSkippedCount)}</p>}
           {plan.recentKeptCount > 0 && <p className="text-[11px] md:text-xs text-sky-700">{unusedRecentKeptText(plan.recentKeptCount)}</p>}
 
           {thumbs.length > 0 && (

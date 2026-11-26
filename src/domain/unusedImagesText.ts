@@ -53,6 +53,8 @@ export const unusedRecentKeptText = (count: number): string => `另有 ${count} 
 export const unusedThumbHeading = (shown: number): string =>
   shown >= UNUSED_IMAGES_THUMB_LIMIT ? `預覽（前 ${UNUSED_IMAGES_THUMB_LIMIT} 張）：` : '預覽：';
 
+export const unusedCloudSkippedText = (count: number): string => `雲端上有 ${count} 個檔名特殊的圖片沒有檢查，不會刪。`;
+
 export const unusedListHeading = (count: number): string => `完整檔名清單（${count} 張）：`;
 
 // ── 結果 ──────────────────────────────────────────────────────────────────────
@@ -63,12 +65,13 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   [UNUSED_IMAGES_SKIP_REASONS.recentlyChanged]: `剛剛才有變動（${RECENT_MINUTES} 分鐘內），這次不刪`,
   [UNUSED_IMAGES_SKIP_REASONS.changedSincePlan]: '檢查之後檔案變了（大小不一樣），這次不刪',
   [UNUSED_IMAGES_SKIP_REASONS.notAFile]: '它不是一般的圖片檔，不刪',
-  [UNUSED_IMAGES_SKIP_REASONS.trashFailed]: '這台電腦的這張沒辦法放進資源回收筒，所以留著（為了安全，不會改成直接永久刪除；雲端的那份如果有，已經刪了）',
+  [UNUSED_IMAGES_SKIP_REASONS.trashFailed]: '這台電腦的這張沒辦法放進資源回收筒，所以這張兩邊（這台電腦和雲端）都先留著（為了安全，不會改成直接永久刪除）',
 };
 
 export const unusedSkipReasonText = (reason: string): string => SKIP_REASON_TEXT[reason] ?? `這次不刪（${reason}）`;
 export const unusedSkippedLine = (name: string, reason: string): string => `${name}：${unusedSkipReasonText(reason)}`;
-export const unusedFailedLine = (name: string, code: string, error: string): string => `${name}：雲端刪除失敗（${code}：${error}）`;
+export const unusedFailedLine = (name: string, code: string, error: string, localTrashed = false): string =>
+  `${name}：雲端刪除失敗（${code}：${error}）${localTrashed ? '。這台電腦的這張已經先放進資源回收筒了，雲端的那份還在' : ''}`;
 
 /** 結果的第一行 */
 export function unusedResultHeadline(status: 'done' | 'partial', result: { deleted: number; local: number; cloud: number }, stoppedOnFailure: boolean): string {
@@ -88,7 +91,7 @@ export function unusedResultHeadline(status: 'done' | 'partial', result: { delet
 const ERROR_CODE_HINTS: Record<string, string> = {
   NEW_SYNC_ENABLED: '自動同步已經打開，這個功能只給舊的雲端圖庫備份用。',
   INVALID_ARGUMENT: '畫面送給主程式的資料格式不對。',
-  BUSY: '圖庫正在忙（清理、上傳圖庫、下載圖庫或加入圖片進行中），請等它做完再試。',
+  BUSY: '圖庫正在忙（有別的圖庫動作進行中），請等它做完再試。',
   TOKEN_INVALID: '這份清理計畫已經用過、不存在，或雲端設定改過了。',
   TOKEN_EXPIRED: '這份清理計畫已經過期（超過 10 分鐘）。',
   DATA_UNREADABLE: '讀不到 LifeSync 的資料檔，沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
@@ -96,7 +99,7 @@ const ERROR_CODE_HINTS: Record<string, string> = {
   DATA_NEW: '這台電腦的資料還是空的（第一次使用），沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
   NO_REFERENCES: '卡池和抽卡紀錄裡一張圖片都沒有，但圖庫裡有很多張。這看起來像是資料沒讀對，為了不把全部圖片都當成沒用到，這次不清。',
   GALLERY_UNREADABLE: '讀不到這台電腦的圖庫資料夾。',
-  CLOUD_CONFIG_INVALID: '雲端設定讀不出來。',
+  CLOUD_CONFIG_INVALID: '雲端設定沒有填完整，或這台電腦解不開存好的雲端密碼。請到上面的雲端設定確認、按一次「測試連線」，再來清。',
   AUTH_FAILED: '雲端不讓這個帳號登入：請確認「雲端設定」的使用者名稱和應用程式密碼。',
   NETWORK: '連不上雲端，請確認網路。',
   TIMEOUT: '雲端太久沒有回應，可能是網路不穩。',

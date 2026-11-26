@@ -61,6 +61,7 @@ const readyPlan = (patch: Partial<UnusedImagesPlan> = {}): UnusedImagesPlan => (
   localOnlyCount: 1,
   cloudOnlyCount: 1,
   recentKeptCount: 0,
+  cloudSkippedCount: 0,
   ...patch,
 });
 
@@ -169,6 +170,37 @@ describe('UnusedImagesBlock', () => {
     expect(m.html()).toContain(UNUSED_CLOUD_NOT_CONFIGURED_TEXT);
     expect(m.html()).toContain('這台電腦有：2 張');
     expect(m.html()).not.toContain('只在雲端');
+  });
+
+  it('雲端上有檔名特殊、沒檢查的圖片：多一行說明；0 個或沒查雲端時不顯示', async () => {
+    const f = fakeApi();
+    f.plan = { ok: true, plan: readyPlan({ cloudSkippedCount: 2 }) };
+    const m = mountBlock(f);
+    await press(button(m.container, '清掉沒用到的圖片…'));
+    expect(m.html()).toContain('雲端上有 2 個檔名特殊的圖片沒有檢查，不會刪。');
+    f.plan = { ok: true, plan: readyPlan({ cloudSkippedCount: 0 }) };
+    await press(button(m.container, '重新檢查'));
+    expect(m.html()).not.toContain('檔名特殊');
+    f.plan = { ok: true, plan: readyPlan({ cloudSkippedCount: 3, cloud: 'notConfigured' }) };
+    await press(button(m.container, '重新檢查'));
+    expect(m.html()).not.toContain('檔名特殊');
+  });
+
+  it('雲端刪除失敗、但這台電腦的那張已經先進資源回收筒：結果裡講清楚', async () => {
+    const f = fakeApi();
+    f.execute = {
+      ok: true,
+      status: 'partial',
+      deleted: [],
+      deletedLocal: 1,
+      deletedCloud: 0,
+      skipped: [],
+      failed: [{ name: 'a-both.png', code: 'SERVER_ERROR', error: 'HTTP 500', localTrashed: true }],
+    };
+    const m = mountBlock(f);
+    await press(button(m.container, '清掉沒用到的圖片…'));
+    await press(button(m.container, '刪除這些圖片'));
+    expect(m.html()).toContain('a-both.png：雲端刪除失敗（SERVER_ERROR：HTTP 500）。這台電腦的這張已經先放進資源回收筒了，雲端的那份還在');
   });
 
   it('有剛加入的圖：說明先不列入', async () => {
@@ -301,6 +333,8 @@ describe('unusedImagesText', () => {
       expect(unusedErrorText(code, 'x')).not.toContain('請確認網路和雲端設定');
     }
     expect(unusedErrorText('WEIRD', 'x')).toContain('請確認網路和雲端設定');
+    expect(unusedErrorText('CLOUD_CONFIG_INVALID', 'x')).toContain('雲端設定沒有填完整，或這台電腦解不開存好的雲端密碼。請到上面的雲端設定確認、按一次「測試連線」，再來清。');
+    expect(unusedErrorText('BUSY', 'x')).toContain('圖庫正在忙（有別的圖庫動作進行中），請等它做完再試。');
   });
 
   it('確認視窗全文', () => {
