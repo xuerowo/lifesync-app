@@ -306,7 +306,7 @@ export function pickLeftovers(list: readonly ProcInfo[], fragment: string): Proc
   return list.filter((p) => p.name.toLowerCase() === 'electron.exe' && p.commandLine.toLowerCase().includes(needle));
 }
 
-function listElectronProcesses(): ProcInfo[] {
+export function listElectronProcesses(): ProcInfo[] {
   if (process.platform !== 'win32') return [];
   const res = spawnSync(
     'powershell.exe',
@@ -320,7 +320,7 @@ function listElectronProcesses(): ProcInfo[] {
   }
 }
 
-function killPid(pid: number) {
+export function killPid(pid: number) {
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
   else {
     try {
