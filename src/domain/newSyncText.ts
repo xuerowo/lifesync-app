@@ -654,48 +654,6 @@ export function probeFailureText(code: string, message: string): string {
 
 // 啟用的步驟（§2「Desktop ON」：① 檢查雲端 ② 第一次同步 ③ 檢查圖庫 ④ 複製舊圖庫 ⑤ 建立存檔點 ⑥ 完成）
 
-/** 每一步的名稱和做什麼（啟用進度清單用；completed 是 ⑥） */
-export const ACTIVATION_STEP_TEXT: Record<ActivationStep, { title: string; hint: string }> = {
-  probe: {
-    title: '檢查雲端',
-    hint: '在雲端的 LifeSync 資料夾放一個小的測試檔，試試看新同步要用的動作都能用，試完就刪掉。沒通過的話不會上傳任何資料。',
-  },
-  firstSync: {
-    title: '第一次同步（轉換、上傳）',
-    hint: '把這台的資料轉成新同步的格式，加密後放上雲端。雲端上已經有新同步的資料時，會改用雲端上的（換之前先備份一份）。',
-  },
-  galleryProbe: {
-    title: '檢查圖庫',
-    hint: '在雲端放兩個小的測試檔，試試看雲端會不會把已經有的圖片蓋掉、會不會告訴我們檔案大小，試完就刪掉。',
-  },
-  galleryCopy: {
-    title: '複製舊圖庫',
-    hint: '把以前「上傳圖庫」放在雲端的圖片複製一份到新同步的圖庫，手機才看得到。原本的那份不會動。可以中途取消，之後再按會接著做。',
-  },
-  savepoint: {
-    title: '建立存檔點「啟用新同步」',
-    hint: '存一份現在的資料，之後想回到剛啟用時的樣子可以讀回它。',
-  },
-  completed: {
-    title: '現在可以在手機安裝正式版',
-    hint: '電腦這邊都準備好了。照「正式啟用指南」在手機安裝 LifeSync，填一樣的雲端網址和使用者名稱、另一組應用程式密碼，以及一樣的主密碼。',
-  },
-};
-
-/** 一步的狀態（清單上每一步後面那一小段） */
-export function activationStepStateText(state: 'done' | 'current' | 'pending' | 'failed'): string {
-  switch (state) {
-    case 'done':
-      return '完成';
-    case 'current':
-      return '正在做';
-    case 'failed':
-      return '沒有成功';
-    default:
-      return '還沒做';
-  }
-}
-
 /** 還不能做這步的原因 */
 export const ACTIVATION_NOT_READY_TEXT: Record<NotReadyReason, string> = {
   firstSyncPending: '要先第一次同步成功，才能做這一步。',

@@ -6,7 +6,7 @@
 //   測試版有「測試版：連到電腦上的模擬雲端」標籤；雲端設定（PhoneCloudSettings）放在存檔點上面。
 // - 'desktopUser'：安裝版的電腦用自己的雲端設定開著新同步（第 6 階段 §2「Desktop ON」、S5、WP7）。標題「雲端同步」、沒有標籤、
 //   外框和圖示顏色同設定頁其他卡片（沒有「測試中」的紫色虛線框，F10 ③）；
-//   多了啟用進度（NewSyncActivationProgress）和最下面的「進階」：「清掉舊版雲端檔案…」的位置（WP8 放卡片）和「關閉新同步…」。
+//   多了啟用進度（NewSyncActivationProgress：進行中、出錯、要決定時才有東西）和最下面的「進階」：「清掉舊版雲端檔案…」的位置（WP8 放卡片）和「關閉新同步…」。
 //   沙盒、手機的畫面不受影響（tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 的快照）。
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -328,7 +328,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
         </p>
       )}
 
-      {/* 啟用的步驟（desktopUser）：做完後收起來 */}
+      {/* 啟用的步驟（desktopUser）：自己做；只有進行中、出錯、要決定時才顯示，做完什麼都不顯示 */}
       {user && <NewSyncActivationProgress sync={sync} status={status} />}
 
       {/* 提醒 */}

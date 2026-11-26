@@ -63,7 +63,7 @@ export function cleanupBlockerText(blocker: LegacyCleanupBlocker | string, earli
         ? '找不到這台啟用新同步的時間，所以還不能清。'
         : `啟用新同步還不到 7 天。先用一陣子、確定新同步沒問題，${cleanupTimeText(earliestAt)} 之後才能清。`;
     case 'galleryCopyIncomplete':
-      return '舊圖庫還沒全部複製到新同步的圖庫。請先到上面「啟用的步驟」把「複製舊圖庫」做完（要全部成功），再按「重新檢查」。';
+      return '舊圖庫還沒全部複製到新同步的圖庫。請先回到上面的「雲端同步」，照那裡的提示把舊圖庫複製完（要全部成功），再按「重新檢查」。';
     case 'deviceFileMissing':
       return '雲端上找不到這台電腦的同步資料，或它屬於另一組資料。請先按上面的「立即同步」，成功之後再按「重新檢查」。';
     case 'noSavepoint':

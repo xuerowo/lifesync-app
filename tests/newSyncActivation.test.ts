@@ -10,7 +10,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockRequestEntry, MockWebDavOptions, MockWebDavServer } from '../scripts/mock-webdav.ts';
 import {
-  ACTIVATION_STEP_TEXT,
   CLOUD_EMPTY_TEXT,
   DESKTOP_USER_PANEL_TITLE,
   DESKTOP_USER_WRONG_PASSWORD_TEXT,
@@ -30,7 +29,7 @@ import {
   restoredText,
   withWholeRestoreSyncNote,
 } from '../src/domain/newSyncText.ts';
-import { activationResetText, galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
+import { galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
 import { createDesktopSync, detectDesktopSync, pickConfigSource } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps } from '../src/platform/desktopSync.ts';
 import type { GalleryProbeResult, LegacyCopyResult } from '../src/platform/legacyGalleryCopy.ts';
@@ -340,7 +339,6 @@ describe("configSource 'user'：雲端設定來自畫面資料", () => {
     // 圖庫檢查、複製舊圖庫、存檔點要對這個雲端重做
     expect(nextActivationStep(store.current)).toBe('galleryProbe');
     expect(dev.sync.getStatus().activation).toEqual(store.current);
-    expect(activationResetText(store.current.reset!)).toContain('之前是 https://old.example.test/dav');
   }, T);
 
   it('舊版的啟用紀錄沒有記雲端：再檢查一次，通過時記上這個雲端，之前的步驟照樣留著', async () => {
@@ -674,14 +672,6 @@ describe('nextActivationStep', () => {
   ];
   it.each(cases)('%s → %s', (_name, record, expected) => {
     expect(nextActivationStep(record)).toBe(expected);
-  });
-  it('每一步都有標題和說明', () => {
-    for (const step of ['probe', 'firstSync', 'galleryProbe', 'galleryCopy', 'savepoint', 'completed'] as ActivationStep[]) {
-      expect(ACTIVATION_STEP_TEXT[step].title.length).toBeGreaterThan(0);
-      expect(ACTIVATION_STEP_TEXT[step].hint.length).toBeGreaterThan(0);
-    }
-    expect(ACTIVATION_STEP_TEXT.savepoint.title).toBe('建立存檔點「啟用新同步」');
-    expect(ACTIVATION_STEP_TEXT.completed.title).toBe('現在可以在手機安裝正式版');
   });
 });
 

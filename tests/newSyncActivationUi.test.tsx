@@ -1,7 +1,9 @@
 // 第 6 階段 WP7：電腦版設定頁的「啟用自動同步」（新同步關著時）畫面（第 6 階段計畫 §2、S4、S5、F6、F7）。
-// - 新同步關著：「雲端加密備份」卡片裡「和手機自動同步」小區塊的檢查清單（NewSyncActivationCard）：一項過了才開下一項；主密碼不對、轉址擋下；
-//   雲端上已經有自動同步的資料時再問一次；啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停
-// - 用自己的雲端設定開著：啟用進度（NewSyncActivationProgress）每一步的樣子、複製舊圖庫的取消和再試一次、略過複製；
+// - 新同步關著：「雲端加密備份」卡片裡「和手機自動同步」小區塊（NewSyncActivationCard）只有一顆「啟用自動同步」按鈕，
+//   檢查（連線、主密碼、雲端）自動一項一項做；主密碼不對、轉址擋下；雲端上已經有自動同步的資料時再問一次（預設取消）；
+//   啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停；設定改過要重做
+// - 用自己的雲端設定開著：啟用的步驟（NewSyncActivationProgress）自己做，畫面上只在進行中、出錯、要用戶決定時才有東西
+//   （複製舊圖庫的取消和再試一次、略過複製、分開保留）；做完什麼都不顯示；
 //   「關閉新同步…」的確認；「雲端設定」的主密碼唯讀規則
 // - 網址或帳號改了要重新檢查雲端（cloudTargetChanged；控制器那邊的測試在 tests/newSyncActivation.test.ts）
 // 主程序、控制器都是假的；內容都是編的測試資料。
@@ -31,27 +33,37 @@ import SettingsView from '../src/components/Settings/SettingsView.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import {
+  ACTIVATION_GALLERY_COPY_STARTING,
+  ACTIVATION_KEEP_SEPARATELY_BUTTON,
+  ACTIVATION_KEEP_SEPARATELY_HINT,
+  ACTIVATION_PROBE_BLOCKED,
+  ACTIVATION_SKIP_COPY_BUTTON,
+  ACTIVATION_SKIP_COPY_HINT,
+  ACTIVATION_WORKING_STUCK_TEXT,
+  ACTIVATION_WORKING_TEXT,
   CLOUD_HAS_DATA_TEXT,
   CLOUD_OTHER_DATA_SET_TEXT,
   CONFIRM_CLOSE_NEW_SYNC,
   CONFIRM_ENABLE_OTHER_DATA_SET,
+  CONFIRM_ENABLE_PLAIN,
   CONFIRM_ENABLE_USE_CLOUD,
+  ENABLE_BUTTON,
+  ENABLE_CARD_INTRO,
+  ENABLE_CONFIG_CHANGED_TEXT,
+  ENABLE_CONNECTION_RUNNING,
   ENABLE_FLUSH_FAILED_TEXT,
-  ENABLE_MASTER_NO_BACKUP,
-  ENABLE_MASTER_OK,
+  ENABLE_MASTER_RUNNING,
   ENABLE_MASTER_WRONG,
   ENABLE_NOT_AVAILABLE_TEXT,
+  ENABLE_PREFLIGHT_RUNNING,
   ENABLE_RELAUNCHING_TEXT,
+  ENABLE_RUNNING_FLUSH,
+  ENABLE_RUNNING_SET,
+  ENABLE_RUNNING_SNAPSHOT,
   ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
-  ENABLE_STEP_TEXT,
   MASTER_LOCKED_NOTE,
-  ACTIVATION_KEEP_SEPARATELY_BUTTON,
-  ACTIVATION_KEEP_SEPARATELY_HINT,
-  activationResetText,
-  enableStepStateText,
   preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
-import { ACTIVATION_STEP_TEXT } from '../src/domain/newSyncText.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';
 import { PROBE_RESET_DETAIL, cloudTargetChanged, nextActivationStep } from '../src/platform/newSyncActivation.ts';
 import type { LegacyCopyResult, LegacyCopyProgress } from '../src/platform/legacyGalleryCopy.ts';
@@ -92,12 +104,6 @@ const button = (root: FakeElement, label: string) => {
 };
 const hasButton = (root: FakeElement, label: string) => Boolean(findElement(root, (el) => el.localName === 'button' && el.textContent.trim() === label));
 const isDisabled = (el: FakeElement) => Boolean(reactProps(el).disabled);
-const stepItem = (root: FakeElement, step: string) => {
-  const found = findElement(root, (el) => el.localName === 'li' && el.getAttribute('data-step') === step);
-  if (!found) throw new Error(`找不到第 ${step} 項`);
-  return found;
-};
-
 // ── 新同步關著：「和手機自動同步」小區塊 ─────────────────────────────────────────
 
 const filledData = (patch: Partial<LifeSyncData['cloudConfig']> = {}): LifeSyncData => {
@@ -112,23 +118,29 @@ const DEVICE_FILE = { name: '0123456789ab.lsync', data: new Uint8Array([1, 2, 3,
 interface FakeEnable {
   api: EnableApi;
   calls: string[];
+  /** 下一次測試連線的結果 */
+  connection: { success: true } | { success: false; error: string };
   /** 下一次 preflight 的結果 */
   preflight: NewSyncPreflightResult;
   download: { success: true; data: Uint8Array } | { success: false; error: string };
   snapshotOk: boolean;
   flushOk: boolean;
   setResult: NewSyncSettingSetResult;
+  /** 測試連線要等這個（讓測試在「正在檢查雲端連線」時看畫面） */
+  gate: Promise<void> | null;
   flush: () => Promise<boolean>;
 }
 
 function fakeEnable(): FakeEnable {
   const f: FakeEnable = {
     calls: [],
+    connection: { success: true },
     preflight: { ok: true, lifeSyncExists: false, hasDeviceFiles: false, localHasSync: false },
     download: { success: true, data: new Uint8Array([1, 2, 3]) },
     snapshotOk: true,
     flushOk: true,
     setResult: { ok: true, relaunching: true },
+    gate: null,
     api: {},
     flush: async () => {
       f.calls.push('flush');
@@ -138,7 +150,8 @@ function fakeEnable(): FakeEnable {
   f.api = {
     cloudTestConnection: async () => {
       f.calls.push('test');
-      return { success: true };
+      if (f.gate) await f.gate;
+      return f.connection;
     },
     cloudDownload: async (payload) => {
       f.calls.push(`download:${payload.fileName}`);
@@ -166,27 +179,25 @@ function mountCard(
     data = filledData(),
     decrypt = async () => '{}',
     decodeDeviceFile = async () => ({}),
-    confirmAction = () => true,
+    confirmAction = (message: string) => (f.calls.push('confirm'), message.length > 0),
     masterEditing = false,
+    busy = false,
   }: {
     data?: LifeSyncData;
     decrypt?: (d: Uint8Array, p: string) => Promise<string>;
     decodeDeviceFile?: (d: Uint8Array, p: string) => Promise<unknown>;
     confirmAction?: (m: string) => boolean;
     masterEditing?: boolean;
+    busy?: boolean;
   } = {},
 ): Mounted & { data: LifeSyncData; rerender: (d: LifeSyncData) => void } {
   const element = (d: LifeSyncData) => (
     <NewSyncActivationCard
       data={d}
       masterEditing={masterEditing}
-      busy={false}
+      busy={busy}
       api={f.api}
       flushPendingSave={f.flush}
-      onCloudUpload={async () => {
-        f.calls.push('upload');
-        return true;
-      }}
       decrypt={decrypt}
       decodeDeviceFile={decodeDeviceFile}
       confirmAction={confirmAction}
@@ -196,123 +207,189 @@ function mountCard(
   return { ...m, data, rerender: (d) => m.render(element(d)) };
 }
 
-/** 走到某一項之前的所有檢查 */
-async function passUntil(m: Mounted, last: '①' | '②' | '③') {
-  click(button(m.container, '啟用自動同步…'));
-  await press(button(stepItem(m.container, '①'), '測試連線'));
-  if (last === '①') return;
-  await press(button(stepItem(m.container, '②'), '檢查主密碼'));
-  if (last === '②') return;
-  await press(button(stepItem(m.container, '③'), '檢查雲端'));
-}
+/** 按那顆「啟用自動同步」，等檢查和啟用都做完 */
+const enable = (m: Mounted) => press(button(m.container, ENABLE_BUTTON));
 
-const stateOf = (m: Mounted, step: string) => {
-  const li = stepItem(m.container, step);
-  return findElement(li, (el) => el.localName === 'span' && el.getAttribute('class')?.includes('text-sky-600') === true)?.textContent;
-};
+/** 檢查（連線、主密碼、雲端）和啟用依序做的呼叫紀錄 */
+const CHECKS = ['test', 'download:lifesync_backup_e2ee.dat', 'preflight'];
+const ENABLE_CALLS = ['snapshot:before-enable-new-sync', 'flush', 'set:true'];
 
-describe('新同步關著：「和手機自動同步」小區塊的檢查清單', () => {
-  it('收著時只有標題、說明和「啟用自動同步…」；打開後一項過了才開下一項（①→②→③→④⑤）', async () => {
+describe('新同步關著：「和手機自動同步」小區塊（一顆按鈕，檢查自動做）', () => {
+  it('平時只有標題、說明和一顆「啟用自動同步」；沒有步驟清單、沒有「…」、沒有別的按鈕', () => {
     const f = fakeEnable();
     const m = mountCard(f);
     expect(m.html()).toContain('和手機自動同步');
+    expect(textOf(m.container)).toContain(ENABLE_CARD_INTRO);
+    expect(ENABLE_CARD_INTRO).not.toContain('檢查清單');
+    expect(ENABLE_CARD_INTRO).not.toContain('要先做幾項檢查');
+    expect(findElement(m.container, (el) => el.localName === 'li')).toBeNull();
     expect(m.html()).not.toContain('data-step');
-    click(button(m.container, '啟用自動同步…'));
-    expect(stateOf(m, '①')).toBe(enableStepStateText('todo'));
-    // 每一步只有標題、狀態、按鈕和結果訊息；沒有安裝檔那一步、也沒有每一步底下的說明
-    expect(textOf(stepItem(m.container, '①'))).toContain(ENABLE_STEP_TEXT.connection.title);
-    expect(findElement(m.container, (el) => el.localName === 'li' && el.textContent.includes('安裝檔'))).toBeNull();
-    expect(findElement(stepItem(m.container, '①'), (el) => el.localName === 'p')).toBeNull();
-    for (const s of ['②', '③', '④', '⑤']) expect(stateOf(m, s)).toBe(enableStepStateText('locked'));
-    // 鎖著的項目沒有按鈕
-    expect(hasButton(stepItem(m.container, '②'), '檢查主密碼')).toBe(false);
-
-    await press(button(stepItem(m.container, '①'), '測試連線'));
-    expect(stateOf(m, '①')).toBe(enableStepStateText('done'));
-    expect(stateOf(m, '②')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '③')).toBe(enableStepStateText('locked'));
-
-    await press(button(stepItem(m.container, '②'), '檢查主密碼'));
-    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_OK);
-    expect(stateOf(m, '③')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
-
-    await press(button(stepItem(m.container, '③'), '檢查雲端'));
-    expect(stateOf(m, '③')).toBe(enableStepStateText('done'));
-    expect(textOf(stepItem(m.container, '③'))).toContain('雲端上還沒有自動同步的資料');
-    expect(stateOf(m, '④')).toBe(enableStepStateText('optional'));
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
-    expect(f.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat', 'preflight']);
-    // 只讀：還沒拍快照、還沒改開關
-    expect(f.calls.some((c) => c.startsWith('snapshot') || c.startsWith('set'))).toBe(false);
+    const buttons: string[] = [];
+    findElement(m.container, (el) => (el.localName === 'button' && buttons.push(el.textContent.trim()), false));
+    expect(buttons).toEqual(['啟用自動同步']);
+    expect(f.calls).toEqual([]);
     m.unmount();
   });
 
-  it('雲端設定沒填完、主密碼還在修改：「測試連線」按不下去', async () => {
+  it('按下去：連線 → 主密碼 → 雲端 → 確認 → 快照 → 存好 → 寫開關，一次做完；成功時說 App 正在重新開啟', async () => {
+    const f = fakeEnable();
+    const asked: string[] = [];
+    const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), f.calls.push('confirm'), true) });
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm', ...ENABLE_CALLS]);
+    // 雲端上還沒有資料：問一次簡單的確認（預設按取消）
+    expect(asked).toEqual([CONFIRM_ENABLE_PLAIN]);
+    expect(CONFIRM_ENABLE_PLAIN).toBe('確定要啟用自動同步嗎？App 會先備份目前的資料，再重新開一次。');
+    expect(textOf(m.container)).toContain(ENABLE_RELAUNCHING_TEXT);
+    m.unmount();
+  });
+
+  it('進行中：只顯示一行現在在做什麼，按鈕停用，重複按也只做一次', async () => {
+    const f = fakeEnable();
+    let open!: () => void;
+    f.gate = new Promise<void>((resolve) => (open = resolve));
+    const m = mountCard(f);
+    await act(async () => {
+      (reactProps(button(m.container, ENABLE_BUTTON)).onClick as () => void)();
+    });
+    expect(textOf(m.container)).toContain('正在檢查雲端連線……');
+    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(true);
+    await act(async () => {
+      (reactProps(button(m.container, ENABLE_BUTTON)).onClick as () => void)();
+    });
+    expect(f.calls).toEqual(['test']);
+    open();
+    await settle();
+    expect(f.calls.filter((c) => c === 'test')).toHaveLength(1);
+    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(false);
+    m.unmount();
+  });
+
+  it('進行中每一行字：正在檢查雲端連線、檢查主密碼、檢查雲端上的資料、備份目前的資料', () => {
+    expect(ENABLE_CONNECTION_RUNNING).toBe('正在檢查雲端連線……');
+    expect(ENABLE_MASTER_RUNNING).toBe('正在檢查主密碼……');
+    expect(ENABLE_PREFLIGHT_RUNNING).toBe('正在檢查雲端上的資料……');
+    expect(ENABLE_RUNNING_SNAPSHOT).toBe('正在備份目前的資料……');
+    expect(ENABLE_RUNNING_FLUSH).toBe('正在存檔……');
+    expect(ENABLE_RUNNING_SET).toBe('正在打開自動同步……');
+  });
+
+  it('其他雲端或備份動作正在做（busy）：按鈕停用', () => {
+    const f = fakeEnable();
+    const m = mountCard(f, { busy: true });
+    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(true);
+    m.unmount();
+  });
+
+  it('雲端設定沒填完、主密碼還在修改：顯示提示，不往下做（沒有任何雲端動作）', async () => {
     const f = fakeEnable();
     const m = mountCard(f, { data: filledData({ password: '', masterPassword: '' }) });
-    click(button(m.container, '啟用自動同步…'));
-    expect(textOf(stepItem(m.container, '①'))).toContain('還沒填：「應用程式密碼」、「資料加密主密碼」');
-    expect(isDisabled(button(stepItem(m.container, '①'), '測試連線'))).toBe(true);
+    await enable(m);
+    expect(textOf(m.container)).toContain('還沒填：「應用程式密碼」、「資料加密主密碼」');
+    expect(textOf(m.container)).toContain('填好之後再按「啟用自動同步」');
+    expect(f.calls).toEqual([]);
     m.unmount();
 
     const editing = mountCard(f, { masterEditing: true });
-    click(button(editing.container, '啟用自動同步…'));
-    expect(textOf(stepItem(editing.container, '①'))).toContain('主密碼還在修改中');
-    expect(isDisabled(button(stepItem(editing.container, '①'), '測試連線'))).toBe(true);
+    await enable(editing);
+    expect(textOf(editing.container)).toContain('主密碼還在修改中');
+    expect(f.calls).toEqual([]);
     editing.unmount();
   });
 
-  it('主密碼解不開雲端備份：擋下，③ 不會打開', async () => {
+  it('瀏覽器模式（沒有主程序功能）：按了說只有電腦版才能啟用', async () => {
+    const m = mountFake(
+      <NewSyncActivationCard data={filledData()} masterEditing={false} busy={false} api={undefined} flushPendingSave={async () => true} />,
+    );
+    await enable(m);
+    expect(textOf(m.container)).toContain(ENABLE_NOT_AVAILABLE_TEXT);
+    m.unmount();
+  });
+
+  it('連線失敗：停下，顯示原因；不檢查主密碼、不拍快照、不寫開關；改好之後再按會從頭做', async () => {
+    const f = fakeEnable();
+    f.connection = { success: false, error: '連不上伺服器，請檢查網址和網路。' };
+    const m = mountCard(f);
+    await enable(m);
+    expect(f.calls).toEqual(['test']);
+    expect(textOf(m.container)).toContain('連線失敗：連不上伺服器');
+    f.connection = { success: true };
+    f.calls.length = 0;
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm', ...ENABLE_CALLS]);
+    expect(textOf(m.container)).not.toContain('連線失敗');
+    m.unmount();
+  });
+
+  it('主密碼解不開雲端備份：擋下，不檢查雲端、不問確認、不拍快照', async () => {
     const f = fakeEnable();
     const m = mountCard(f, {
       decrypt: async () => {
         throw Object.assign(new Error('bad'), { code: 'DECRYPT_FAILED' });
       },
     });
-    await passUntil(m, '②');
-    expect(stateOf(m, '②')).toBe(enableStepStateText('failed'));
-    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_WRONG);
+    await enable(m);
+    expect(f.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat']);
+    expect(textOf(m.container)).toContain(ENABLE_MASTER_WRONG);
     expect(ENABLE_MASTER_WRONG).toContain('主密碼和雲端備份用的不一樣');
-    expect(stateOf(m, '③')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
+    expect(ENABLE_MASTER_WRONG).toContain('再按一次「啟用自動同步」');
     m.unmount();
   });
 
-  it('雲端上還沒有雲端備份：說明一下，可以往下做；下載失敗（其他原因）擋下', async () => {
+  it('雲端上還沒有雲端備份：直接當作通過，往下做；下載失敗（其他原因）擋下', async () => {
     const f = fakeEnable();
     f.download = { success: false, error: `${CLOUD_DOWNLOAD_NOT_FOUND_REASON}\n（技術細節：404 Not Found）` };
     const m = mountCard(f);
-    await passUntil(m, '②');
-    expect(textOf(stepItem(m.container, '②'))).toContain(ENABLE_MASTER_NO_BACKUP);
-    expect(stateOf(m, '③')).toBe(enableStepStateText('todo'));
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm', ...ENABLE_CALLS]);
     m.unmount();
 
     const g = fakeEnable();
     g.download = { success: false, error: '連不上伺服器，請檢查網址和網路。' };
     const n = mountCard(g);
-    await passUntil(n, '②');
-    expect(stateOf(n, '②')).toBe(enableStepStateText('failed'));
-    expect(stateOf(n, '③')).toBe(enableStepStateText('locked'));
+    await enable(n);
+    expect(g.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat']);
+    expect(textOf(n.container)).toContain('沒辦法下載雲端備份');
+    expect(textOf(n.container)).toContain('再按一次「啟用自動同步」');
     n.unmount();
   });
 
-  it('伺服器要求轉址（REDIRECT）：擋下，請用戶檢查網址或回報；⑤ 不會打開', async () => {
+  it('伺服器要求轉址（REDIRECT）：擋下，請用戶檢查網址或回報；不問確認、不啟用', async () => {
     const f = fakeEnable();
     f.preflight = { ok: false, code: 'REDIRECT', error: 'server redirected to https://elsewhere.example.test/' };
     const m = mountCard(f);
-    await passUntil(m, '③');
-    expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
-    const text = textOf(stepItem(m.container, '③'));
+    await enable(m);
+    expect(f.calls).toEqual(CHECKS);
+    const text = textOf(m.container);
     expect(text).toContain('伺服器要求轉到別的網址');
     expect(text).toContain('LifeSync 不會跟著轉');
     expect(text).toContain('REDIRECT');
-    expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
     m.unmount();
   });
 
-  it('這台之前開過自動同步、雲端上是同一組資料（資料組代號一樣）：說「接著用」，啟用時不再問', async () => {
+  it('檢查雲端出錯（不讓登入、連不上、主程序丟出錯誤）：擋下，說原因，不啟用', async () => {
+    const f = fakeEnable();
+    f.preflight = { ok: false, code: 'AUTH_FAILED', error: '401' };
+    const m = mountCard(f);
+    await enable(m);
+    expect(f.calls).toEqual(CHECKS);
+    expect(textOf(m.container)).toContain('雲端不讓這個帳號登入');
+    expect(textOf(m.container)).toContain('改好之後再按一次「啟用自動同步」');
+    m.unmount();
+
+    const g = fakeEnable();
+    g.api.newSyncPreflight = async () => {
+      throw new Error('boom');
+    };
+    const n = mountCard(g);
+    await enable(n);
+    expect(textOf(n.container)).toContain('沒辦法檢查雲端');
+    expect(textOf(n.container)).toContain('UNKNOWN：boom');
+    expect(g.calls.some((c) => c.startsWith('snapshot') || c.startsWith('set'))).toBe(false);
+    n.unmount();
+  });
+
+  it('這台之前開過自動同步、雲端上是同一組資料（資料組代號一樣）：接著用，問簡單的確認', async () => {
     const f = fakeEnable();
     f.preflight = {
       ok: true,
@@ -325,17 +402,13 @@ describe('新同步關著：「和手機自動同步」小區塊的檢查清單'
     };
     const asked: string[] = [];
     const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), true) });
-    await passUntil(m, '③');
-    expect(textOf(stepItem(m.container, '③'))).toContain('這次會接著用原本那份同步資料');
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
-    f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-    expect(asked).toEqual([]);
-    expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
+    await enable(m);
+    expect(asked).toEqual([CONFIRM_ENABLE_PLAIN]);
+    expect(f.calls).toEqual([...CHECKS, ...ENABLE_CALLS]);
     m.unmount();
   });
 
-  it('這台之前開過自動同步，但雲端上是另一組資料（或認不出是哪一組）：不說「接著用」，啟用時再問一次；按取消什麼都不做', async () => {
+  it('這台之前開過自動同步，但雲端上是另一組資料（或認不出是哪一組）：再問一次（另一組資料的說明）；按取消什麼都不做', async () => {
     const cases: Array<Partial<Extract<NewSyncPreflightResult, { ok: true }>>> = [
       { localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
       { localDataSetId: null, cloudDataSetId: 'bbbbbbbbbbbbbbbb' },
@@ -348,41 +421,41 @@ describe('新同步關著：「和手機自動同步」小區塊的檢查清單'
       const asked: string[] = [];
       let answer = false;
       const m = mountCard(f, { confirmAction: (msg) => (asked.push(msg), answer) });
-      await passUntil(m, '③');
-      const text = textOf(stepItem(m.container, '③'));
-      expect(text, JSON.stringify(ids)).toContain(CLOUD_OTHER_DATA_SET_TEXT);
-      expect(text).not.toContain('這次會接著用原本那份同步資料');
-      expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
-      f.calls.length = 0;
-      await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-      expect(asked).toEqual([CONFIRM_ENABLE_OTHER_DATA_SET]);
-      expect(f.calls).toEqual([]);
+      await enable(m);
+      expect(asked, JSON.stringify(ids)).toEqual([CONFIRM_ENABLE_OTHER_DATA_SET]);
+      expect(CONFIRM_ENABLE_OTHER_DATA_SET).toContain(CLOUD_OTHER_DATA_SET_TEXT);
+      // 按了取消：停在確認，沒有拍快照、沒有寫開關，畫面上也沒有錯誤
+      expect(f.calls).toEqual(CHECKS);
+      expect(findElement(m.container, (el) => el.getAttribute('role') === 'status')).toBeNull();
       answer = true;
-      await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-      expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
+      f.calls.length = 0;
+      await enable(m);
+      expect(f.calls).toEqual([...CHECKS, ...ENABLE_CALLS]);
       m.unmount();
     }
     // 雲端上沒有同步檔（只有這台之前留下的 _sync）：接著用
     expect(preflightKind({ ok: true, lifeSyncExists: true, hasDeviceFiles: false, localHasSync: true, localDataSetId: 'aaaaaaaaaaaaaaaa', cloudDataSetId: null })).toBe('resume');
   });
 
-  it('雲端上已經有自動同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，④⑤ 不會打開', async () => {
+  it('雲端上已經有自動同步的資料：用填的主密碼解開下載來的同步檔；解不開（關著時改了主密碼）擋下，不問確認、不啟用', async () => {
     for (const localHasSync of [true, false]) {
       const f = fakeEnable();
       f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync, deviceFile: DEVICE_FILE };
       const tried: Array<[number, string]> = [];
+      const asked: string[] = [];
       const m = mountCard(f, {
+        confirmAction: (msg) => (asked.push(msg), true),
         decodeDeviceFile: async (data, password) => {
           tried.push([data.byteLength, password]);
           throw new LsyncError('LSYNC_WRONG_PASSWORD', '主密碼不正確');
         },
       });
-      await passUntil(m, '③');
+      await enable(m);
       expect(tried).toEqual([[DEVICE_FILE.data.byteLength, 'master-1']]);
-      expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
-      expect(textOf(stepItem(m.container, '③'))).toContain('主密碼和雲端上自動同步的資料用的不一樣');
-      expect(stateOf(m, '④')).toBe(enableStepStateText('locked'));
-      expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
+      expect(textOf(m.container)).toContain('主密碼和雲端上自動同步的資料用的不一樣');
+      expect(textOf(m.container)).toContain('再按一次「啟用自動同步」');
+      expect(asked).toEqual([]);
+      expect(f.calls).toEqual(CHECKS);
       m.unmount();
     }
   });
@@ -397,64 +470,14 @@ describe('新同步關著：「和手機自動同步」小區塊的檢查清單'
       const f = fakeEnable();
       f.preflight = preflight;
       const m = mountCard(f, decode ? { decodeDeviceFile: decode } : {});
-      await passUntil(m, '③');
-      expect(stateOf(m, '③')).toBe(enableStepStateText('failed'));
-      expect(textOf(stepItem(m.container, '③'))).toContain(expected);
-      expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
+      await enable(m);
+      expect(textOf(m.container)).toContain(expected);
+      expect(f.calls).toEqual(CHECKS);
       m.unmount();
     }
   });
 
-  it('啟用：照「快照 before-enable-new-sync → 存好 → 寫開關」的順序；成功時說 App 正在重新開啟', async () => {
-    const f = fakeEnable();
-    const m = mountCard(f);
-    await passUntil(m, '③');
-    f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-    expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
-    expect(textOf(stepItem(m.container, '⑤'))).toContain(ENABLE_RELAUNCHING_TEXT);
-    m.unmount();
-  });
-
-  it('快照失敗：停下，不存檔、不寫開關；存檔失敗：不寫開關', async () => {
-    const f = fakeEnable();
-    f.snapshotOk = false;
-    const m = mountCard(f);
-    await passUntil(m, '③');
-    f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-    expect(f.calls).toEqual(['snapshot:before-enable-new-sync']);
-    expect(textOf(stepItem(m.container, '⑤'))).toContain('沒辦法先備份目前的資料，所以這次沒有啟用');
-    expect(textOf(stepItem(m.container, '⑤'))).toContain('磁碟空間不足');
-    m.unmount();
-
-    const g = fakeEnable();
-    g.flushOk = false;
-    const n = mountCard(g);
-    await passUntil(n, '③');
-    g.calls.length = 0;
-    await press(button(stepItem(n.container, '⑤'), '啟用自動同步'));
-    expect(g.calls).toEqual(['snapshot:before-enable-new-sync', 'flush']);
-    expect(textOf(stepItem(n.container, '⑤'))).toContain(ENABLE_FLUSH_FAILED_TEXT);
-    n.unmount();
-  });
-
-  it('拍快照被略過（主程序沒有 snapshotData）：說明真正的原因（不是「只有電腦版才能啟用」），不存檔、不寫開關', async () => {
-    const f = fakeEnable();
-    delete f.api.snapshotData;
-    const m = mountCard(f);
-    await passUntil(m, '③');
-    f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-    expect(f.calls).toEqual([]);
-    const text = textOf(stepItem(m.container, '⑤'));
-    expect(text).toContain(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT);
-    expect(text).not.toContain(ENABLE_NOT_AVAILABLE_TEXT);
-    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（自動同步還是關著，什麼都沒有改）');
-    m.unmount();
-  });
-
-  it('雲端上已經有自動同步的資料、這台沒開過：③ 先說，按啟用時再問一次；按取消就什麼都不做', async () => {
+  it('雲端上已經有自動同步的資料、這台沒開過：再問一次（改用雲端資料的說明）；按取消就什麼都不做', async () => {
     const f = fakeEnable();
     f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
     const asked: string[] = [];
@@ -465,21 +488,83 @@ describe('新同步關著：「和手機自動同步」小區塊的檢查清單'
         return answer;
       },
     });
-    await passUntil(m, '③');
-    expect(textOf(stepItem(m.container, '③'))).toContain(CLOUD_HAS_DATA_TEXT);
-    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。');
-    f.calls.length = 0;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
+    await enable(m);
     expect(asked).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
-    expect(f.calls).toEqual([]);
+    expect(CONFIRM_ENABLE_USE_CLOUD).toContain(CLOUD_HAS_DATA_TEXT);
+    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。');
+    expect(f.calls).toEqual(CHECKS);
 
     answer = true;
-    await press(button(stepItem(m.container, '⑤'), '啟用自動同步'));
-    expect(f.calls).toEqual(['snapshot:before-enable-new-sync', 'flush', 'set:true']);
+    f.calls.length = 0;
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, ...ENABLE_CALLS]);
     m.unmount();
   });
 
-  it('checkNewSyncMaster（真的加解密）：同一個主密碼解得開；換過的主密碼擋下；壞掉的檔案、沒有檔案請再檢查一次', async () => {
+  it('雲端上沒有資料時按取消：不拍快照、不寫開關，畫面上也沒有錯誤', async () => {
+    const f = fakeEnable();
+    const m = mountCard(f, { confirmAction: () => false });
+    await enable(m);
+    expect(f.calls).toEqual(CHECKS);
+    expect(findElement(m.container, (el) => el.getAttribute('role') === 'status')).toBeNull();
+    m.unmount();
+  });
+
+  it('快照失敗：停下，不存檔、不寫開關；存檔失敗：不寫開關', async () => {
+    const f = fakeEnable();
+    f.snapshotOk = false;
+    const m = mountCard(f);
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm', 'snapshot:before-enable-new-sync']);
+    expect(textOf(m.container)).toContain('沒辦法先備份目前的資料，所以這次沒有啟用');
+    expect(textOf(m.container)).toContain('磁碟空間不足');
+    m.unmount();
+
+    const g = fakeEnable();
+    g.flushOk = false;
+    const n = mountCard(g);
+    await enable(n);
+    expect(g.calls).toEqual([...CHECKS, 'confirm', 'snapshot:before-enable-new-sync', 'flush']);
+    expect(textOf(n.container)).toContain(ENABLE_FLUSH_FAILED_TEXT);
+    n.unmount();
+  });
+
+  it('拍快照被略過（主程序沒有 snapshotData）：說明真正的原因（不是「只有電腦版才能啟用」），不存檔、不寫開關', async () => {
+    const f = fakeEnable();
+    delete f.api.snapshotData;
+    const m = mountCard(f);
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm']);
+    const text = textOf(m.container);
+    expect(text).toContain(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT);
+    expect(text).not.toContain(ENABLE_NOT_AVAILABLE_TEXT);
+    expect(ENABLE_SNAPSHOT_UNAVAILABLE_TEXT).toContain('這次沒有啟用（自動同步還是關著，什麼都沒有改）');
+    m.unmount();
+  });
+
+  it('寫開關失敗（主程序回錯誤、或丟出錯誤）：說沒有啟用成功，可以再按；寫好了但沒有自己重開時要用戶重開', async () => {
+    const f = fakeEnable();
+    f.setResult = { ok: false, code: 'WRITE_FAILED', error: 'disk full' };
+    const m = mountCard(f);
+    await enable(m);
+    expect(textOf(m.container)).toContain('沒有啟用成功，自動同步還是關著');
+    expect(textOf(m.container)).toContain('WRITE_FAILED：disk full');
+    f.setResult = { ok: true, relaunching: false };
+    await enable(m);
+    expect(textOf(m.container)).toContain('App 沒有自己重新開啟');
+    m.unmount();
+
+    const g = fakeEnable();
+    g.api.newSyncSettingSet = async () => {
+      throw new Error('ipc closed');
+    };
+    const n = mountCard(g);
+    await enable(n);
+    expect(textOf(n.container)).toContain('UNKNOWN：ipc closed');
+    n.unmount();
+  });
+
+  it('checkNewSyncMaster（真的加解密）：同一個主密碼解得開；換過的主密碼擋下；壞掉的檔案、沒有檔案請再按一次', async () => {
     const deviceId = '0123456789ab';
     const doc = {
       notes: [],
@@ -505,27 +590,33 @@ describe('新同步關著：「和手機自動同步」小區塊的檢查清單'
     expect(await checkNewSyncMaster(undefined, 'old-master')).toContain('NO_DEVICE_FILE');
   });
 
-  it('檢查過之後改了雲端設定：①②③ 要重做，⑤ 又鎖起來', async () => {
+  it('設定改過要重做：上次沒過、改了雲端設定再按，從連線開始整個重做；檢查的途中設定被改了，不啟用', async () => {
     const f = fakeEnable();
+    f.connection = { success: false, error: 'x' };
     const m = mountCard(f);
-    await passUntil(m, '③');
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('todo'));
+    await enable(m);
+    expect(f.calls).toEqual(['test']);
+    f.connection = { success: true };
+    f.calls.length = 0;
     m.rerender(filledData({ url: 'https://other.example.test/dav' }));
-    expect(stateOf(m, '①')).toBe(enableStepStateText('todo'));
-    expect(stateOf(m, '②')).toBe(enableStepStateText('locked'));
-    expect(stateOf(m, '⑤')).toBe(enableStepStateText('locked'));
-    expect(textOf(stepItem(m.container, '①'))).toContain('雲端設定改過了');
+    await enable(m);
+    expect(f.calls).toEqual([...CHECKS, 'confirm', ...ENABLE_CALLS]);
     m.unmount();
-  });
 
-  it('④ 可以不做；按了就用設定頁原本的「上傳到雲端」', async () => {
-    const f = fakeEnable();
-    const m = mountCard(f);
-    await passUntil(m, '③');
-    await press(button(stepItem(m.container, '④'), '上傳到雲端'));
-    expect(f.calls).toContain('upload');
-    expect(stateOf(m, '④')).toBe(enableStepStateText('done'));
-    m.unmount();
+    // 連線檢查到一半，用戶改了網址：這次不啟用（不問確認、不拍快照），要重按
+    const g = fakeEnable();
+    let open!: () => void;
+    g.gate = new Promise<void>((resolve) => (open = resolve));
+    const n = mountCard(g);
+    await act(async () => {
+      (reactProps(button(n.container, ENABLE_BUTTON)).onClick as () => void)();
+    });
+    await act(async () => n.rerender(filledData({ url: 'https://other.example.test/dav' })));
+    open();
+    await settle();
+    expect(g.calls).toEqual(CHECKS);
+    expect(textOf(n.container)).toContain(ENABLE_CONFIG_CHANGED_TEXT);
+    n.unmount();
   });
 });
 
@@ -581,7 +672,16 @@ function ProgressHarness({ c }: { c: ReturnType<typeof fakeController> }) {
 }
 const mountProgress = (c: ReturnType<typeof fakeController>) => mountFake(<ProgressHarness c={c} />);
 
-const stepState = (m: Mounted, step: string) => stepItem(m.container, step).getAttribute('data-state');
+/** 畫面上顯示的字（沒有步驟清單，所以只看文字和按鈕） */
+const shown = (m: Mounted) => textOf(m.container);
+
+/** 畫面上不該再出現的清單、步驟名稱和說明 */
+const LIST_LEFTOVERS = ['①', '②', '③', '④', '⑤', '⑥', '啟用的步驟', '看每一步的紀錄', '收起每一步的紀錄', '現在可以在手機安裝正式版', '步驟會自己一步一步往下做'];
+const expectNoStepList = (m: Mounted) => {
+  const text = shown(m);
+  for (const word of LIST_LEFTOVERS) expect(text, word).not.toContain(word);
+  expect(findElement(m.container, (el) => el.localName === 'li')).toBeNull();
+};
 
 const copyResult = (patch: Partial<LegacyCopyResult> = {}): LegacyCopyResult =>
   ({
@@ -598,28 +698,70 @@ const copyResult = (patch: Partial<LegacyCopyResult> = {}): LegacyCopyResult =>
     ...patch,
   }) as LegacyCopyResult;
 
-describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
-  it('每一步的樣子照 nextActivationStep：做完的打勾、正在做的那步、還沒到的', () => {
-    const cases: [ActivationRecord, Partial<DesktopSyncStatus>, Record<string, string>][] = [
-      [{}, {}, { probe: 'current', firstSync: 'pending', completed: 'pending' }],
-      [{ probe: { ...ok, ok: false, detail: 'PUT FORBIDDEN' } }, { probeBlocked: true }, { probe: 'failed', firstSync: 'pending' }],
-      [{ probe: { ...ok, ok: false, detail: PROBE_RESET_DETAIL } }, {}, { probe: 'current' }],
-      [{ probe: ok }, {}, { probe: 'done', firstSync: 'current', galleryProbe: 'pending' }],
-      [{ probe: ok, firstSync: ok, galleryProbe: { ...ok, ok: false, detail: 'error' } }, {}, { firstSync: 'done', galleryProbe: 'failed' }],
+describe('用自己的雲端設定開著：啟用的步驟自己做，畫面上只在進行中、出錯、要決定時才有東西', () => {
+  it('不同情況畫面上顯示什麼：進行中一行小字；出錯或要決定時才有訊息和按鈕；沒有步驟清單', () => {
+    type Expect = { contains: string[]; notContains?: string[]; buttons: string[] };
+    const cases: [string, ActivationRecord, Partial<DesktopSyncStatus>, Expect][] = [
+      ['剛開始', {}, {}, { contains: [ACTIVATION_WORKING_STUCK_TEXT], notContains: [ACTIVATION_PROBE_BLOCKED], buttons: [] }],
       [
+        '檢查雲端沒通過',
+        { probe: { ...ok, ok: false, detail: 'PUT FORBIDDEN' } },
+        { probeBlocked: true },
+        { contains: [ACTIVATION_PROBE_BLOCKED], notContains: [ACTIVATION_WORKING_STUCK_TEXT], buttons: [] },
+      ],
+      ['換了雲端、等著重新檢查', { probe: { ...ok, ok: false, detail: PROBE_RESET_DETAIL } }, {}, { contains: [ACTIVATION_WORKING_STUCK_TEXT], notContains: [ACTIVATION_PROBE_BLOCKED], buttons: [] }],
+      ['等第一次同步', { probe: ok }, {}, { contains: [ACTIVATION_WORKING_STUCK_TEXT], buttons: [] }],
+      ['馬上要檢查圖庫', { probe: ok, firstSync: ok }, {}, { contains: [ACTIVATION_WORKING_TEXT], notContains: [ACTIVATION_WORKING_STUCK_TEXT], buttons: [] }],
+      [
+        '圖庫檢查出錯',
+        { probe: ok, firstSync: ok, galleryProbe: { ...ok, ok: false, detail: 'error', result: { ok: false, reportsSize: null, move: null, copy: null, problems: ['PUT：NETWORK'] } as never } },
+        {},
+        { contains: ['檢查圖庫時出了問題'], notContains: [ACTIVATION_WORKING_TEXT], buttons: ['再試一次'] },
+      ],
+      [
+        '複製被取消',
         { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, ok: false, status: 'cancelled', total: 5, copied: 2, already: 0, failed: 0 } },
         {},
-        { galleryProbe: 'done', galleryCopy: 'current', savepoint: 'pending' },
+        { contains: ['取消了複製'], notContains: [ACTIVATION_WORKING_TEXT], buttons: ['再試一次'] },
       ],
-      [{ probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, ok: false, status: 'failed', total: 5, copied: 2, already: 0, failed: 1 } }, {}, { galleryCopy: 'failed' }],
+      [
+        '複製到一半出問題',
+        { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, ok: false, status: 'failed', total: 5, copied: 2, already: 0, failed: 1 } },
+        {},
+        { contains: ['複製到一半出了問題'], buttons: ['再試一次'] },
+      ],
+      [
+        '主密碼解不開舊圖庫',
+        { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, ok: false, status: 'passwordMismatch' } },
+        {},
+        { contains: ['用這台的主密碼解不開'], buttons: ['再試一次'] },
+      ],
+      [
+        '存檔點還沒做',
+        { probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' } },
+        {},
+        { contains: [ACTIVATION_WORKING_TEXT], buttons: [] },
+      ],
     ];
-    for (const [record, statusPatch, expected] of cases) {
+    for (const [name, record, statusPatch, expected] of cases) {
       // 跑得動的步驟（③④⑤）在這裡不自動跑：新同步還沒開始（unconverted）
       const c = fakeController(record, { mode: 'unconverted', ...statusPatch });
       const m = mountProgress(c);
-      for (const [step, state] of Object.entries(expected)) expect(stepState(m, step), `${JSON.stringify(record)} ${step}`).toBe(state);
+      for (const text of expected.contains) expect(shown(m), name).toContain(text);
+      for (const text of expected.notContains ?? []) expect(shown(m), name).not.toContain(text);
+      const buttons: string[] = [];
+      findElement(m.container, (el) => (el.localName === 'button' && buttons.push(el.textContent.trim()), false));
+      expect(buttons, name).toEqual(expected.buttons);
+      expectNoStepList(m);
       m.unmount();
     }
+  });
+
+  it('全部做完：什麼都不顯示（沒有綠框、沒有「現在可以在手機安裝正式版」、沒有「看每一步的紀錄」）', () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' }, savepoint: ok, completedAt: ok.at });
+    const m = mountProgress(c);
+    expect(m.html()).toBe('');
+    m.unmount();
   });
 
   it('還沒讀到啟用紀錄時什麼都不畫（讀一次紀錄）', () => {
@@ -631,7 +773,7 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     m.unmount();
   });
 
-  it('第一次同步成功後自動做 ③ 檢查圖庫 → ④ 複製（有進度、取消、再試一次）→ ⑤ 存檔點 → 收起來只留 ⑥', async () => {
+  it('第一次同步成功後自動做 ③ 檢查圖庫 → ④ 複製（有進度、取消、再試一次）→ ⑤ 存檔點 → 做完什麼都不顯示', async () => {
     const c = fakeController({ probe: ok, firstSync: ok });
     steps.runGalleryProbe.mockImplementation(async (ctx: { controller: DesktopSync }) => {
       await ctx.controller.recordActivation({ galleryProbe: { ...ok, detail: 'ok' } });
@@ -669,32 +811,29 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     await settle();
     expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
-    expect(stepState(m, 'galleryProbe')).toBe('done');
-    expect(stepState(m, 'galleryCopy')).toBe('current');
-
+    // 複製跑的時候：一行小字、進度、「取消」；檢查圖庫那一步做完了，不留任何痕跡
+    expect(shown(m)).toContain(ACTIVATION_WORKING_TEXT);
+    expect(shown(m)).not.toContain('圖庫檢查通過');
     act(() => progress!({ phase: 'copying', done: 1, total: 3, current: 'cat.jpg' }));
-    expect(textOf(stepItem(m.container, 'galleryCopy'))).toContain('正在複製第 2／3 張：cat.jpg');
-    click(button(stepItem(m.container, 'galleryCopy'), '取消'));
+    expect(shown(m)).toContain('正在複製第 2／3 張：cat.jpg');
+    expectNoStepList(m);
+    click(button(m.container, '取消'));
     expect(signal!.aborted).toBe(true);
     act(() => finishFirst!());
     await settle();
-    expect(textOf(stepItem(m.container, 'galleryCopy'))).toContain('已經取消');
+    expect(shown(m)).toContain('已經取消');
+    expect(shown(m)).not.toContain(ACTIVATION_WORKING_TEXT);
     // 取消後不會自己再開始；按「再試一次」才接著做
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
     expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
 
-    await press(button(stepItem(m.container, 'galleryCopy'), '再試一次'));
+    await press(button(m.container, '再試一次'));
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(2);
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
     expect(nextActivationStep(c.status.activation)).toBe('completed');
 
-    // 做完：收起來，只留 ⑥ 和「看每一步的紀錄」
-    expect(m.html()).toContain('data-activation="done"');
-    expect(m.html()).toContain(ACTIVATION_STEP_TEXT.completed.title);
-    expect(m.html()).toContain('現在可以在手機安裝正式版');
-    expect(m.html()).not.toContain('data-step=');
-    click(button(m.container, '看每一步的紀錄'));
-    for (const s of ['probe', 'firstSync', 'galleryProbe', 'galleryCopy', 'savepoint', 'completed']) expect(stepState(m, s)).toBe('done');
+    // 做完：什麼都不顯示
+    expect(m.html()).toBe('');
     m.unmount();
   });
 
@@ -703,8 +842,31 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     const m = mountProgress(c);
     await settle();
     expect(steps.runLegacyGalleryCopy).not.toHaveBeenCalled();
-    expect(textOf(stepItem(m.container, 'galleryCopy'))).toContain('取消了複製');
-    expect(hasButton(stepItem(m.container, 'galleryCopy'), '再試一次')).toBe(true);
+    expect(shown(m)).toContain('取消了複製');
+    expect(hasButton(m.container, '再試一次')).toBe(true);
+    m.unmount();
+  });
+
+  it('檢查圖庫出錯：說明、有「再試一次」；按了就再檢查一次，通過後往下做', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok });
+    const failed = { ok: false, reportsSize: null, move: null, copy: null, problems: ['PUT：NETWORK'] };
+    steps.runGalleryProbe.mockImplementationOnce(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ galleryProbe: { ...ok, ok: false, detail: 'error', result: failed as never } });
+      return { status: 'error', result: failed };
+    });
+    steps.runGalleryProbe.mockImplementationOnce(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ galleryProbe: { ...ok, detail: 'ok' }, galleryCopy: { ...ok, status: 'nothingToCopy' } });
+      return { status: 'ok', result: { ok: true, reportsSize: true, move: 'keepsExisting', copy: 'keepsExisting', problems: [] } };
+    });
+    steps.createActivationSavepoint.mockResolvedValue({ status: 'full' });
+    const m = mountProgress(c);
+    await settle();
+    expect(shown(m)).toContain('檢查圖庫時出了問題');
+    expect(shown(m)).toContain('PUT：NETWORK');
+    expect(shown(m)).not.toContain(ACTIVATION_WORKING_TEXT);
+    await press(button(m.container, '再試一次'));
+    expect(steps.runGalleryProbe).toHaveBeenCalledTimes(2);
+    expect(shown(m)).not.toContain('檢查圖庫時出了問題');
     m.unmount();
   });
 
@@ -721,16 +883,37 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     steps.createActivationSavepoint.mockResolvedValue({ status: 'unavailable', reason: 'notReady' });
     const m = mountProgress(c);
     await settle();
-    expect(stepState(m, 'galleryProbe')).toBe('failed');
-    expect(textOf(stepItem(m.container, 'galleryProbe'))).toContain('不會告訴我們檔案有多大');
+    expect(shown(m)).toContain('不會告訴我們檔案有多大');
+    expect(shown(m)).toContain(ACTIVATION_SKIP_COPY_HINT);
+    expect(hasButton(m.container, '再試一次')).toBe(true);
     expect(steps.runLegacyGalleryCopy).not.toHaveBeenCalled();
-    await press(button(stepItem(m.container, 'galleryProbe'), '不複製舊圖庫，繼續下一步'));
+    await press(button(m.container, ACTIVATION_SKIP_COPY_BUTTON));
     expect(steps.skipLegacyGalleryCopy).toHaveBeenCalledTimes(1);
     expect(nextActivationStep(c.status.activation)).toBe('savepoint');
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
-    // 存檔點還不能建：有「再試一次」
-    expect(stepState(m, 'savepoint')).toBe('failed');
-    expect(hasButton(stepItem(m.container, 'savepoint'), '再試一次')).toBe(true);
+    // 存檔點還不能建：說原因、有「再試一次」；選擇用的按鈕和說明不見了
+    expect(shown(m)).toContain('現在還不能建立存檔點');
+    expect(hasButton(m.container, '再試一次')).toBe(true);
+    expect(hasButton(m.container, ACTIVATION_SKIP_COPY_BUTTON)).toBe(false);
+    expect(shown(m)).not.toContain('不會告訴我們檔案有多大');
+    m.unmount();
+  });
+
+  it('存檔點建不起來（存檔點滿了、還不能建）：說原因、有「再試一次」，按了再做一次', async () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' } });
+    steps.createActivationSavepoint.mockImplementationOnce(async () => ({ status: 'full' }));
+    steps.createActivationSavepoint.mockImplementationOnce(async (ctx: { controller: DesktopSync }) => {
+      await ctx.controller.recordActivation({ savepoint: { ...ok, name: '啟用新同步' }, completedAt: ok.at });
+      return { status: 'created', uploaded: true, result: {} };
+    });
+    const m = mountProgress(c);
+    await settle();
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    expect(hasButton(m.container, '再試一次')).toBe(true);
+    expect(shown(m)).not.toContain(ACTIVATION_WORKING_TEXT);
+    await press(button(m.container, '再試一次'));
+    expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(2);
+    expect(m.html()).toBe('');
     m.unmount();
   });
 
@@ -745,24 +928,25 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     const m = mountProgress(c);
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
-    const item = () => stepItem(m.container, 'galleryCopy');
-    expect(stepState(m, 'galleryCopy')).toBe('current');
-    expect(textOf(item())).toContain('有 2 張沒有複製：cat.jpg、dog.png');
-    expect(textOf(item())).toContain('新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
-    expect(textOf(item())).toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
-    expect(hasButton(item(), '再試一次')).toBe(true);
+    expect(shown(m)).toContain('有 2 張沒有複製：cat.jpg、dog.png');
+    expect(shown(m)).toContain('新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
+    expect(shown(m)).toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
+    expect(hasButton(m.container, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
+    expect(hasButton(m.container, '再試一次')).toBe(true);
     expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
 
-    await press(button(item(), ACTIVATION_KEEP_SEPARATELY_BUTTON));
+    await press(button(m.container, ACTIVATION_KEEP_SEPARATELY_BUTTON));
     expect(c.status.activation?.galleryCopy).toMatchObject({ ok: true, status: 'done', existingDiffers: ['cat.jpg', 'dog.png'], keptSeparately: ['cat.jpg', 'dog.png'] });
     expect(nextActivationStep(c.status.activation)).toBe('savepoint');
-    expect(stepState(m, 'galleryCopy')).toBe('done');
-    expect(textOf(item())).toContain('有 2 張你選了分開保留（cat.jpg、dog.png）');
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
+    // 選完了：這個選擇的訊息和按鈕都不見了
+    expect(hasButton(m.container, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(false);
+    expect(shown(m)).not.toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
+    expect(shown(m)).not.toContain('有 2 張沒有複製');
     m.unmount();
   });
 
-  it('F14 第 1 點：換了雲端、步驟從頭再做（reset）：清單上面說明原因；這次開 App 自動做過的步驟會再自動做一次，舊的結果不留', async () => {
+  it('F14 第 1 點：換了雲端、步驟從頭再做（reset）：這次開 App 自動做過的步驟會再自動做一次，舊的結果不留；畫面上不寫步驟', async () => {
     const A = { url: 'https://a.example.test/dav', username: 'u' };
     const B = { url: 'https://b.example.test/dav', username: 'u' };
     const c = fakeController({ target: A, probe: ok, firstSync: ok });
@@ -783,15 +967,15 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     await settle();
     expect(nextActivationStep(c.status.activation)).toBe('completed');
     expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
-    expect(m.html()).not.toContain('從頭再做一次');
+    expect(m.html()).toBe('');
 
-    // 檢查雲端通過時發現換成 B：之前的步驟都不算數
+    // 檢查雲端通過時發現換成 B：之前的步驟都不算數（啟用紀錄照樣寫，清掉舊版雲端檔案的條件靠它）
     await act(async () => {
       await c.sync.recordActivation({ target: B, probe: ok });
     });
     expect(c.status.activation).toEqual({ target: B, probe: ok, reset: { at: 4242, detail: 'targetChanged', from: A } });
-    expect(textOf(m.container)).toContain(activationResetText(c.status.activation!.reset!));
-    expect(textOf(m.container)).toContain('之前是 https://a.example.test/dav');
+    expect(shown(m)).toContain(ACTIVATION_WORKING_STUCK_TEXT);
+    expect(shown(m)).not.toContain('從頭再做一次');
     await act(async () => {
       await c.sync.recordActivation({ firstSync: ok });
     });
@@ -801,6 +985,7 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(2);
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(2);
     expect(nextActivationStep(c.status.activation)).toBe('completed');
+    expect(m.html()).toBe('');
     m.unmount();
   });
 
@@ -815,10 +1000,9 @@ describe('用自己的雲端設定開著：啟用進度 ①–⑥', () => {
     await settle();
     // 有紀錄：不自己再跑一次
     expect(steps.runLegacyGalleryCopy).not.toHaveBeenCalled();
-    const item = stepItem(m.container, 'galleryCopy');
-    expect(textOf(item)).toContain('有 1 張沒有複製：fox.gif');
-    expect(hasButton(item, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
-    expect(hasButton(item, '再試一次')).toBe(true);
+    expect(shown(m)).toContain('有 1 張沒有複製：fox.gif');
+    expect(hasButton(m.container, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
+    expect(hasButton(m.container, '再試一次')).toBe(true);
     m.unmount();
   });
 });
@@ -849,7 +1033,7 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
     act(() => progress!({ phase: 'copying', done: 0, total: 3, current: 'cat.jpg' }));
-    expect(textOf(stepItem(first.container, 'galleryCopy'))).toContain('正在複製第 1／3 張：cat.jpg');
+    expect(shown(first)).toContain('正在複製第 1／3 張：cat.jpg');
     // 離開設定頁：複製不會停
     first.unmount();
     expect(signal!.aborted).toBe(false);
@@ -860,19 +1044,18 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     const second = mountProgress(c);
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
-    expect(stepState(second, 'galleryCopy')).toBe('current');
-    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('正在複製第 2／3 張：dog.png');
+    expect(shown(second)).toContain('正在複製第 2／3 張：dog.png');
     act(() => progress!({ phase: 'copying', done: 2, total: 3, current: 'fox.gif' }));
-    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('正在複製第 3／3 張：fox.gif');
+    expect(shown(second)).toContain('正在複製第 3／3 張：fox.gif');
     // 正在跑時沒有「再試一次」（不會再開一個）
-    expect(hasButton(stepItem(second.container, 'galleryCopy'), '再試一次')).toBe(false);
+    expect(hasButton(second.container, '再試一次')).toBe(false);
 
     // 新畫面的「取消」停得了原本那個複製
-    click(button(stepItem(second.container, 'galleryCopy'), '取消'));
+    click(button(second.container, '取消'));
     expect(signal!.aborted).toBe(true);
     act(() => finish!());
     await settle();
-    expect(textOf(stepItem(second.container, 'galleryCopy'))).toContain('已經取消');
+    expect(shown(second)).toContain('已經取消');
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
 
     // 再卸載、再掛上：結果還在，取消後也不會自己又開始
@@ -880,8 +1063,8 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     const third = mountProgress(c);
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
-    expect(textOf(stepItem(third.container, 'galleryCopy'))).toContain('已經取消');
-    expect(hasButton(stepItem(third.container, 'galleryCopy'), '再試一次')).toBe(true);
+    expect(shown(third)).toContain('已經取消');
+    expect(hasButton(third.container, '再試一次')).toBe(true);
     third.unmount();
   });
 
@@ -892,13 +1075,13 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     const b = mountProgress(c);
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
-    expect(stepState(a, 'galleryCopy')).toBe('current');
-    expect(stepState(b, 'galleryCopy')).toBe('current');
+    expect(shown(a)).toContain(ACTIVATION_GALLERY_COPY_STARTING);
+    expect(shown(b)).toContain(ACTIVATION_GALLERY_COPY_STARTING);
     a.unmount();
     b.unmount();
   });
 
-  it('檢查圖庫、建立存檔點也一樣：跑到一半卸載再掛上，不會再做一次', async () => {
+  it('檢查圖庫、建立存檔點也一樣：跑到一半卸載再掛上，不會再做一次；不在設定頁時下一步不會自己開始', async () => {
     const c = fakeController({ probe: ok, firstSync: ok });
     let finishProbe: (() => void) | undefined;
     steps.runGalleryProbe.mockImplementation(
@@ -926,14 +1109,15 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     const first = mountProgress(c);
     await settle();
     expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
+    expect(shown(first)).toContain(ACTIVATION_WORKING_TEXT);
     first.unmount();
     const second = mountProgress(c);
     await settle();
     expect(steps.runGalleryProbe).toHaveBeenCalledTimes(1);
-    expect(textOf(stepItem(second.container, 'galleryProbe'))).toContain('正在檢查圖庫');
+    expect(shown(second)).toContain(ACTIVATION_WORKING_TEXT);
     second.unmount();
 
-    // 不在設定頁時檢查做完：下一步（存檔點）要等回到設定頁才自動開始
+    // 不在設定頁時檢查做完：下一步（存檔點）要等回到設定頁才自動開始（所以進行中那一行要用戶先停在這一頁）
     finishProbe!();
     await settle();
     expect(steps.createActivationSavepoint).not.toHaveBeenCalled();
@@ -944,11 +1128,11 @@ describe('啟用步驟同時只跑一個：離開設定頁再回來會接上正�
     const fourth = mountProgress(c);
     await settle();
     expect(steps.createActivationSavepoint).toHaveBeenCalledTimes(1);
-    expect(textOf(stepItem(fourth.container, 'savepoint'))).toContain('正在建立存檔點');
+    expect(shown(fourth)).toContain(ACTIVATION_WORKING_TEXT);
     act(() => finishSavepoint!());
     await settle();
     expect(nextActivationStep(c.status.activation)).toBe('completed');
-    expect(fourth.html()).toContain('data-activation="done"');
+    expect(fourth.html()).toBe('');
     fourth.unmount();
   });
 });
@@ -1061,16 +1245,14 @@ describe('「關閉新同步…」', () => {
           busy={false}
           api={f.api}
           flushPendingSave={f.flush}
-          onCloudUpload={async () => true}
           decrypt={async () => '{}'}
           decodeDeviceFile={async () => ({})}
         />,
       );
-      await passUntil(card, '③');
-      f.calls.length = 0;
-      await press(button(stepItem(card.container, '⑤'), '啟用自動同步'));
+      await enable(card);
       expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
-      expect(f.calls).toEqual([]);
+      // 預設按「取消」：檢查做完就停在確認，沒有拍快照、沒有寫開關
+      expect(f.calls).toEqual(CHECKS);
       expect(plain).not.toHaveBeenCalled();
       card.unmount();
     } finally {
@@ -1143,7 +1325,9 @@ describe('設定頁：新同步開著（用自己的雲端設定）', () => {
   it('新同步關著：主密碼可以改，「雲端加密備份」卡片裡有「和手機自動同步」小區塊（在圖庫備份下面、提醒上面），設定頁最上面沒有單獨的卡片', () => {
     const html = renderSettings({ data: filledData() });
     expect(html).toContain('和手機自動同步');
-    expect(html).toContain('啟用自動同步…');
+    expect(html).toContain('啟用自動同步</button>');
+    expect(html).not.toContain('啟用自動同步…');
+    expect(html).not.toContain('先不要，收起來');
     expect(html).not.toContain('雲端同步（新）');
     expect(html.indexOf('雲端加密備份')).toBeLessThan(html.indexOf('和手機自動同步'));
     expect(html.indexOf('雲端圖庫備份')).toBeLessThan(html.indexOf('和手機自動同步'));

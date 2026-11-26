@@ -280,16 +280,15 @@ const SettingsView = () => {
     }
   };
 
-  // 回傳有沒有上傳成功（「啟用自動同步…」的檢查清單用）
-  const handleCloudUpload = async (): Promise<boolean> => {
-    if (blockedByMasterPassword('上傳到雲端')) return false;
+  const handleCloudUpload = async () => {
+    if (blockedByMasterPassword('上傳到雲端')) return;
     if (!data.cloudConfig.masterPassword) {
       alert('請先在上方「資料加密主密碼」欄位設定主密碼，才能上傳。');
-      return false;
+      return;
     }
-    if (!window.electronAPI) return false;
+    if (!window.electronAPI) return;
     // 上傳會整份取代雲端上的備份（原本那份另存為舊版），先確認
-    if (!confirm(CONFIRM_CLOUD_UPLOAD)) return false;
+    if (!confirm(CONFIRM_CLOUD_UPLOAD)) return;
     setIsSyncing(true);
     setSyncProgress({ message: '正在加密並上傳……' });
     try {
@@ -303,7 +302,6 @@ const SettingsView = () => {
       });
       if (result.success) {
         alert(cloudUploadSuccessMessage(result));
-        return true;
       } else {
         alert(`上傳失敗：${result.error}`);
       }
@@ -313,7 +311,6 @@ const SettingsView = () => {
       setIsSyncing(false);
       setSyncProgress(null);
     }
-    return false;
   };
 
   const handleCloudDownload = async () => {
@@ -862,7 +859,7 @@ const SettingsView = () => {
             {/* 雲端圖庫：新同步打開時改成自動同步（下面的「雲端圖庫」卡片），不顯示舊的上傳圖庫／下載圖庫 */}
             {!newSync && renderGalleryBlock()}
 
-            {/* 和手機自動同步（電腦版、新同步關著時）：按「啟用自動同步…」才打開檢查清單（S4） */}
+            {/* 和手機自動同步（電腦版、新同步關著時）：一顆「啟用自動同步」按鈕，按下去自動檢查再啟用（S4） */}
             {!onPhone && !newSync && (
               <NewSyncActivationCard
                 data={data}
@@ -870,7 +867,6 @@ const SettingsView = () => {
                 busy={isSyncing}
                 api={typeof window === 'undefined' ? undefined : window.electronAPI}
                 flushPendingSave={flushPendingSave}
-                onCloudUpload={handleCloudUpload}
               />
             )}
           </div>
