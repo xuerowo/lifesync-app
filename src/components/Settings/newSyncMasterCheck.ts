@@ -1,6 +1,6 @@
 // 「啟用自動同步」③ 檢查雲端時，雲端上已經有自動同步的資料：用填的主密碼解開主程序下載來的一個同步檔
 // （new-sync-preflight 的 deviceFile），確認主密碼和雲端上新同步的資料一樣（第 6 階段 F10 ②：
-// 關閉新同步期間改了主密碼、再重新啟用時，只比對舊的 .dat 會漏掉）。NewSyncActivationCard.tsx 用。
+// 關閉自動同步期間改了主密碼、再重新啟用時，只比對舊的 .dat 會漏掉）。AutoSyncSwitch.tsx 用。
 
 import { ENABLE_NEW_SYNC_MASTER_WRONG, ENABLE_NEW_SYNC_TOO_NEW, enableNewSyncUncheckedText } from '../../domain/newSyncEnableText.ts';
 import { decodeLsync, isLsyncError } from '../../sync/cloudFile.ts';

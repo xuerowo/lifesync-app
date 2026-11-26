@@ -10,7 +10,7 @@
 //   提醒、另一組資料的選擇、gallerySlot（圖庫同步狀態）、存檔點，最後是 footerSlot（收起來的「雲端設定」）。
 //   開關和關閉自動同步的流程在 AutoSyncSwitch.tsx，不在這裡。
 //   沙盒、手機的畫面不受影響（tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 的快照）。
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
@@ -61,6 +61,10 @@ interface NewSyncPanelProps {
   gallerySlot?: ReactNode;
   /** variant 是 'desktopUser' 時才顯示：放在最下面（收起來的「雲端設定」） */
   footerSlot?: ReactNode;
+  /** 外面（例如「自動同步」開關正在關閉）要整個面板的按鈕都先停用 */
+  disabled?: boolean;
+  /** 面板自己在做事（立即同步、存檔點、還原…）時通知外面，外面據此停用開關 */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 type Message = { tone: 'ok' | 'warning' | 'error'; text: string };
@@ -80,7 +84,7 @@ const rowButtonClass = `${buttonClass} max-md:flex-1`;
 // 外框：沙盒、手機是「測試中」的紫色虛線框；安裝版電腦（desktopUser）沒有自己的外框（在「雲端」卡片裡）
 const TEST_CARD_BORDER = 'border-2 border-dashed border-violet-300';
 
-const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null, gallerySlot = null, footerSlot = null }: NewSyncPanelProps) => {
+const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null, gallerySlot = null, footerSlot = null, disabled: lockedFromOutside = false, onBusyChange }: NewSyncPanelProps) => {
   const phone = variant === 'phone';
   const user = variant === 'desktopUser';
   const device: SyncTextDevice = phone ? (testBuild ? 'phoneTest' : 'phoneUser') : user ? 'desktopUser' : 'sandbox';
@@ -96,14 +100,18 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
   // 手動存檔點滿了：列出來讓用戶選一個取代或刪掉
   const [fullList, setFullList] = useState<SavepointRestorePoint[] | null>(null);
 
-  const disabled = busy || status.mode === 'loading';
+  const disabled = busy || lockedFromOutside || status.mode === 'loading';
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome, { joinBackupPath: status.joinBackupPath, device }) : null;
   // 重複完成另外列出那幾筆、各有「撤銷這一筆」（DuplicateCompletionList）；其他提醒只顯示一句話
   const duplicates = status.notices.filter((n): n is DuplicateCompletionNotice => n.kind === 'duplicateCompletion');
   const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'), device);
 
   const run = async (fn: () => Promise<void>) => {
-    if (busy) return;
+    if (busy || lockedFromOutside) return;
     setBusy(true);
     try {
       await fn();

@@ -204,12 +204,12 @@ describe('手機的「雲端同步」面板（NewSyncPanel variant phone）', ()
     expect(describeSyncOutcome(joined, { joinBackupPath: 'backups/x.json', device: 'phoneTest' }).text).toBe(PHONE_JOINED_TEXT);
   });
 
-  it('雲端是空的：測試版說先用電腦上測試用的電腦版同步，正式版說先在電腦版啟用新同步', () => {
+  it('雲端是空的：測試版說先用電腦上測試用的電腦版同步，正式版說先在電腦版「雲端」卡片打開「自動同步」', () => {
     const empty = outcome({ status: 'blocked', reason: 'cloudEmpty' });
     expect(describeSyncOutcome(empty, { device: 'phoneTest' }).text).toBe(CLOUD_EMPTY_TEXT);
     expect(describeSyncOutcome(empty, { device: 'phoneUser' }).text).toBe(PHONE_USER_CLOUD_EMPTY_TEXT);
     expect(CLOUD_EMPTY_TEXT).toContain('測試用的電腦版');
-    expect(PHONE_USER_CLOUD_EMPTY_TEXT).toContain('啟用新同步');
+    expect(PHONE_USER_CLOUD_EMPTY_TEXT).toContain('「雲端」卡片打開「自動同步」');
     for (const text of [CLOUD_EMPTY_TEXT, PHONE_USER_CLOUD_EMPTY_TEXT]) expect(text).not.toContain('沙盒');
   });
 
@@ -435,7 +435,7 @@ describe('雲端設定的動作（phoneCloudFlow）', () => {
     expect(phoneCloudFailureText({ code: 'NETWORK', error: 'refused' }, 'phoneUser')).not.toContain('模擬雲端');
     expect(phoneCloudFailureText({ code: 'WHATEVER', error: 'odd' }, 'phoneUser')).toContain('技術細節：WHATEVER：odd');
     expect(phoneConnectionOkText(true, 'phoneUser')).toContain('已經有 LifeSync 的資料夾');
-    expect(phoneConnectionOkText(false, 'phoneUser')).toContain('電腦版啟用新同步');
+    expect(phoneConnectionOkText(false, 'phoneUser')).toContain('電腦版打開「自動同步」');
   });
 });
 

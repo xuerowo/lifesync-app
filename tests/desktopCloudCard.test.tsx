@@ -359,3 +359,69 @@ describe('電腦版設定頁：自動同步開著', () => {
     m.unmount();
   });
 });
+
+describe('電腦版設定頁：開關和同步面板互相鎖住', () => {
+  const isDisabled = (el: FakeElement) => Boolean(reactProps(el).disabled);
+
+  it('同步進行中（status.syncing）：開關是停用的，不能在同步到一半時關掉', async () => {
+    const st = status({ syncing: true });
+    const m = mountSettings({ newSync: fakeUserSync(st), newSyncStatus: st });
+    await settle();
+    expect(isDisabled(switchOf(m.container))).toBe(true);
+    m.unmount();
+  });
+
+  it('按「立即同步」做到一半：開關停用；做完就能按', async () => {
+    installElectron();
+    const st = status();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const sync = { ...fakeUserSync(st), syncNow: async () => (await gate, null) } as unknown as DesktopSync;
+    const m = mountSettings({ newSync: sync, newSyncStatus: st });
+    await settle();
+    expect(isDisabled(switchOf(m.container))).toBe(false);
+    await act(async () => {
+      (reactProps(buttonWith(m.container, '立即同步')).onClick as () => void)();
+    });
+    expect(isDisabled(switchOf(m.container))).toBe(true);
+    release();
+    await settle();
+    expect(isDisabled(switchOf(m.container))).toBe(false);
+    m.unmount();
+  });
+
+  it('關閉進行中：開關有 aria-busy，面板的「立即同步」「建立存檔點」「列出可以讀回的」都停用；做完（失敗）後恢復', async () => {
+    installElectron();
+    const win = window as unknown as { confirmDestructive?: (m: string) => boolean };
+    win.confirmDestructive = () => true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const st = status();
+    const m = mountSettings({
+      newSync: fakeUserSync(st),
+      newSyncStatus: st,
+      flushPendingSave: async () => (await gate, false),
+    });
+    await settle();
+    expect(reactProps(switchOf(m.container))['aria-busy']).toBeUndefined();
+    await act(async () => {
+      (reactProps(switchOf(m.container)).onClick as () => void)();
+    });
+    await settle();
+    expect(reactProps(switchOf(m.container))['aria-busy']).toBe(true);
+    for (const label of ['立即同步', '建立存檔點', '列出可以讀回的']) expect(isDisabled(buttonWith(m.container, label)), label).toBe(true);
+    release();
+    await settle();
+    expect(reactProps(switchOf(m.container))['aria-busy']).toBeUndefined();
+    for (const label of ['立即同步', '建立存檔點', '列出可以讀回的']) expect(isDisabled(buttonWith(m.container, label)), label).toBe(false);
+    delete win.confirmDestructive;
+    m.unmount();
+  });
+
+  it('「雲端設定」收起時沒有 aria-controls（不指向不存在的元素）', async () => {
+    const m = mountOn();
+    await settle();
+    expect(reactProps(buttonWith(m.container, '雲端設定'))['aria-controls']).toBeUndefined();
+    m.unmount();
+  });
+});

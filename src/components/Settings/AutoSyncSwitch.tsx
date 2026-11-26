@@ -13,7 +13,7 @@
 // 存檔沒存好、寫開關失敗，都不改開關，在開關下面說原因。
 // 文字都在 src/domain/newSyncEnableText.ts。
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AUTO_SYNC_HINT_OFF,
   AUTO_SYNC_HINT_ON,
@@ -77,6 +77,10 @@ export interface AutoSyncSwitchProps {
   /** 其他雲端或備份動作正在做 */
   busy: boolean;
   api: EnableApi | undefined;
+  /** 同步面板正在做事（同步中、存檔點、還原…）：開關先停用，免得做到一半被關掉 */
+  panelBusy?: boolean;
+  /** 開關自己進行中（檢查、啟用、關閉）時通知外面，外面據此停用面板的按鈕 */
+  onBusyChange?: (busy: boolean) => void;
   /** 把還在等的存檔存完（F7）；回傳有沒有存好 */
   flushPendingSave: () => Promise<boolean>;
   /** 測試用：解密（雲端備份、自動同步的同步檔）、確認對話框（打開、關閉都用；預設 confirmDestructive：預設按鈕是「取消」） */
@@ -123,6 +127,8 @@ const AutoSyncSwitch = ({
   masterEditing,
   busy,
   api,
+  panelBusy = false,
+  onBusyChange,
   flushPendingSave,
   decrypt = decryptData,
   decodeDeviceFile = decodeLsync,
@@ -139,7 +145,10 @@ const AutoSyncSwitch = ({
   const latestKey = useRef(key);
   latestKey.current = key;
   const available = typeof api?.newSyncSettingSet === 'function' && typeof api.newSyncPreflight === 'function';
-  const disabled = busy || progress !== null || (enabled && typeof api?.newSyncSettingSet !== 'function');
+  useEffect(() => {
+    onBusyChange?.(progress !== null);
+  }, [progress, onBusyChange]);
+  const disabled = busy || panelBusy || progress !== null || (enabled && typeof api?.newSyncSettingSet !== 'function');
 
   /** 打開開關：檢查一項一項自動做 → 確認 → 快照 → 存好 → 寫開關（主程序寫好後重新啟動 App） */
   const handleEnable = async () => {
@@ -286,6 +295,7 @@ const AutoSyncSwitch = ({
             aria-checked={enabled}
             aria-labelledby="auto-sync-switch-label"
             aria-describedby="auto-sync-switch-hint"
+            aria-busy={progress !== null ? true : undefined}
             onClick={() => void (enabled ? handleClose() : handleEnable())}
             disabled={disabled}
             className={`relative w-14 h-8 rounded-full border-2 transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 disabled:opacity-40 disabled:cursor-not-allowed ${

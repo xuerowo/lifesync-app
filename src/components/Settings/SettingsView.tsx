@@ -68,6 +68,9 @@ const SettingsView = () => {
   const [showAlarmTest, setShowAlarmTest] = useState(false);
   // 自動同步開著時，「雲端設定」預設收起來
   const [cloudSettingsOpen, setCloudSettingsOpen] = useState(false);
+  // 「自動同步」開關和同步面板互相鎖住：一邊在做事，另一邊的按鈕先停用
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [panelBusy, setPanelBusy] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -765,7 +768,7 @@ const SettingsView = () => {
                 {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Cloud className="w-4 h-4 md:w-5 md:h-5 text-sky-500" />}
                 上傳到雲端
               </button>}
-              {/* 用自己的雲端設定開著自動同步時不提供：舊的整份備份在「雲端」卡片的還原清單裡（「啟用新同步前的舊雲端備份」，S5） */}
+              {/* 用自己的雲端設定開著自動同步時不提供：舊的整份備份在「雲端」卡片的還原清單裡（「啟用自動同步前的舊雲端備份」，S5） */}
               {!userSync && <button
                 disabled={isSyncing}
                 onClick={handleCloudDownload}
@@ -798,7 +801,6 @@ const SettingsView = () => {
         type="button"
         onClick={() => setCloudSettingsOpen((open) => !open)}
         aria-expanded={cloudSettingsOpen}
-        aria-controls="cloud-settings-body"
         className="w-full flex items-center justify-between gap-3 p-4 md:p-5 rounded-2xl bg-white/70 border border-sky-100 hover:border-sky-300 transition-colors text-left"
       >
         <span className="flex items-center gap-2 text-base md:text-lg font-black text-sky-900">
@@ -810,7 +812,7 @@ const SettingsView = () => {
         </span>
       </button>
       {cloudSettingsOpen && (
-        <div id="cloud-settings-body" className="space-y-4 md:space-y-6 text-left text-sky-950">
+        <div className="space-y-4 md:space-y-6 text-left text-sky-950">
           <div className="flex justify-end">{renderHelpButton()}</div>
           {renderCloudHelp()}
           {renderCloudFields()}
@@ -880,6 +882,8 @@ const SettingsView = () => {
             busy={isSyncing}
             api={typeof window === 'undefined' ? undefined : window.electronAPI}
             flushPendingSave={flushPendingSave}
+            panelBusy={panelBusy || Boolean(newSyncStatus?.syncing)}
+            onBusyChange={setSwitchBusy}
           />
           {userSync ? (
             newSync && newSyncStatus ? (
@@ -887,6 +891,8 @@ const SettingsView = () => {
                 sync={newSync}
                 status={newSyncStatus}
                 variant="desktopUser"
+                disabled={switchBusy}
+                onBusyChange={setPanelBusy}
                 gallerySlot={<GalleryCard platform="desktop" disabled={isSyncing} embedded />}
                 footerSlot={renderCollapsibleCloudSettings()}
               />
