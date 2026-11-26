@@ -100,7 +100,7 @@ export interface ActivationRecord {
     existingDiffers?: string[];
     /**
      * 用戶選了「分開保留」的（圖庫檔名，existingDiffers 裡的）：不算複製失敗，啟用可以往下走；
-     * 舊圖庫的這幾張留在原本的地方，清掉舊版雲端檔案時也不會刪（大小對不上）
+     * 舊圖庫的這幾張留在原本的地方（大小對不上，不會被當成同一張）
      */
     keptSeparately?: string[];
     /** 伺服器不理 Overwrite: F 時仍然複製了（S7） */
@@ -154,7 +154,7 @@ export function galleryCopyUndecided(copy: ActivationRecord['galleryCopy'] | nul
 }
 
 /**
- * 舊圖庫「複製完了」（啟用的第 ④ 步、清掉舊版雲端檔案的條件共用）：沒東西要複製；或做完了，沒有失敗、
+ * 舊圖庫「複製完了」（啟用的第 ④ 步用）：沒東西要複製；或做完了，沒有失敗、
  * 這次複製的大小都對，新圖庫本來就有、大小不一樣的每一張用戶都選了「分開保留」。不含用戶選了不複製（skipped）
  */
 export function galleryCopyComplete(copy: ActivationRecord['galleryCopy'] | null | undefined): boolean {

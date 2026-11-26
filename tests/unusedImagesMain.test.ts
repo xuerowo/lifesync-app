@@ -9,7 +9,7 @@ import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-w
 import type { MockRequestEntry, MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { createGalleryLock } from '../electron/galleryLock.ts';
 import { createSyncDavClient } from '../electron/guardedWebdav.ts';
-import { createCleanupDav } from '../electron/legacyCleanupMain.ts';
+import { createCleanupDav } from '../electron/narrowCloudDav.ts';
 import { createUnusedImages, unusedImagesDavAllow } from '../electron/unusedImagesMain.ts';
 import type { UnusedImages, UnusedImagesDeps } from '../electron/unusedImagesMain.ts';
 import { UNUSED_IMAGES_RECENT_MS, UNUSED_IMAGES_TOKEN_TTL_MS } from '../src/shared/unusedImages.ts';
@@ -680,7 +680,6 @@ describe('雲端這一側的路徑規則（送出前就擋）', () => {
     seedScene();
     const real = createCleanupDav(
       { url: server.url, username: MOCK_USERNAME, password: MOCK_PASSWORD },
-      '',
       { mode: 'loopback-only', timeoutMs: 5000, clientFactory: (url, credentials) => createSyncDavClient(url, credentials, 'loopback-only') },
       unusedImagesDavAllow,
     );

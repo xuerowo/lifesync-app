@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CleanupConfigError } from '../electron/legacyCleanupWiring.ts';
+import { CleanupConfigError } from '../electron/cloudConnection.ts';
 import {
   SANDBOX_RECENT_MS_ENV,
   SANDBOX_TRASH_DIR_ENV,
@@ -68,8 +68,6 @@ describe('沙盒用的環境變數：只在沙盒裡生效', () => {
     expect(sandboxUnusedImagesDialogAnswer({}, true)).toBeNull();
     // 安裝版（沒有 LIFESYNC_DATA_DIR）一律跳視窗
     expect(sandboxUnusedImagesDialogAnswer({ [SANDBOX_UNUSED_IMAGES_DIALOG_ENV]: 'confirm' }, false)).toBeNull();
-    // 清理舊版雲端檔案的環境變數對這個功能沒有作用
-    expect(sandboxUnusedImagesDialogAnswer({ LIFESYNC_SANDBOX_CLEANUP_DIALOG: 'confirm' }, true)).toBeNull();
   });
 
   it('資源回收筒替身：只有沙盒、有設、而且在沙盒資料夾裡面（不是它自己）才用', () => {

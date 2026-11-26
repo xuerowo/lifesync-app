@@ -492,7 +492,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         screen = null;
         publish();
         const error = rotated && rotated.ok === false ? rotated.error : '寫不進這台的同步身分檔';
-        return { result: { ok: false, code: 'SYNC_IDENTITY_ERROR', error: `新同步的裝置身分換不過去：${error}` }, needsSave: false, warning: null };
+        return { result: { ok: false, code: 'SYNC_IDENTITY_ERROR', error: `自動同步的裝置身分換不過去：${error}` }, needsSave: false, warning: null };
       }
       deviceId = rotated.identity.deviceId;
     }
@@ -523,7 +523,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         mode = { kind: 'unavailable', reason: 'loadFailed' };
         publish();
         const err = identityError(identityRes ?? { ok: false, code: 'IDENTITY_ERROR', error: '' });
-        return { result: { ok: false, code: err.code, error: `讀不到新同步的裝置身分檔：${err.message}` }, needsSave: false, warning: null };
+        return { result: { ok: false, code: err.code, error: `讀不到自動同步的裝置身分檔：${err.message}` }, needsSave: false, warning: null };
       }
       return adoptLoaded(await fetchResult(), identityRes.identity, options);
     })();
@@ -699,8 +699,8 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
     return [
       {
         id: 'legacy-cloud-backup',
-        // 第 6 階段 S5：用自己的雲端設定開著新同步時，設定頁已經沒有「上傳到雲端」，改叫它「啟用新同步前的舊雲端備份」
-        label: configSource === 'user' ? '啟用新同步前的舊雲端備份' : '設定頁「上傳到雲端」存的那份',
+        // 第 6 階段 S5：用自己的雲端設定開著新同步時，設定頁已經沒有「上傳到雲端」，改叫它「啟用自動同步前的舊雲端備份」
+        label: configSource === 'user' ? '啟用自動同步前的舊雲端備份' : '設定頁「上傳到雲端」存的那份',
         time: null,
         load: async () => {
           const res = await api.cloudDownload({ config, fileName: LEGACY_BACKUP_FILE });
@@ -1132,7 +1132,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
       ),
     async restorePoint(point) {
       const e = await getEngine();
-      if (!e || !screen) return { ok: false, error: '新同步還沒準備好' };
+      if (!e || !screen) return { ok: false, error: '自動同步還沒準備好' };
       // 第 6 階段：還沒通過檢查雲端時不讀回（讀回會先同步、建存檔點）
       const gateBlock = await passProbeGate(e, 'manual');
       if (gateBlock) {

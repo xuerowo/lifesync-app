@@ -26,7 +26,6 @@ import type {
   NewSyncSettingSetRequest,
   NewSyncSettingSetResult,
 } from '../shared/newSyncSetting.ts';
-import type { CleanupPlanResult, CleanupResult } from '../shared/legacyCleanup.ts';
 import type { UnusedImagesExecuteRequest, UnusedImagesPlanRequest, UnusedImagesPlanResult, UnusedImagesResult } from '../shared/unusedImages.ts';
 import type {
   BackupZipExportRequest,
@@ -414,12 +413,6 @@ export interface ElectronAPI {
    * 放在 deviceFile 給畫面確認主密碼），最多三個請求，不跟轉址
    */
   newSyncPreflight(config: CloudConfig): Promise<NewSyncPreflightResult>;
-  // 清掉舊版雲端檔案（第 6 階段 S8，src/shared/legacyCleanup.ts、electron/legacyCleanupWiring.ts）。
-  // 只在新同步用你自己的雲端設定開著時主程序才有處理程序（其他時候呼叫會被拒絕）
-  /** 列出雲端上的舊版檔案、算出要刪哪些；可以清時附一個權杖（只能用一次、10 分鐘內有效） */
-  legacyCleanupPlan(): Promise<CleanupPlanResult>;
-  /** 照權杖刪：主程序先跳一個 Windows 視窗最後確認（預設按鈕是「取消」），按了「刪除」才一個一個刪 */
-  legacyCleanupExecute(token: string): Promise<CleanupResult>;
   // 清掉沒用到的圖片（src/shared/unusedImages.ts、electron/unusedImagesWiring.ts）：只有電腦版、新同步關著時有用；
   // 新同步打開時兩個都回 NEW_SYNC_ENABLED、什麼都不做
   /** 列出這台電腦的圖庫和雲端 /gallery/ 裡沒用到的圖；refs 是畫面目前資料用到的每個圖片路徑。有東西可以清時附一個權杖（只能用一次、10 分鐘內有效） */

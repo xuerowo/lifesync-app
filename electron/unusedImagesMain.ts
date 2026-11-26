@@ -19,8 +19,8 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import type { WebDAVClient } from 'webdav';
-import { CleanupDavError, createCleanupDav } from './legacyCleanupMain.ts';
-import type { CleanupDav, CleanupDavAllow, DavOptions } from './legacyCleanupMain.ts';
+import { CleanupDavError, createCleanupDav } from './narrowCloudDav.ts';
+import type { CleanupDav, CleanupDavAllow, DavOptions } from './narrowCloudDav.ts';
 import { createSyncDavClient, guardModeFromEnv } from './guardedWebdav.ts';
 import type { DavCredentials, GuardMode } from './guardedWebdav.ts';
 import { DEFAULT_TIMEOUT_MS, errorInfoOf } from './syncDavHandlers.ts';
@@ -176,7 +176,7 @@ export function createUnusedImages(deps: UnusedImagesDeps): UnusedImages {
     }
     if (!connection) return { connection: null, dav: null };
     try {
-      return { connection, dav: createCleanupDav(connection, '', davOptions, unusedImagesDavAllow) };
+      return { connection, dav: createCleanupDav(connection, davOptions, unusedImagesDavAllow) };
     } catch (error) {
       return errorResult(error);
     }

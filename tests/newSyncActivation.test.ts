@@ -10,26 +10,33 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MOCK_PASSWORD, MOCK_USERNAME, startMockWebDav } from '../scripts/mock-webdav.ts';
 import type { MockRequestEntry, MockWebDavOptions, MockWebDavServer } from '../scripts/mock-webdav.ts';
 import {
+  ACTIVATION_SAVEPOINT_DISPLAY_NAME,
+  ACTIVATION_SAVEPOINT_STORED_NAME,
   CLOUD_EMPTY_TEXT,
-  DESKTOP_USER_PANEL_TITLE,
+  DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM,
+  DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE,
   DESKTOP_USER_WRONG_PASSWORD_TEXT,
   OLD_BACKUP_WHOLE_RESTORE_CONFIRM,
   PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM,
   PROBE_REDIRECT_TEXT,
+  activationSavepointText,
   describeBlockReason,
   describeNotice,
   describeSyncMode,
   describeSyncOutcome,
   desktopUserConfigMissingText,
+  desktopUserSavepointName,
   galleryProbeText,
   joinedText,
   legacyCopyProgressText,
   legacyCopyResultText,
   oldBackupWholeRestoreConfirm,
   restoredText,
+  WHOLE_RESTORE_SYNC_NOTE,
   withWholeRestoreSyncNote,
 } from '../src/domain/newSyncText.ts';
 import { galleryCopyRecordText } from '../src/domain/newSyncEnableText.ts';
+import type { RestorePoint } from '../src/sync/savepoints.ts';
 import { createDesktopSync, detectDesktopSync, pickConfigSource } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps } from '../src/platform/desktopSync.ts';
 import type { GalleryProbeResult, LegacyCopyResult } from '../src/platform/legacyGalleryCopy.ts';
@@ -872,9 +879,7 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
     stats: { downloaded: 0, unchanged: 0, merged: 0, uploaded: false, versionsCreated: 0, versionsPruned: 0, savepointsUploaded: 0 },
   });
 
-  it('標題、主密碼解不開、缺設定', () => {
-    expect(DESKTOP_USER_PANEL_TITLE).toBe('雲端同步');
-    expect(DESKTOP_USER_PANEL_TITLE).not.toContain('測試中');
+  it('主密碼解不開、缺設定', () => {
     expect(describeBlockReason('wrongPassword', undefined, 'desktopUser')).toBe(DESKTOP_USER_WRONG_PASSWORD_TEXT);
     // 沙盒的說法一個字都沒變
     expect(describeBlockReason('wrongPassword')).toBe('雲端上的資料用這台的主密碼解不開。請確認這台的主密碼和另一台一樣。');
@@ -888,7 +893,11 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
     expect(describeBlockReason('cloudEmpty', undefined, 'desktopUser')).toBe(CLOUD_EMPTY_TEXT);
     expect(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never, 'desktopUser')).toBe(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never));
     expect(restoredText('C:\\b.json', 'desktopUser')).toBe(restoredText('C:\\b.json'));
-    expect(withWholeRestoreSyncNote('x', 'desktopUser')).toBe(withWholeRestoreSyncNote('x'));
+    // 整份還原的補充說明：電腦版（desktopUser）叫「自動同步」，沙盒照原本的說法
+    expect(withWholeRestoreSyncNote('x', 'desktopUser')).toBe(`x\n\n${DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE}`);
+    expect(DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE).toBe(WHOLE_RESTORE_SYNC_NOTE.replace('新同步已經打開', '自動同步已經打開'));
+    expect(DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE).toContain('自動同步已經打開');
+    expect(withWholeRestoreSyncNote('x')).toBe(`x\n\n${WHOLE_RESTORE_SYNC_NOTE}`);
     expect(describeSyncOutcome({ ...blocked('busy') }, { device: 'desktopUser' })).toEqual(describeSyncOutcome(blocked('busy')));
     const join: SyncOutcome = { status: 'synced', started: 'join', changed: true, notices: [], stats: blocked('busy').stats };
     expect(describeSyncOutcome(join, { joinBackupPath: 'C:\\j.json', device: 'desktopUser' }).text).toBe(joinedText('C:\\j.json'));
@@ -899,7 +908,9 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
 
   it('B17：「載入最近備份」的確認，手機有自己的說法；電腦（沙盒、desktopUser）照原本的', () => {
     expect(oldBackupWholeRestoreConfirm()).toBe(OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
-    expect(oldBackupWholeRestoreConfirm('desktopUser')).toBe(OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
+    expect(oldBackupWholeRestoreConfirm('desktopUser')).toBe(DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
+    expect(DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).toContain('開始自動同步之前存的');
+    expect(DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).not.toContain('新同步');
     expect(oldBackupWholeRestoreConfirm('phoneUser')).toBe(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
     expect(oldBackupWholeRestoreConfirm('phoneTest')).toBe(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
     expect(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).not.toContain('新同步');
@@ -910,5 +921,47 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
         '按「取消」：另一台不受影響，這台改用雲端上目前的資料。這份備份的內容會先另外存一份，之後還找得回來。\n\n' +
         '雲端上還沒有資料時，兩個選擇的結果一樣。',
     );
+  });
+});
+
+// ── 電腦版看到的名稱是「自動同步」（存在資料裡的名稱不變）──────────────────────
+
+describe('「啟用新同步」存檔點：電腦版顯示成「啟用自動同步」，資料裡的名稱不變', () => {
+  it('存在資料裡的名稱還是「啟用新同步」（和 newSyncActivation.ts 的 ACTIVATION_SAVEPOINT_NAME 一樣）', () => {
+    expect(ACTIVATION_SAVEPOINT_NAME).toBe('啟用新同步');
+    expect(ACTIVATION_SAVEPOINT_STORED_NAME).toBe(ACTIVATION_SAVEPOINT_NAME);
+    expect(ACTIVATION_SAVEPOINT_DISPLAY_NAME).toBe('啟用自動同步');
+  });
+
+  it('desktopUserSavepointName：只換名稱是「啟用新同步」的存檔點，其他原樣回傳', () => {
+    const base = { type: 'savepoint', id: 'a', kind: 'manual', nameKnown: true, time: 1, deviceId: 'aaaaaaaaaaaa', local: true, cloud: true, pending: false };
+    const activation = { ...base, name: '啟用新同步' } as unknown as RestorePoint;
+    const other = { ...base, name: '整理前' } as unknown as RestorePoint;
+    const version = { type: 'version', id: 'v', time: 2 } as unknown as RestorePoint;
+    expect(desktopUserSavepointName(activation)).toMatchObject({ name: '啟用自動同步', id: 'a' });
+    // 沒有改到傳進來的那一份
+    expect(activation).toMatchObject({ name: '啟用新同步' });
+    expect(desktopUserSavepointName(other)).toBe(other);
+    expect(desktopUserSavepointName(version)).toBe(version);
+  });
+
+  it('建立存檔點的結果訊息用「啟用自動同步」', () => {
+    expect(activationSavepointText('created').text).toBe('已經建立存檔點「啟用自動同步」。');
+    expect(activationSavepointText('pendingUpload').text).toContain('「啟用自動同步」');
+  });
+
+  it('電腦版（desktopUser）看到的錯誤說法不再講「新同步」，手機、沙盒的說法不變', () => {
+    expect(DESKTOP_USER_WRONG_PASSWORD_TEXT).not.toContain('新同步');
+    expect(DESKTOP_USER_WRONG_PASSWORD_TEXT).toContain('先把「自動同步」關掉');
+    expect(describeBlockReason('conversionFailed', 'X1', 'desktopUser')).toBe('這台的資料有地方要先整理，才能開始自動同步（代號：X1）。');
+    expect(describeBlockReason('conversionFailed', 'X1')).toBe('這台的資料有地方要先整理，才能開始新同步（代號：X1）。');
+    expect(describeBlockReason('conversionFailed', 'X1', 'phoneUser')).toBe('這台的資料有地方要先整理，才能開始新同步（代號：X1）。');
+    const stats = { downloaded: 0, unchanged: 0, merged: 0, uploaded: true, versionsCreated: 0, versionsPruned: 0, savepointsUploaded: 0 };
+    const started: SyncOutcome = { status: 'synced', started: 'convert', changed: true, notices: [], stats };
+    expect(describeSyncOutcome(started, { device: 'desktopUser' }).text).toBe('已經開始自動同步，這台的資料已經上傳到雲端。');
+    expect(describeSyncOutcome(started).text).toBe('已經開始新同步，這台的資料已經上傳到雲端。');
+    const probeError: SyncOutcome = { status: 'error', step: 'probe', code: 'UNSUPPORTED_METHOD', message: 'x', notices: [], stats };
+    expect(describeSyncOutcome(probeError, { device: 'desktopUser' }).text).toContain('自動同步一定要用到的動作');
+    expect(describeSyncOutcome(probeError, { device: 'desktopUser' }).text).not.toContain('新同步');
   });
 });

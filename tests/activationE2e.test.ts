@@ -9,8 +9,6 @@ import {
   E2E_MOCK_PORT,
   OTHER_MOCK_PORT,
   RUN_ORDER,
-  backdateEnabledAt,
-  checkCleanupRequests,
   diffTrees,
   e2eCloudConfig,
   emulatorBusyReason,
@@ -47,8 +45,8 @@ describe('參數', () => {
     expect(parseActivationArgs([])).toMatchObject({ only: null, skipBuild: false, keep: false, serial: null })
     expect(scenarioOrder(null)).toEqual(RUN_ORDER)
     expect([...RUN_ORDER].sort()).toEqual([...ACTIVATION_SCENARIO_IDS])
-    const o = parseActivationArgs(['--only', 'a9, A1', '--skip-build', '--keep'])
-    expect(scenarioOrder(o.only)).toEqual(['A1', 'A9'])
+    const o = parseActivationArgs(['--only', 'a8, A1', '--skip-build', '--keep'])
+    expect(scenarioOrder(o.only)).toEqual(['A1', 'A8'])
     expect(o).toMatchObject({ skipBuild: true, keep: true })
   })
 
@@ -115,33 +113,6 @@ describe('A4：探測要在第一次資料 PUT 之前', () => {
     expect(isLifeSyncPath('/LifeSync/sync/a.lsync')).toBe(true)
     expect(isLifeSyncPath('/LifeSyncOther')).toBe(false)
     expect(isLifeSyncPath('/lifesync_backup_e2ee.dat')).toBe(false)
-  })
-})
-
-describe('A9：清理只准刪單一檔案', () => {
-  const before = new Set(['/lifesync_backup_e2ee.dat', '/gallery/a.png.e2ee'])
-
-  it('刪清理前就有的檔：沒問題', () => {
-    const r = checkCleanupRequests([req('PROPFIND', '/gallery'), req('DELETE', '/gallery/a.png.e2ee', 204), req('DELETE', '/lifesync_backup_e2ee.dat', 204)], before)
-    expect(r.notFiles).toEqual([])
-    expect(r.otherWrites).toEqual([])
-    expect(r.deletes).toEqual(['/gallery/a.png.e2ee', '/lifesync_backup_e2ee.dat'])
-  })
-
-  it('刪資料夾、刪不認得的路徑、任何寫入：抓出來', () => {
-    const r = checkCleanupRequests([req('DELETE', '/gallery'), req('DELETE', '/LifeSync'), req('PUT', '/x'), req('MOVE', '/gallery/a.png.e2ee')], before)
-    expect(r.notFiles).toEqual(['/gallery', '/LifeSync'])
-    expect(r.otherWrites.map((x) => x.method)).toEqual(['PUT', 'MOVE'])
-  })
-
-  it('enabledAt 往前調；格式不對、不是開著的不改', () => {
-    const now = Date.UTC(2026, 10, 25)
-    const setting = { v: 1, enabled: true, enabledAt: now - 1000, disabledAt: null, activation: { completedAt: now } }
-    const r = backdateEnabledAt(JSON.stringify(setting), now, 8)
-    expect(r.setting.enabledAt).toBe(now - 8 * 24 * 60 * 60 * 1000)
-    expect(JSON.parse(r.text)).toEqual({ ...setting, enabledAt: now - 8 * 24 * 60 * 60 * 1000 })
-    expect(() => backdateEnabledAt(JSON.stringify({ ...setting, enabled: false }), now, 8)).toThrow()
-    expect(() => backdateEnabledAt(JSON.stringify({ ...setting, extra: 1 }), now, 8)).toThrow()
   })
 })
 

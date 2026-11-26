@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
+import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ChevronDown, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { ALARM_TEST_PANEL_IN_BUILD, isTestBuild } from '../../platform/buildInfo.ts';
 import { detectPlatform } from '../../platform/detect.ts';
@@ -18,8 +18,7 @@ import { withWholeRestoreSyncNote } from '../../domain/newSyncText.ts';
 import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 import { RESTORE_NEEDS_SYNC } from '../../sync/engine.ts';
 import NewSyncPanel from './NewSyncPanel.tsx';
-import NewSyncActivationCard from './NewSyncActivationCard.tsx';
-import LegacyCleanupCard from './LegacyCleanupCard.tsx';
+import AutoSyncSwitch from './AutoSyncSwitch.tsx';
 import UnusedImagesBlock from './UnusedImagesBlock.tsx';
 import { imageReferencesOf } from '../../shared/unusedImages.ts';
 import { DESKTOP_USER_CLOUD_SETTINGS_TITLE, MASTER_LOCKED_NOTE } from '../../domain/newSyncEnableText.ts';
@@ -37,8 +36,11 @@ import {
 const errMessage = (err: unknown): string | undefined => (err as { message?: string }).message;
 
 // 手機上的雲端由「雲端同步」區塊（NewSyncPanel 的 variant 'phone'）管，舊的「雲端加密備份」區塊整個不顯示（plan D11）。
-// 完整備份和圖庫（手機版第 5 階段）：手機、電腦版新同步打開時，完整備份改成一個 zip 檔（BackupZipActions），
-// 圖庫改成自動同步（GalleryCard）；電腦版新同步沒打開時（你裝的電腦版）照舊是資料夾備份和舊的上傳圖庫／下載圖庫。
+// 電腦版（不是手機、也不是沙盒）的雲端全部放在最上面的一張「雲端」卡片裡：最上面一顆「自動同步」開關（AutoSyncSwitch），
+// 開關關著時是雲端設定、測試連線、上傳到雲端、從雲端還原、舊的上傳圖庫／下載圖庫；開著時是同步狀態和立即同步、圖庫同步狀態、
+// 存檔點，最後是預設收起來的雲端設定。沙盒（--new-sync，測試用）照舊是「新同步（測試中）」加「雲端加密備份」兩張卡片。
+// 完整備份和圖庫（手機版第 5 階段）：手機、電腦版自動同步打開時，完整備份改成一個 zip 檔（BackupZipActions），
+// 圖庫改成自動同步（GalleryCard）；電腦版自動同步沒打開時照舊是資料夾備份和舊的上傳圖庫／下載圖庫。
 
 // 舊的雲端圖庫備份（上傳圖庫／下載圖庫，只在電腦版新同步沒打開時）的說明
 const COMPUTER_GALLERY_NOTE =
@@ -59,7 +61,13 @@ const SettingsView = () => {
   const newBackup = onPhone || Boolean(newSync);
   // 第 6 階段：安裝版的電腦用自己的雲端設定開著新同步（沙盒 --new-sync 是 'test'，畫面照舊）
   const userSync = !onPhone && newSync?.configSource === 'user';
+  // 沙盒（--new-sync，測試用雲端設定）：畫面照舊，用戶看不到
+  const sandboxSync = !onPhone && Boolean(newSync) && !userSync;
+  // 電腦版的「雲端」卡片：自動同步開著（userSync）或關著（沒有 newSync）時都用同一張
+  const desktopCloud = !onPhone && !sandboxSync;
   const [showAlarmTest, setShowAlarmTest] = useState(false);
+  // 自動同步開著時，「雲端設定」預設收起來
+  const [cloudSettingsOpen, setCloudSettingsOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -443,109 +451,19 @@ const SettingsView = () => {
             </div>
   );
 
-  return (
-    <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
-      {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
-          也做成一張卡片插在這一層（手機鬧鐘設定是 PhoneAlarmCard、雲端圖庫是 GalleryCard）；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
+  // 設定教學的開關按鈕和教學內容
+  const renderHelpButton = () => (
+    <button
+      onClick={() => setShowHelp(!showHelp)}
+      className={`flex items-center gap-2 px-3 md:px-4 py-1.5 md:py-2 rounded-full transition-all font-bold text-[10px] md:text-xs ${showHelp ? 'bg-sky-500 text-white shadow-lg' : 'bg-sky-100 text-sky-500 hover:bg-sky-200'}`}
+    >
+      <HelpCircle className="w-3.5 h-3.5 md:w-4 md:h-4" />
+      {showHelp ? '關閉教學' : '設定教學'}
+    </button>
+  );
 
-      {/* 新同步：手機上一定有（「雲端同步」，控制器沒建好時顯示原因）。電腦版：沙盒加 --new-sync 時是「新同步（測試中）」；
-          用自己的雲端設定開著時是「雲端同步」（variant desktopUser）；關著時這裡什麼都不放，
-          「自動同步」小區塊在下面「雲端加密備份」卡片裡（第 6 階段） */}
-      {onPhone ? (
-        newSync && newSyncStatus ? (
-          <NewSyncPanel
-            sync={newSync}
-            status={newSyncStatus}
-            variant="phone"
-            testBuild={testBuild}
-            cloudSettings={<PhoneCloudSettings testBuild={testBuild} />}
-          />
-        ) : (
-          <PhoneSyncFallback testBuild={testBuild} />
-        )
-      ) : newSync && newSyncStatus ? (
-        userSync ? (
-          <NewSyncPanel
-            sync={newSync}
-            status={newSyncStatus}
-            variant="desktopUser"
-            desktopUser={{
-              settingApi: typeof window === 'undefined' ? undefined : window.electronAPI,
-              flushPendingSave,
-              cleanupSlot: <LegacyCleanupCard api={typeof window === 'undefined' ? undefined : window.electronAPI} disabled={isSyncing} />,
-            }}
-          />
-        ) : (
-          <NewSyncPanel sync={newSync} status={newSyncStatus} />
-        )
-      ) : null}
-
-      {/* 本機完整備份 */}
-      <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-center text-sky-950">
-        <h2 className="text-2xl md:text-3xl font-black mb-8 md:mb-12 text-sky-900 flex items-center justify-center gap-3 md:gap-4 text-sky-950">
-          <Settings2 className="w-8 h-8 md:w-10 md:h-10 text-sky-500" /> 本機完整備份
-        </h2>
-        {newBackup ? (
-          <BackupZipActions
-            device={onPhone ? 'phone' : 'computer'}
-            syncDevice={syncDevice}
-            sync={newSync}
-            syncActive={newSyncStatus?.mode === 'active'}
-            data={data}
-            busy={isSyncing}
-            setBusy={setIsSyncing}
-            clearProgress={() => setSyncProgress(null)}
-          />
-        ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8 text-sky-950">
-          <button
-            disabled={isSyncing}
-            onClick={handleFullExport}
-            className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-sky-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
-          >
-            <FolderOpen className="w-10 h-10 md:w-12 md:h-12 mx-auto mb-4 text-sky-500 group-hover:scale-110 transition-transform" />
-            <h3 className="text-base md:text-lg font-black text-sky-900 mb-2">匯出完整備份</h3>
-            <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950">包含所有資料與圖庫圖片</p>
-          </button>
-          <button
-            disabled={isSyncing}
-            onClick={handleFullImport}
-            className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-emerald-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
-          >
-            <Upload className="w-10 h-10 md:w-12 md:h-12 mx-auto mb-4 text-emerald-400 group-hover:scale-110 transition-transform" />
-            <h3 className="text-base md:text-lg font-black text-sky-900 mb-2 text-sky-950">還原完整備份</h3>
-            <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950 text-sky-950">選擇之前匯出的備份資料夾來還原</p>
-          </button>
-        </div>
-        )}
-        <div className="mt-6 md:mt-8 text-sky-950">
-            <label className="text-[9px] md:text-[10px] font-black text-sky-300 hover:text-sky-500 cursor-pointer transition-colors text-sky-950">
-                進階：只匯入資料檔（.json，不含圖片）
-                <input type="file" accept=".json,application/json" className="hidden" onChange={handleJsonImportOnly} />
-            </label>
-        </div>
-      </div>
-
-      {/* 雲端加密備份（手機上不顯示：手機的雲端由上面的「雲端同步」管） */}
-      {!onPhone && (
-      <div className="bg-gradient-to-br from-sky-50/50 to-white/50 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-sky-100 shadow-xl text-sky-950">
-        <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 md:mb-8 gap-4 text-sky-950">
-          <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3 md:gap-4 text-sky-950">
-            <Cloud className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> {userSync ? DESKTOP_USER_CLOUD_SETTINGS_TITLE : '雲端加密備份'}
-          </h2>
-          <div className="flex flex-wrap items-center gap-2 md:gap-4 text-sky-950">
-            <button 
-                onClick={() => setShowHelp(!showHelp)}
-                className={`flex items-center gap-2 px-3 md:px-4 py-1.5 md:py-2 rounded-full transition-all font-bold text-[10px] md:text-xs ${showHelp ? 'bg-sky-500 text-white shadow-lg' : 'bg-sky-100 text-sky-500 hover:bg-sky-200'}`}
-            >
-                <HelpCircle className="w-3.5 h-3.5 md:w-4 md:h-4" /> 
-                {showHelp ? '關閉教學' : '設定教學'}
-            </button>
-          </div>
-        </div>
-
-        {/* 教學區塊 */}
-        {showHelp && (
+  const renderCloudHelp = () =>
+    showHelp ? (
             <div className="mb-8 md:mb-10 bg-white/90 rounded-3xl md:rounded-[40px] border-2 border-sky-200 overflow-hidden shadow-2xl animate-in slide-down text-sky-950">
                 <div className="p-4 md:p-10 space-y-8 md:space-y-10">
                     <div className="flex items-center gap-3 md:gap-4 text-sky-900 font-black text-lg md:text-xl border-b-2 border-sky-50 pb-5 md:pb-6 text-sky-950">
@@ -684,9 +602,10 @@ const SettingsView = () => {
                     <ChevronUp className="w-4 h-4 md:w-5 md:h-5" /> 我明白了，收起教學
                 </button>
             </div>
-        )}
+    ) : null;
 
-        <div className="space-y-4 md:space-y-6 text-left text-sky-950">
+  // 雲端設定的欄位：網址、帳號、應用程式密碼、主密碼
+  const renderCloudFields = () => (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 text-sky-950">
             <div className="space-y-2">
               <label className="text-xs md:text-sm font-bold text-sky-700 ml-3 md:ml-4">WebDAV 伺服器網址</label>
@@ -826,9 +745,10 @@ const SettingsView = () => {
             </div>
             )}
           </div>
+  );
 
-          {/* 雲端備份按鈕 */}
-          <div className="pt-2 md:pt-4 space-y-4">
+  // 測試連線、上傳到雲端、從雲端還原（自動同步開著時只有測試連線）
+  const renderCloudButtons = () => (
             <div className="flex flex-wrap max-md:flex-col gap-3 md:gap-4 text-sky-950">
               <button
                 onClick={testCloudConnection}
@@ -845,7 +765,7 @@ const SettingsView = () => {
                 {isSyncing ? <RefreshCw className="w-4 h-4 md:w-5 md:h-5 animate-spin" /> : <Cloud className="w-4 h-4 md:w-5 md:h-5 text-sky-500" />}
                 上傳到雲端
               </button>}
-              {/* 用自己的雲端設定開著新同步時不提供：舊的整份備份在「雲端同步」的還原清單裡（「啟用新同步前的舊雲端備份」，S5） */}
+              {/* 用自己的雲端設定開著自動同步時不提供：舊的整份備份在「雲端」卡片的還原清單裡（「啟用新同步前的舊雲端備份」，S5） */}
               {!userSync && <button
                 disabled={isSyncing}
                 onClick={handleCloudDownload}
@@ -855,31 +775,201 @@ const SettingsView = () => {
                 從雲端還原
               </button>}
             </div>
+  );
 
-            {/* 雲端圖庫：新同步打開時改成自動同步（下面的「雲端圖庫」卡片），不顯示舊的上傳圖庫／下載圖庫 */}
-            {!newSync && renderGalleryBlock()}
-
-            {/* 自動同步（電腦版、新同步關著時）：一顆「啟用自動同步」按鈕，按下去自動檢查再啟用（S4） */}
-            {!onPhone && !newSync && (
-              <NewSyncActivationCard
-                data={data}
-                masterEditing={masterState.changed}
-                busy={isSyncing}
-                api={typeof window === 'undefined' ? undefined : window.electronAPI}
-                flushPendingSave={flushPendingSave}
-              />
-            )}
-          </div>
-
-          {testResult && (
+  const renderTestResult = () =>
+    testResult ? (
             <div className={`p-3 md:p-4 rounded-xl md:rounded-2xl text-xs md:text-sm font-bold whitespace-pre-line break-words ${testResult.includes('成功') ? 'bg-emerald-100 text-emerald-600 shadow-sm' : 'bg-red-100 text-red-600 shadow-sm'}`}>
               {testResult}
             </div>
-          )}
+          
+    ) : null;
 
-          <p className="text-[10px] md:text-xs text-sky-400 font-medium px-2 md:px-4 text-sky-950">
+  const renderCloudNote = () => (
+<p className="text-[10px] md:text-xs text-sky-400 font-medium px-2 md:px-4 text-sky-950">
             * 提醒：上傳到雲端的資料和圖片，都會先在這台電腦加密，雲端服務商看不到內容（圖片的檔名不會加密）。
           </p>
+  );
+
+  // 自動同步開著時：預設收起來的「雲端設定」（主密碼唯讀；只有測試連線，沒有上傳到雲端、從雲端還原）
+  const renderCollapsibleCloudSettings = () => (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={() => setCloudSettingsOpen((open) => !open)}
+        aria-expanded={cloudSettingsOpen}
+        aria-controls="cloud-settings-body"
+        className="w-full flex items-center justify-between gap-3 p-4 md:p-5 rounded-2xl bg-white/70 border border-sky-100 hover:border-sky-300 transition-colors text-left"
+      >
+        <span className="flex items-center gap-2 text-base md:text-lg font-black text-sky-900">
+          <Server className="w-5 h-5 text-sky-500" /> {DESKTOP_USER_CLOUD_SETTINGS_TITLE}
+        </span>
+        <span className="flex items-center gap-1 text-xs md:text-sm font-bold text-sky-600">
+          {cloudSettingsOpen ? '收起來' : '展開'}
+          {cloudSettingsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+        </span>
+      </button>
+      {cloudSettingsOpen && (
+        <div id="cloud-settings-body" className="space-y-4 md:space-y-6 text-left text-sky-950">
+          <div className="flex justify-end">{renderHelpButton()}</div>
+          {renderCloudHelp()}
+          {renderCloudFields()}
+          <div className="pt-2 md:pt-4 space-y-4">
+            {renderCloudButtons()}
+            {renderTestResult()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  // 自動同步關著時：雲端設定（展開，因為要用）、測試連線、上傳到雲端、從雲端還原、雲端圖庫備份
+  const renderOffCloudBlocks = () => (
+    <div className="space-y-4 md:space-y-6 text-left text-sky-950">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
+          <Server className="w-5 h-5 text-sky-500" /> {DESKTOP_USER_CLOUD_SETTINGS_TITLE}
+        </h3>
+        {renderHelpButton()}
+      </div>
+      {renderCloudHelp()}
+      {renderCloudFields()}
+      <div className="pt-2 md:pt-4 space-y-4">
+        {renderCloudButtons()}
+        {renderTestResult()}
+        {/* 舊的雲端圖庫備份（自動同步打開時改成自動同步，不顯示上傳圖庫／下載圖庫） */}
+        {renderGalleryBlock()}
+      </div>
+      {renderCloudNote()}
+    </div>
+  );
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6 md:space-y-8 animate-in slide-up pb-20 text-sky-950">
+      {/* 設定頁由一張張卡片組成（都是這一層的直接子元素，間距由 space-y 管）。之後要加的卡片
+          也做成一張卡片插在這一層（手機鬧鐘設定是 PhoneAlarmCard、雲端圖庫是 GalleryCard）；手機上的按鈕列用 max-md:flex-col 排成整排寬 */}
+
+      {/* 手機：「雲端同步」一定有（控制器沒建好時顯示原因）。
+          電腦版（安裝版）：一張「雲端」卡片，最上面是「自動同步」開關；關著時是雲端設定和備份按鈕，開著時是同步狀態、圖庫、存檔點，
+          最後是收起來的雲端設定。沙盒加 --new-sync 時另外有「新同步（測試中）」（用戶看不到），照舊 */}
+      {onPhone ? (
+        newSync && newSyncStatus ? (
+          <NewSyncPanel
+            sync={newSync}
+            status={newSyncStatus}
+            variant="phone"
+            testBuild={testBuild}
+            cloudSettings={<PhoneCloudSettings testBuild={testBuild} />}
+          />
+        ) : (
+          <PhoneSyncFallback testBuild={testBuild} />
+        )
+      ) : sandboxSync && newSync && newSyncStatus ? (
+        <NewSyncPanel sync={newSync} status={newSyncStatus} />
+      ) : null}
+
+      {desktopCloud && (
+        <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-sky-950 space-y-6">
+          <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
+            <Cloud className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 雲端
+          </h2>
+          <AutoSyncSwitch
+            enabled={userSync}
+            data={data}
+            masterEditing={masterState.changed}
+            busy={isSyncing}
+            api={typeof window === 'undefined' ? undefined : window.electronAPI}
+            flushPendingSave={flushPendingSave}
+          />
+          {userSync ? (
+            newSync && newSyncStatus ? (
+              <NewSyncPanel
+                sync={newSync}
+                status={newSyncStatus}
+                variant="desktopUser"
+                gallerySlot={<GalleryCard platform="desktop" disabled={isSyncing} embedded />}
+                footerSlot={renderCollapsibleCloudSettings()}
+              />
+            ) : (
+              renderCollapsibleCloudSettings()
+            )
+          ) : (
+            renderOffCloudBlocks()
+          )}
+        </div>
+      )}
+
+      {/* 本機完整備份 */}
+      <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-white/60 shadow-xl text-center text-sky-950">
+        <h2 className="text-2xl md:text-3xl font-black mb-8 md:mb-12 text-sky-900 flex items-center justify-center gap-3 md:gap-4 text-sky-950">
+          <Settings2 className="w-8 h-8 md:w-10 md:h-10 text-sky-500" /> 本機完整備份
+        </h2>
+        {newBackup ? (
+          <BackupZipActions
+            device={onPhone ? 'phone' : 'computer'}
+            syncDevice={syncDevice}
+            sync={newSync}
+            syncActive={newSyncStatus?.mode === 'active'}
+            data={data}
+            busy={isSyncing}
+            setBusy={setIsSyncing}
+            clearProgress={() => setSyncProgress(null)}
+          />
+        ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8 text-sky-950">
+          <button
+            disabled={isSyncing}
+            onClick={handleFullExport}
+            className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-sky-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
+          >
+            <FolderOpen className="w-10 h-10 md:w-12 md:h-12 mx-auto mb-4 text-sky-500 group-hover:scale-110 transition-transform" />
+            <h3 className="text-base md:text-lg font-black text-sky-900 mb-2">匯出完整備份</h3>
+            <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950">包含所有資料與圖庫圖片</p>
+          </button>
+          <button
+            disabled={isSyncing}
+            onClick={handleFullImport}
+            className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-white/60 border-2 border-white hover:border-emerald-400 transition-all group shadow-sm disabled:opacity-50 text-sky-950"
+          >
+            <Upload className="w-10 h-10 md:w-12 md:h-12 mx-auto mb-4 text-emerald-400 group-hover:scale-110 transition-transform" />
+            <h3 className="text-base md:text-lg font-black text-sky-900 mb-2 text-sky-950">還原完整備份</h3>
+            <p className="text-[8px] md:text-[10px] font-bold text-sky-300 uppercase tracking-widest text-sky-950 text-sky-950">選擇之前匯出的備份資料夾來還原</p>
+          </button>
+        </div>
+        )}
+        <div className="mt-6 md:mt-8 text-sky-950">
+            <label className="text-[9px] md:text-[10px] font-black text-sky-300 hover:text-sky-500 cursor-pointer transition-colors text-sky-950">
+                進階：只匯入資料檔（.json，不含圖片）
+                <input type="file" accept=".json,application/json" className="hidden" onChange={handleJsonImportOnly} />
+            </label>
+        </div>
+      </div>
+
+      {/* 雲端加密備份（只有沙盒：電腦版和手機的雲端都在上面的卡片裡） */}
+      {sandboxSync && (
+      <div className="bg-gradient-to-br from-sky-50/50 to-white/50 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-sky-100 shadow-xl text-sky-950">
+        <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 md:mb-8 gap-4 text-sky-950">
+          <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3 md:gap-4 text-sky-950">
+            <Cloud className="w-6 h-6 md:w-8 md:h-8 text-sky-500" /> 雲端加密備份
+          </h2>
+          <div className="flex flex-wrap items-center gap-2 md:gap-4 text-sky-950">
+            {renderHelpButton()}
+          </div>
+        </div>
+
+        {renderCloudHelp()}
+
+        <div className="space-y-4 md:space-y-6 text-left text-sky-950">
+          {renderCloudFields()}
+
+          {/* 雲端備份按鈕 */}
+          <div className="pt-2 md:pt-4 space-y-4">
+            {renderCloudButtons()}
+          </div>
+
+          {renderTestResult()}
+
+          {renderCloudNote()}
         </div>
       </div>
       )}
@@ -887,8 +977,8 @@ const SettingsView = () => {
       {/* 專注計時的鬧鐘（只有手機）：設定有沒有問題、「重新帶我設定」 */}
       {onPhone && <PhoneAlarmCard />}
 
-      {/* 雲端圖庫（手機、電腦版新同步打開時）：圖片自動同步的狀態；手機還有「下載全部圖片」 */}
-      {newBackup && <GalleryCard platform={onPhone ? 'phone' : 'desktop'} disabled={isSyncing} />}
+      {/* 雲端圖庫（手機、沙盒）：圖片自動同步的狀態；手機還有「下載全部圖片」。安裝版電腦的在上面「雲端」卡片裡面 */}
+      {(onPhone || sandboxSync) && <GalleryCard platform={onPhone ? 'phone' : 'desktop'} disabled={isSyncing} />}
 
       {/* 鬧鐘紀錄與小測試（只有 Android 測試版有，正式版永遠不顯示） */}
       {AlarmTestPanel && testBuild && (

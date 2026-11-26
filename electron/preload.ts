@@ -102,10 +102,6 @@ const electronAPI: ElectronAPI = {
   newSyncSettingSet: (request) => ipcRenderer.invoke('new-sync-setting-set', request),
   newSyncActivationRecord: (patch) => ipcRenderer.invoke('new-sync-activation-record', patch),
   newSyncPreflight: (config) => ipcRenderer.invoke('new-sync-preflight', config),
-  // 清掉舊版雲端檔案（頻道名稱見 src/shared/legacyCleanup.ts 的 LEGACY_CLEANUP_IPC）：
-  // 只在新同步用你自己的雲端設定開著時主程序才有處理程序
-  legacyCleanupPlan: () => ipcRenderer.invoke('legacy-cleanup-plan'),
-  legacyCleanupExecute: (token) => ipcRenderer.invoke('legacy-cleanup-execute', { token: String(token ?? '') }),
   // 清掉沒用到的圖片（頻道名稱見 src/shared/unusedImages.ts 的 UNUSED_IMAGES_IPC）：資料格式主程序會再檢查一次
   unusedImagesPlan: (request) => ipcRenderer.invoke('unused-images-plan', { refs: request?.refs }),
   unusedImagesExecute: (request) => ipcRenderer.invoke('unused-images-execute', { token: request?.token, refs: request?.refs }),

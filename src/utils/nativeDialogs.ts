@@ -6,8 +6,8 @@
 // 關掉後再把焦點還給頁面。呼叫端照舊寫 alert(...)／confirm(...)，不用改。
 // 瀏覽器模式（沒有 electronAPI）維持瀏覽器原本的對話框。
 //
-// 另外有 confirmDestructive(...)（第 6 階段）：會改資料、不能輕易復原的確認（啟用時換成雲端的資料、關閉新同步、
-// 清掉舊版雲端檔案…），訊息框的預設按鈕（按 Enter）是「取消」。一般的 confirm 預設是「確定」，行為不變。
+// 另外有 confirmDestructive(...)（第 6 階段）：會改資料、不能輕易復原的確認（啟用時換成雲端的資料、關閉自動同步、
+// 清掉沒用到的圖片…），訊息框的預設按鈕（按 Enter）是「取消」。一般的 confirm 預設是「確定」，行為不變。
 // 電腦版裝在 window.confirmDestructive（自動測試可以像 window.confirm 一樣換掉它）；沒有時（瀏覽器模式、手機）用一般的 confirm。
 
 import type { ElectronAPI } from '../types/electronApi.ts';

@@ -10,8 +10,6 @@ import { createSyncIdentityStore, isNewSyncEnabled, newSyncConfigSource, recordC
 import { setupCloseSync, setupNewSyncMainHandlers } from './newSyncMain.ts';
 import type { CloseSyncHandle } from './newSyncMain.ts';
 import { createNewSyncSettingStore, dataFileHasSyncMeta, dataFileSyncDataSetId, setupNewSyncSettingHandlers } from './newSyncSetting.ts';
-import { createLegacyCleanup } from './legacyCleanupMain.ts';
-import { readDataFileSyncMeta, readUserCloudConnection, sandboxDialogAnswer, setupLegacyCleanupHandlers } from './legacyCleanupWiring.ts';
 import { createUnusedImages } from './unusedImagesMain.ts';
 import { moveToSandboxTrash, readDiskImageRefs, sandboxRecentMs, sandboxTrashDir, sandboxUnusedImagesDialogAnswer, setupUnusedImagesHandlers, userCloudConnectionOrNull } from './unusedImagesWiring.ts';
 import { createGalleryLock, GALLERY_BUSY_MESSAGE } from './galleryLock.ts';
@@ -361,24 +359,6 @@ setupNewSyncSettingHandlers(ipcMain, {
     app.quit();
   },
 });
-
-// 清掉舊版雲端檔案（第 6 階段 S8、WP8；electron/legacyCleanupWiring.ts）：只有新同步用你自己的雲端設定開著時才註冊。
-// 雲端設定、_sync 每次從資料檔讀（只讀）；最後確認是主程序的 Windows 訊息框（預設按鈕是「取消」）。
-// 沙盒裡另外設 LIFESYNC_SANDBOX_CLEANUP_DIALOG=confirm|cancel 時不跳視窗、照那個值回答（只給自動測試用）
-if (NEW_SYNC_ENABLED && NEW_SYNC_CONFIG_SOURCE === 'user') {
-  setupLegacyCleanupHandlers(ipcMain, {
-    cleanup: createLegacyCleanup({
-      getConfig: () => ({
-        connection: readUserCloudConnection(storage.dataFile, decryptSecret),
-        deviceId: syncIdentity.get().deviceId,
-        setting: newSyncSettingStore.read().setting,
-      }),
-      readLocalSync: () => readDataFileSyncMeta(storage.dataFile),
-    }),
-    showDialog: (options) => (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options)),
-    autoAnswer: sandboxDialogAnswer(process.env, SANDBOX_DATA_DIR !== null),
-  });
-}
 
 // 清掉沒用到的圖片（電腦版、新同步關著時；electron/unusedImagesWiring.ts）：一律註冊，新同步打開時全部回 NEW_SYNC_ENABLED、什麼都不做。
 // 放進資源回收筒用 shell.trashItem（沙盒裡另外設 LIFESYNC_SANDBOX_TRASH_DIR 時改成移進那個資料夾）；最後確認是主程序的 Windows 訊息框

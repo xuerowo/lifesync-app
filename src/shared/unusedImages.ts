@@ -6,7 +6,7 @@
 // 判斷「有沒有在用」要保守：只要像同一張就保留（見 protectionKeysOf、isNameInUse）。
 
 import { GALLERY_IMAGE_EXTENSIONS, isSafeGalleryName, lastPathSegment, referencedGalleryNames } from './galleryNames.ts';
-import { isLegacyCleanupTarget } from './legacyCleanup.ts';
+import { isLegacyCloudFile } from './legacyGalleryNames.ts';
 
 export const UNUSED_IMAGES_IPC = {
   plan: 'unused-images-plan',
@@ -253,7 +253,7 @@ export const unusedImageCloudPath = (name: string): string => `/gallery/${name}$
  */
 export function isUnusedImageCloudTarget(path: unknown): path is string {
   if (typeof path !== 'string' || !path.startsWith('/gallery/') || path.endsWith('/')) return false;
-  if (!isLegacyCleanupTarget(path)) return false;
+  if (!isLegacyCloudFile(path)) return false;
   const file = path.slice('/gallery/'.length);
   if (file.includes('lifesync_backup_e2ee') || file.includes('.prev-')) return false;
   const name = file.slice(0, -UNUSED_IMAGES_CLOUD_EXT.length);

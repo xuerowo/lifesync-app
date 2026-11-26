@@ -4,34 +4,24 @@
 //   768 寬以上的畫面和加入手機版之前一樣（tests/newSyncUi.test.tsx 的快照；第 3 階段 WP8 只多了 768 以下才生效的 max-md: 樣式）。
 // - 'phone'：Android App 的「雲端同步」（第 2 階段計畫 D11）。手機只會加入雲端上的資料，所以沒有「用這台的」；
 //   測試版有「測試版：連到電腦上的模擬雲端」標籤；雲端設定（PhoneCloudSettings）放在存檔點上面。
-// - 'desktopUser'：安裝版的電腦用自己的雲端設定開著新同步（第 6 階段 §2「Desktop ON」、S5、WP7）。標題「雲端同步」、沒有標籤、
-//   外框和圖示顏色同設定頁其他卡片（沒有「測試中」的紫色虛線框，F10 ③）；
-//   多了啟用進度（NewSyncActivationProgress：進行中、出錯、要決定時才有東西）和最下面的「進階」：「清掉舊版雲端檔案…」的位置（WP8 放卡片）和「關閉新同步…」。
+// - 'desktopUser'：安裝版的電腦用自己的雲端設定開著自動同步（第 6 階段 §2「Desktop ON」、S5、WP7）。
+//   這一種不是一張獨立的卡片，而是設定頁「雲端」卡片（SettingsView.tsx）裡、「自動同步」開關下面的內容：
+//   沒有標題和外框，由上到下是狀態和「立即同步」、啟用進度（NewSyncActivationProgress：進行中、出錯、要決定時才有東西）、
+//   提醒、另一組資料的選擇、gallerySlot（圖庫同步狀態）、存檔點，最後是 footerSlot（收起來的「雲端設定」）。
+//   開關和關閉自動同步的流程在 AutoSyncSwitch.tsx，不在這裡。
 //   沙盒、手機的畫面不受影響（tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx 的快照）。
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, Archive, CloudCog, RefreshCw, Wrench } from 'lucide-react';
+import { AlertTriangle, Archive, CloudCog, RefreshCw } from 'lucide-react';
 import type { DesktopSync, DesktopSyncStatus } from '../../platform/desktopSync.ts';
-import type { ElectronAPI } from '../../types/electronApi.ts';
 import { confirmDestructive } from '../../utils/nativeDialogs.ts';
 import NewSyncActivationProgress from './NewSyncActivationProgress.tsx';
-import {
-  CLOSE_FLUSH_FAILED_TEXT,
-  CLOSE_NEW_SYNC_BUTTON,
-  CLOSE_NEW_SYNC_HINT,
-  CLOSE_NO_RELAUNCH_TEXT,
-  CLOSE_RELAUNCHING_TEXT,
-  CLOSE_RUNNING_TEXT,
-  CONFIRM_CLOSE_NEW_SYNC,
-  closeSetFailedText,
-} from '../../domain/newSyncEnableText.ts';
 import type { RestorePoint, SavepointRestorePoint } from '../../sync/savepoints.ts';
 import DuplicateCompletionList from './DuplicateCompletionList.tsx';
 import type { DuplicateCompletionNotice } from './DuplicateCompletionList.tsx';
 import {
   CONFIRM_USE_CLOUD_SET,
   CONFIRM_USE_LOCAL_SET,
-  DESKTOP_USER_PANEL_TITLE,
   KEPT_LOCAL_SET_TEXT,
   PHONE_AUTO_SYNC_HINT,
   PHONE_CONFIRM_USE_CLOUD_SET,
@@ -45,6 +35,7 @@ import {
   confirmDeleteSavepointMessage,
   confirmReplaceSavepointMessage,
   confirmRestorePointMessage,
+  desktopUserSavepointName,
   describeSyncMode,
   describeSyncOutcome,
   formatSyncTime,
@@ -57,18 +48,6 @@ import {
 } from '../../domain/newSyncText.ts';
 import type { SyncTextDevice } from '../../domain/newSyncText.ts';
 
-/** variant 'desktopUser' 才用到的東西 */
-export interface DesktopUserPanelControls {
-  /** 改開關（關閉新同步；主程序寫好後重新啟動 App） */
-  settingApi: Partial<Pick<ElectronAPI, 'newSyncSettingSet'>> | undefined;
-  /** 把還在等的存檔存完（F7）；回傳有沒有存好 */
-  flushPendingSave: () => Promise<boolean>;
-  /** 「進階」裡「清掉舊版雲端檔案…」的位置（WP8 放卡片；沒給時不顯示） */
-  cleanupSlot?: ReactNode;
-  /** 測試用：確認對話框 */
-  confirmAction?: (message: string) => boolean;
-}
-
 interface NewSyncPanelProps {
   sync: DesktopSync;
   status: DesktopSyncStatus;
@@ -78,8 +57,10 @@ interface NewSyncPanelProps {
   testBuild?: boolean;
   /** 手機的雲端設定（放在存檔點上面）；variant 是 'phone' 時才顯示 */
   cloudSettings?: ReactNode;
-  /** variant 是 'desktopUser' 時才看 */
-  desktopUser?: DesktopUserPanelControls;
+  /** variant 是 'desktopUser' 時才顯示：圖庫同步狀態（放在存檔點上面） */
+  gallerySlot?: ReactNode;
+  /** variant 是 'desktopUser' 時才顯示：放在最下面（收起來的「雲端設定」） */
+  footerSlot?: ReactNode;
 }
 
 type Message = { tone: 'ok' | 'warning' | 'error'; text: string };
@@ -96,18 +77,17 @@ const buttonClass =
 const BUTTON_ROW = 'flex flex-wrap gap-3 max-md:flex-col';
 const ROW_TEXT = 'max-md:basis-full max-md:break-words';
 const rowButtonClass = `${buttonClass} max-md:flex-1`;
-// 外框：沙盒、手機是「測試中」的紫色虛線框；安裝版電腦（desktopUser）和設定頁其他卡片一樣（F10 ③）
+// 外框：沙盒、手機是「測試中」的紫色虛線框；安裝版電腦（desktopUser）沒有自己的外框（在「雲端」卡片裡）
 const TEST_CARD_BORDER = 'border-2 border-dashed border-violet-300';
-const USER_CARD_BORDER = 'border border-white/60';
 
-const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null, desktopUser }: NewSyncPanelProps) => {
+const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cloudSettings = null, gallerySlot = null, footerSlot = null }: NewSyncPanelProps) => {
   const phone = variant === 'phone';
   const user = variant === 'desktopUser';
   const device: SyncTextDevice = phone ? (testBuild ? 'phoneTest' : 'phoneUser') : user ? 'desktopUser' : 'sandbox';
   // 標題旁圖示的顏色：desktopUser 用設定頁其他卡片的天藍色，其他照舊紫色
   const accent = user ? 'text-sky-500' : 'text-violet-500';
-  // 關閉新同步（desktopUser）的進度和結果
-  const [closeMessage, setCloseMessage] = useState<Message | null>(null);
+  // 存檔點在自己的畫面上的名稱：電腦版把「啟用新同步」顯示成「啟用自動同步」（存在資料裡的名稱不變）
+  const shown = (point: RestorePoint): RestorePoint => (user ? desktopUserSavepointName(point) : point);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [name, setName] = useState('');
@@ -142,28 +122,6 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
           text: phone ? phoneConfigErrorText(status.configError) : user ? status.configError : `讀不到測試用的雲端設定，沒辦法同步：${status.configError}`,
         }
       : { tone: 'warning', text: '現在還不能同步（資料還沒讀完，或資料檔有問題）。' };
-
-  // desktopUser：關閉新同步（確認預設按取消；先存好，再改開關，主程序先同步一次再重新啟動 App）
-  const handleCloseNewSync = () =>
-    run(async () => {
-      if (!desktopUser?.settingApi?.newSyncSettingSet) return;
-      const ask = desktopUser.confirmAction ?? ((m: string) => confirmDestructive(m));
-      if (!ask(CONFIRM_CLOSE_NEW_SYNC)) return;
-      setCloseMessage({ tone: 'warning', text: CLOSE_RUNNING_TEXT });
-      let flushed = false;
-      try {
-        flushed = await desktopUser.flushPendingSave();
-      } catch {
-        flushed = false;
-      }
-      if (!flushed) {
-        setCloseMessage({ tone: 'error', text: CLOSE_FLUSH_FAILED_TEXT });
-        return;
-      }
-      const res = await desktopUser.settingApi.newSyncSettingSet({ enabled: false });
-      if (res.ok) setCloseMessage({ tone: 'ok', text: res.relaunching ? CLOSE_RELAUNCHING_TEXT : CLOSE_NO_RELAUNCH_TEXT });
-      else setCloseMessage({ tone: 'error', text: closeSetFailedText(res.code, res.error) });
-    });
 
   const refreshPoints = async () => {
     const list = await sync.listRestorePoints();
@@ -206,7 +164,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
       return;
     }
     if (result.status === 'unavailable') {
-      setMessage({ tone: 'warning', text: phone ? PHONE_SAVEPOINT_UNAVAILABLE_TEXT : '現在還不能建立存檔點：新同步要先開始（先按「立即同步」）。' });
+      setMessage({ tone: 'warning', text: phone ? PHONE_SAVEPOINT_UNAVAILABLE_TEXT : `現在還不能建立存檔點：${user ? '自動同步' : '新同步'}要先開始（先按「立即同步」）。` });
       return;
     }
     if (result.status === 'full') {
@@ -229,7 +187,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
 
   const handleReplace = (point: SavepointRestorePoint) =>
     run(async () => {
-      if (!confirm(confirmReplaceSavepointMessage(point, name.trim() || null))) return;
+      if (!confirm(confirmReplaceSavepointMessage(shown(point), name.trim() || null))) return;
       await createSavepoint(point);
     });
 
@@ -251,7 +209,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
 
   const handleDeleteFromFull = (point: SavepointRestorePoint) =>
     run(async () => {
-      if (!confirm(confirmDeleteSavepointMessage(point))) return;
+      if (!confirm(confirmDeleteSavepointMessage(shown(point)))) return;
       if (!(await deletePoint(point))) return;
       setFullList((list) => (list ? list.filter((p) => p.id !== point.id) : list));
       // 有空位了，接著建立新的
@@ -260,7 +218,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
 
   const handleDelete = (point: RestorePoint) =>
     run(async () => {
-      if (!confirm(confirmDeleteSavepointMessage(point))) return;
+      if (!confirm(confirmDeleteSavepointMessage(shown(point)))) return;
       if (!(await deletePoint(point))) return;
       setMessage({ tone: 'ok', text: '已經刪除這個存檔點。' });
       await refreshPoints();
@@ -268,7 +226,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
 
   const handleRestore = (point: RestorePoint) =>
     run(async () => {
-      if (!confirm(confirmRestorePointMessage(point))) return;
+      if (!confirm(confirmRestorePointMessage(shown(point)))) return;
       const result = await sync.restorePoint(point);
       if (!result.ok) {
         setMessage({ tone: 'error', text: `讀回失敗，資料沒有變動。原因：${result.error}` });
@@ -279,16 +237,24 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
     });
 
   return (
-    <div className={`bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 ${user ? USER_CARD_BORDER : TEST_CARD_BORDER} shadow-xl text-sky-950 space-y-6`}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
-          <CloudCog className={`w-6 h-6 md:w-8 md:h-8 ${accent}`} /> {phone ? PHONE_PANEL_TITLE : user ? DESKTOP_USER_PANEL_TITLE : '新同步（測試中）'}
-        </h2>
-        {!phone && !user && <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>}
-        {phone && testBuild && (
-          <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">{PHONE_TEST_BADGE}</span>
-        )}
-      </div>
+    <div
+      className={
+        user
+          ? 'text-sky-950 space-y-6'
+          : `bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-6 md:p-12 ${TEST_CARD_BORDER} shadow-xl text-sky-950 space-y-6`
+      }
+    >
+      {!user && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl md:text-2xl font-black text-sky-900 flex items-center gap-3">
+            <CloudCog className={`w-6 h-6 md:w-8 md:h-8 ${accent}`} /> {phone ? PHONE_PANEL_TITLE : '新同步（測試中）'}
+          </h2>
+          {!phone && <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">只在測試用的沙盒裡出現</span>}
+          {phone && testBuild && (
+            <span className="px-3 py-1 rounded-full bg-violet-100 text-violet-700 text-[10px] md:text-xs font-black">{PHONE_TEST_BADGE}</span>
+          )}
+        </div>
+      )}
       {phone && <p className="text-[11px] md:text-xs font-bold text-sky-700">{PHONE_AUTO_SYNC_HINT}</p>}
 
       {/* 狀態 */}
@@ -366,6 +332,9 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
       {/* 手機的雲端設定 */}
       {phone && cloudSettings}
 
+      {/* 圖庫同步狀態（電腦版自動同步開著時，放在存檔點上面） */}
+      {user && gallerySlot}
+
       {/* 存檔點 */}
       <div className="space-y-3">
         <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
@@ -398,7 +367,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
             {fullList.map((point) => (
               <div key={point.id} className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-white/80">
                 <span className={`flex-1 min-w-[10rem] text-xs md:text-sm font-bold ${ROW_TEXT}`}>
-                  {restorePointTitle(point)}（{formatSyncTime(point.time)}）
+                  {restorePointTitle(shown(point))}（{formatSyncTime(point.time)}）
                 </span>
                 <button type="button" onClick={() => handleReplace(point)} disabled={disabled} className={rowButtonClass}>
                   用新的取代這個
@@ -429,7 +398,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
                   <p className="text-[11px] md:text-xs font-bold text-sky-600">{RESTORE_GROUP_TEXT[group].hint}</p>
                 </div>
                 {inGroup.map((point) => {
-                  const row = restorePointRow(point, status.deviceId);
+                  const row = restorePointRow(shown(point), status.deviceId);
                   return (
                     <div key={`${point.type}:${point.id}`} className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white/80 border border-sky-100">
                       <div className={`flex-1 min-w-[12rem] ${ROW_TEXT}`}>
@@ -460,28 +429,8 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
         )}
       </div>
 
-      {/* 進階（desktopUser）：清掉舊版雲端檔案（WP8 放進 cleanupSlot）、關閉新同步 */}
-      {user && (
-        <div className="space-y-3">
-          <h3 className="text-base md:text-lg font-black text-sky-900 flex items-center gap-2">
-            <Wrench className={`w-5 h-5 ${accent}`} /> 進階
-          </h3>
-          {desktopUser?.cleanupSlot && <div data-slot="legacy-cleanup">{desktopUser.cleanupSlot}</div>}
-          <div className="p-4 rounded-2xl bg-white/70 border border-sky-100 space-y-2">
-            <p className="text-[11px] md:text-xs font-bold text-sky-700">{CLOSE_NEW_SYNC_HINT}</p>
-            <div className={BUTTON_ROW}>
-              <button type="button" onClick={handleCloseNewSync} disabled={disabled || !desktopUser?.settingApi?.newSyncSettingSet} className={buttonClass}>
-                {CLOSE_NEW_SYNC_BUTTON}
-              </button>
-            </div>
-            {closeMessage && (
-              <p role="status" className={`p-3 rounded-2xl border text-xs md:text-sm font-bold whitespace-pre-line break-words ${TONE_CLASS[closeMessage.tone]}`}>
-                {closeMessage.text}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      {/* 收起來的「雲端設定」（電腦版自動同步開著時） */}
+      {user && footerSlot}
     </div>
   );
 };

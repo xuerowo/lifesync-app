@@ -11,7 +11,7 @@ export const DIALOG_TITLE = 'LifeSync';
 
 /**
  * alert：只有「確定」；confirm：「確定」「取消」，預設（按 Enter）是「確定」；
- * confirmDestructive：按了就改資料、不能輕易復原的確認（第 6 階段：啟用時換成雲端的資料、關閉新同步、清掉舊版雲端檔案），
+ * confirmDestructive：按了就改資料、不能輕易復原的確認（第 6 階段：啟用時換成雲端的資料、關閉自動同步、清掉沒用到的圖片），
  * 按鈕一樣是「確定」「取消」，但預設（按 Enter）是「取消」，按 Esc 或關閉鈕也是取消
  */
 export type DialogKind = 'alert' | 'confirm' | 'confirmDestructive';

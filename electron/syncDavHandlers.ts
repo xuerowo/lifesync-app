@@ -16,7 +16,7 @@
 //   有 Location 時第二站在建立連線前就被擋下，沒有 Location 時 3xx 本身就轉成 REDIRECT（codeForStatus）。
 // - 每個成功的結果都帶伺服器的 Date 標頭（serverDate、serverTime）；錯誤代號同 Android 外掛。
 // - 另外有啟用前的唯讀檢查 performNewSyncPreflight（IPC new-sync-preflight，新同步關著時也能用），走同一套連線。
-// - send、readBody、errorInfoOf、decodedSegments 另外給 electron/legacyCleanupMain.ts（清掉舊版雲端檔案，S8）用：
+// - send、readBody、errorInfoOf、decodedSegments 另外給 electron/narrowCloudDav.ts（清掉沒用到的圖片）用：
 //   它有自己更窄的路徑白名單、不經過這裡的 prepare，所以這裡的路徑檢查不必放寬。
 import type { IpcMain } from 'electron';
 import { parseXML } from 'webdav';

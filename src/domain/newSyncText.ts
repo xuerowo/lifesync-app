@@ -115,7 +115,7 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
     case 'formatTooNew':
       return '雲端上的資料是比較新版本的 LifeSync 寫的，這一版看不懂。請先把這台的 LifeSync 更新到最新版。';
     case 'conversionFailed':
-      return `這台的資料有地方要先整理，才能開始新同步${conversionCode ? `（代號：${conversionCode}）` : ''}。`;
+      return `這台的資料有地方要先整理，才能開始${device === 'desktopUser' ? '自動同步' : '新同步'}${conversionCode ? `（代號：${conversionCode}）` : ''}。`;
     case 'adoptDeclined':
       return '這次沒有換上雲端的資料。';
     case 'busy':
@@ -184,7 +184,7 @@ export function describeSyncOutcome(
 ): { tone: 'ok' | 'warning' | 'error'; text: string } {
   switch (outcome.status) {
     case 'synced':
-      if (outcome.started === 'convert') return { tone: 'ok', text: '已經開始新同步，這台的資料已經上傳到雲端。' };
+      if (outcome.started === 'convert') return { tone: 'ok', text: device === 'desktopUser' ? '已經開始自動同步，這台的資料已經上傳到雲端。' : '已經開始新同步，這台的資料已經上傳到雲端。' };
       if (outcome.started === 'join') return { tone: 'ok', text: isPhone(device) ? PHONE_JOINED_TEXT : joinedText(joinBackupPath) };
       return { tone: 'ok', text: syncedText(outcome) };
     case 'blocked':
@@ -338,6 +338,19 @@ export function restorePointTitle(point: RestorePoint): string {
   return point.name ? point.name : '（沒有取名）';
 }
 
+/** 打開自動同步時建的那個存檔點，存在資料裡的名稱（src/platform/newSyncActivation.ts 的 ACTIVATION_SAVEPOINT_NAME；tests/newSyncActivation.test.ts 對照兩邊一樣） */
+export const ACTIVATION_SAVEPOINT_STORED_NAME = '啟用新同步';
+/** 電腦版畫面上顯示的名稱 */
+export const ACTIVATION_SAVEPOINT_DISPLAY_NAME = '啟用自動同步';
+
+/**
+ * 電腦版（desktopUser）顯示存檔點時：名稱是「啟用新同步」的，畫面上叫「啟用自動同步」。
+ * 只換畫面上的名稱，存在資料和雲端的名稱不變（手機看到的還是原本的名稱）；其他存檔點原樣回傳
+ */
+export function desktopUserSavepointName(point: RestorePoint): RestorePoint {
+  return point.type === 'savepoint' && point.name === ACTIVATION_SAVEPOINT_STORED_NAME ? { ...point, name: ACTIVATION_SAVEPOINT_DISPLAY_NAME } : point;
+}
+
 /**
  * 清單上一列：主要的一行（你建立的存檔點是名稱、其他是時間）和補充說明。
  * 「這台建立的／另一台建立的」只在你建立的存檔點上標（自動存的、雲端舊版不是誰「建立」的）。
@@ -447,6 +460,9 @@ export const OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
   '按「取消」：另一台不受影響，這台改用雲端上目前的資料。這份備份的內容會先另外存一份，之後還找得回來。\n\n' +
   '雲端上還沒有資料時，兩個選擇的結果一樣。';
 
+/** 同上，安裝版電腦的說法：用戶看到的名稱是「自動同步」 */
+export const DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM = OLD_BACKUP_WHOLE_RESTORE_CONFIRM.replace('開始新同步之前存的', '開始自動同步之前存的');
+
 /**
  * 同上，手機版的說法（第 2 階段計畫修訂 B17）：手機沒有「新同步」和舊方式之分，備份沒有同步資訊＝加入雲端同步之前存的。
  * 手機不會自己開始一份新的同步資料，雲端是空的時要等電腦版先放一份上去
@@ -459,12 +475,15 @@ export const PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
 
 /** 「載入最近備份」找到沒有同步資訊的備份時的確認（手機、電腦說法不同） */
 export const oldBackupWholeRestoreConfirm = (device: SyncTextDevice = 'sandbox'): string =>
-  isPhone(device) ? PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM : OLD_BACKUP_WHOLE_RESTORE_CONFIRM;
+  isPhone(device) ? PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM : device === 'desktopUser' ? DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM : OLD_BACKUP_WHOLE_RESTORE_CONFIRM;
 
 // ── 整份還原（完整備份、匯入 JSON、舊的雲端備份）在新同步打開時的補充 ─────────
 
 export const WHOLE_RESTORE_SYNC_NOTE =
   '新同步已經打開：還原之後，另一台裝置同步時也會跟著回到這份資料，在那之後兩邊做的修改都會被復原（另一台還沒同步上來的新紀錄會保留）。';
+
+/** 安裝版電腦的說法：用戶看到的名稱是「自動同步」 */
+export const DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE = WHOLE_RESTORE_SYNC_NOTE.replace('新同步已經打開', '自動同步已經打開');
 
 /** 手機版的說法：手機的同步一直都是開著的，不用說「新同步已經打開」 */
 export const PHONE_WHOLE_RESTORE_SYNC_NOTE =
@@ -472,7 +491,7 @@ export const PHONE_WHOLE_RESTORE_SYNC_NOTE =
 
 /** 在原本的確認文字後面加上新同步的說明 */
 export const withWholeRestoreSyncNote = (message: string, device: SyncTextDevice = 'sandbox'): string =>
-  `${message}\n\n${isPhone(device) ? PHONE_WHOLE_RESTORE_SYNC_NOTE : WHOLE_RESTORE_SYNC_NOTE}`;
+  `${message}\n\n${isPhone(device) ? PHONE_WHOLE_RESTORE_SYNC_NOTE : device === 'desktopUser' ? DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE : WHOLE_RESTORE_SYNC_NOTE}`;
 
 // ── 手機的雲端設定讀不到（src/platform/phoneSyncApi.ts 的 configError；手機的面板用 phoneConfigErrorText 顯示）──
 
@@ -593,13 +612,10 @@ export function phoneCloudSavedText(
 
 // ── 第 6 階段：安裝版的電腦打開新同步（device 'desktopUser'）─────────────────────────────
 
-/** 「雲端同步」區塊的標題（沒有「（測試中）」） */
-export const DESKTOP_USER_PANEL_TITLE = '雲端同步';
-
 /** 主密碼解不開雲端上的同步資料（新同步開著時不能改主密碼，S5） */
 export const DESKTOP_USER_WRONG_PASSWORD_TEXT =
   '雲端上的同步資料用這台電腦的主密碼解不開，這次先不同步（這台的資料沒有動）。每台裝置的主密碼要一樣。' +
-  '新同步開著時不能改主密碼：要改的話，請先關閉新同步，在「雲端設定」改好主密碼，再重新啟用。';
+  '自動同步開著時不能改主密碼：要改的話，請先把「自動同步」關掉，在「雲端設定」改好主密碼，再重新打開。';
 
 /** 雲端設定的欄位（缺哪些時說給用戶聽） */
 export type CloudConfigField = 'url' | 'username' | 'password' | 'masterPassword';
@@ -625,7 +641,7 @@ const PROBE_CODE_HINTS: Record<string, string> = {
   RATE_LIMITED: '雲端暫時拒絕太頻繁的連線，請等幾分鐘再按「立即同步」。',
   SERVER_ERROR: '雲端伺服器回了錯誤，可能是暫時的，請等一下再按「立即同步」。',
   LOCKED: '雲端上的檔案被鎖住了，請等一下再按「立即同步」。',
-  UNSUPPORTED_METHOD: '這個雲端不支援新同步一定要用到的動作，目前沒辦法用新同步。',
+  UNSUPPORTED_METHOD: '這個雲端不支援自動同步一定要用到的動作，目前沒辦法用自動同步。',
   TLS_ERROR: '伺服器的安全憑證有問題，連線被擋下來了。請確認網址有沒有打錯。',
   HOST_NOT_ALLOWED: '這個版本不准連到這個網址。',
   CLEARTEXT_NOT_ALLOWED: '這個網址是 http:// 開頭、連線沒有加密，不能用。請改用 https:// 開頭的網址。',
@@ -649,7 +665,7 @@ export function probeFailureText(code: string, message: string): string {
   if (code === 'REDIRECT') return `${PROBE_REDIRECT_TEXT}\n${detail}`;
   const hint =
     PROBE_CODE_HINTS[code] ?? '請確認「雲端設定」的網址是 WebDAV 的網址，再按「立即同步」試一次；一直不行的話，請把下面的技術細節回報給開發者。';
-  return `檢查雲端時，有一個新同步一定要用到的動作（建資料夾、放檔案或列出檔案）沒有成功，所以先不開始同步。${PROBE_NOTHING_CHANGED}\n${hint}\n${detail}`;
+  return `檢查雲端時，有一個自動同步一定要用到的動作（建資料夾、放檔案或列出檔案）沒有成功，所以先不開始同步。${PROBE_NOTHING_CHANGED}\n${hint}\n${detail}`;
 }
 
 // 啟用的步驟（§2「Desktop ON」：① 檢查雲端 ② 第一次同步 ③ 檢查圖庫 ④ 複製舊圖庫 ⑤ 建立存檔點 ⑥ 完成）
@@ -658,7 +674,7 @@ export function probeFailureText(code: string, message: string): string {
 export const ACTIVATION_NOT_READY_TEXT: Record<NotReadyReason, string> = {
   firstSyncPending: '要先第一次同步成功，才能做這一步。',
   galleryProbePending: '要先通過圖庫檢查，才能複製舊圖庫。',
-  notActive: '新同步還沒開始（要先第一次同步成功），這一步先等一下。',
+  notActive: '自動同步還沒開始（要先第一次同步成功），這一步先等一下。',
   noCloudAccess: '現在連不上雲端（或雲端設定沒填好），等一下再試。',
 };
 
@@ -752,26 +768,26 @@ export const galleryNameList = (names: readonly string[]): string =>
   names.length > 5 ? `${names.slice(0, 5).join('、')} 等 ${names.length} 張` : names.join('、');
 
 /**
- * 新同步圖庫裡本來就有同名、大小不一樣的圖片（LegacyCopyResult.existingDiffers）：哪幾張、為什麼沒複製、為什麼再試也一樣。
+ * 自動同步的圖庫裡本來就有同名、大小不一樣的圖片（LegacyCopyResult.existingDiffers）：哪幾張、為什麼沒複製、為什麼再試也一樣。
  * 下面接著「分開保留，繼續下一步」的按鈕和說明（ACTIVATION_KEEP_SEPARATELY_HINT）
  */
 export const legacyExistingDiffersText = (names: readonly string[]): string =>
   `有 ${names.length} 張沒有複製：${galleryNameList(names)}。\n` +
-  '原因：新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣。' +
+  '原因：自動同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣。' +
   '可能是手機或另一台電腦放了一張不同的圖片剛好同名，也可能是以前複製到一半留下的。' +
   '為了不蓋掉任何一張圖，LifeSync 不會自己覆蓋，所以按幾次「再試一次」結果都一樣，要請你決定。';
 
 /** 用戶已經選了「分開保留」的那幾張（看結果、看紀錄時） */
 export const legacyKeptSeparatelyText = (names: readonly string[]): string =>
-  `有 ${names.length} 張你選了分開保留（${galleryNameList(names)}）：新同步圖庫裡同名的那張沒動，舊圖庫的這張留在雲端原本的地方，清掉舊版雲端檔案時也不會刪。`;
+  `有 ${names.length} 張你選了分開保留（${galleryNameList(names)}）：自動同步圖庫裡同名的那張沒動，舊圖庫的這張留在雲端原本的地方。`;
 
-/** ⑤ 建立「啟用新同步」存檔點的結果（ActivationSavepointRun 的 status；created 但還沒上傳時用 pendingUpload） */
+/** ⑤ 建立「啟用自動同步」存檔點的結果（ActivationSavepointRun 的 status；created 但還沒上傳時用 pendingUpload） */
 export function activationSavepointText(status: 'created' | 'pendingUpload' | 'full' | 'unavailable'): { tone: 'ok' | 'warning'; text: string } {
   switch (status) {
     case 'created':
-      return { tone: 'ok', text: '已經建立存檔點「啟用新同步」。' };
+      return { tone: 'ok', text: '已經建立存檔點「啟用自動同步」。' };
     case 'pendingUpload':
-      return { tone: 'ok', text: '已經建立存檔點「啟用新同步」（先存在這台，連上雲端時會自動補傳）。' };
+      return { tone: 'ok', text: '已經建立存檔點「啟用自動同步」（先存在這台，連上雲端時會自動補傳）。' };
     case 'full':
       return { tone: 'warning', text: SAVEPOINTS_FULL_TEXT };
     default:

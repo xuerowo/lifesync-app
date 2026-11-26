@@ -1,14 +1,12 @@
-// 第 6 階段 WP7：電腦版設定頁的「啟用自動同步」（新同步關著時）畫面（第 6 階段計畫 §2、S4、S5、F6、F7）。
-// - 新同步關著：「雲端加密備份」卡片裡「自動同步」小區塊（NewSyncActivationCard）只有一顆「啟用自動同步」按鈕，
-//   檢查（連線、主密碼、雲端）自動一項一項做；主密碼不對、轉址擋下；雲端上已經有自動同步的資料時再問一次（預設取消）；
-//   啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停；設定改過要重做
-// - 用自己的雲端設定開著：啟用的步驟（NewSyncActivationProgress）自己做，畫面上只在進行中、出錯、要用戶決定時才有東西
+// 第 6 階段 WP7：電腦版設定頁「雲端」卡片最上面的「自動同步」開關（第 6 階段計畫 §2、S4、S5、F6、F7）。
+// - 開關關著：打開它（AutoSyncSwitch）時，檢查（連線、主密碼、雲端）自動一項一項做；主密碼不對、轉址擋下；
+//   雲端上已經有自動同步的資料時再問一次（預設取消）；啟用照「快照 → 存好 → 寫開關」的順序，快照或存檔失敗就停；設定改過要重做
+// - 開關開著：啟用的步驟（NewSyncActivationProgress）自己做，畫面上只在進行中、出錯、要用戶決定時才有東西
 //   （複製舊圖庫的取消和再試一次、略過複製、分開保留）；做完什麼都不顯示；
-//   「關閉新同步…」的確認；「雲端設定」的主密碼唯讀規則
+//   關閉它的確認（預設取消）、存檔和寫開關；「雲端設定」預設收起來、主密碼唯讀的規則
 // - 網址或帳號改了要重新檢查雲端（cloudTargetChanged；控制器那邊的測試在 tests/newSyncActivation.test.ts）
 // 主程序、控制器都是假的；內容都是編的測試資料。
 import { act, useSyncExternalStore } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const steps = vi.hoisted(() => ({
@@ -24,14 +22,10 @@ vi.mock('../src/platform/newSyncActivation.ts', async (importOriginal) => {
   return { ...real, ...steps };
 });
 
-import NewSyncActivationCard from '../src/components/Settings/NewSyncActivationCard.tsx';
-import type { EnableApi } from '../src/components/Settings/NewSyncActivationCard.tsx';
+import AutoSyncSwitch from '../src/components/Settings/AutoSyncSwitch.tsx';
+import type { EnableApi } from '../src/components/Settings/AutoSyncSwitch.tsx';
 import NewSyncActivationProgress from '../src/components/Settings/NewSyncActivationProgress.tsx';
 import NewSyncPanel from '../src/components/Settings/NewSyncPanel.tsx';
-import LegacyCleanupCard from '../src/components/Settings/LegacyCleanupCard.tsx';
-import SettingsView from '../src/components/Settings/SettingsView.tsx';
-import { AppDataContext } from '../src/contexts/useAppData.ts';
-import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import {
   ACTIVATION_GALLERY_COPY_STARTING,
   ACTIVATION_KEEP_SEPARATELY_BUTTON,
@@ -47,8 +41,13 @@ import {
   CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_PLAIN,
   CONFIRM_ENABLE_USE_CLOUD,
-  ENABLE_BUTTON,
-  ENABLE_CARD_INTRO,
+  AUTO_SYNC_HINT_OFF,
+  AUTO_SYNC_HINT_ON,
+  AUTO_SYNC_SWITCH_LABEL,
+  CLOSE_FLUSH_FAILED_TEXT,
+  CLOSE_RELAUNCHING_TEXT,
+  CLOSE_RUNNING_TEXT,
+  closeSetFailedText,
   ENABLE_CONFIG_CHANGED_TEXT,
   ENABLE_CONNECTION_RUNNING,
   ENABLE_FLUSH_FAILED_TEXT,
@@ -74,6 +73,7 @@ import type { ActivationRecord, NewSyncPreflightResult, NewSyncSettingSetResult 
 import { LsyncError, encodeLsync } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
 import { checkNewSyncMaster } from '../src/components/Settings/newSyncMasterCheck.ts';
+import type { RestorePoint } from '../src/sync/savepoints.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import { click, findElement, installFakeDomGlobals, mountFake, reactProps } from './fakeDom.ts';
 import type { FakeElement, Mounted } from './fakeDom.ts';
@@ -102,9 +102,15 @@ const button = (root: FakeElement, label: string) => {
   if (!found) throw new Error(`找不到按鈕「${label}」`);
   return found;
 };
+/** 「自動同步」開關（role=switch 的那顆） */
+const switchOf = (root: FakeElement) => {
+  const found = findElement(root, (el) => reactProps(el).role === 'switch');
+  if (!found) throw new Error('找不到「自動同步」開關');
+  return found;
+};
 const hasButton = (root: FakeElement, label: string) => Boolean(findElement(root, (el) => el.localName === 'button' && el.textContent.trim() === label));
 const isDisabled = (el: FakeElement) => Boolean(reactProps(el).disabled);
-// ── 新同步關著：「自動同步」小區塊 ─────────────────────────────────────────
+// ── 「自動同步」開關：關著時打開它 ─────────────────────────────────────────
 
 const filledData = (patch: Partial<LifeSyncData['cloudConfig']> = {}): LifeSyncData => {
   const d = createDefaultData();
@@ -176,6 +182,7 @@ function fakeEnable(): FakeEnable {
 function mountCard(
   f: FakeEnable,
   {
+    enabled = false,
     data = filledData(),
     decrypt = async () => '{}',
     decodeDeviceFile = async () => ({}),
@@ -183,6 +190,7 @@ function mountCard(
     masterEditing = false,
     busy = false,
   }: {
+    enabled?: boolean;
     data?: LifeSyncData;
     decrypt?: (d: Uint8Array, p: string) => Promise<string>;
     decodeDeviceFile?: (d: Uint8Array, p: string) => Promise<unknown>;
@@ -192,7 +200,8 @@ function mountCard(
   } = {},
 ): Mounted & { data: LifeSyncData; rerender: (d: LifeSyncData) => void } {
   const element = (d: LifeSyncData) => (
-    <NewSyncActivationCard
+    <AutoSyncSwitch
+      enabled={enabled}
       data={d}
       masterEditing={masterEditing}
       busy={busy}
@@ -207,27 +216,40 @@ function mountCard(
   return { ...m, data, rerender: (d) => m.render(element(d)) };
 }
 
-/** 按那顆「啟用自動同步」，等檢查和啟用都做完 */
-const enable = (m: Mounted) => press(button(m.container, ENABLE_BUTTON));
+/** 按那顆「自動同步」開關，等檢查和啟用（或關閉）都做完 */
+const enable = (m: Mounted) => press(switchOf(m.container));
 
 /** 檢查（連線、主密碼、雲端）和啟用依序做的呼叫紀錄 */
 const CHECKS = ['test', 'download:lifesync_backup_e2ee.dat', 'preflight'];
 const ENABLE_CALLS = ['snapshot:before-enable-new-sync', 'flush', 'set:true'];
 
-describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查自動做）', () => {
-  it('平時只有標題、說明和一顆「啟用自動同步」；沒有步驟清單、沒有「…」、沒有別的按鈕', () => {
+describe('「自動同步」開關：關著時打開它（檢查自動做）', () => {
+  it('平時只有名稱、一句說明和一顆開關（aria-checked 是 false）；沒有步驟清單、沒有別的按鈕、沒有「啟用自動同步」', () => {
     const f = fakeEnable();
     const m = mountCard(f);
-    expect(m.html()).toContain('讓這台電腦和手機自動互相同步資料和圖庫');
-    expect(textOf(m.container)).toContain(ENABLE_CARD_INTRO);
-    expect(ENABLE_CARD_INTRO).not.toContain('檢查清單');
-    expect(ENABLE_CARD_INTRO).not.toContain('要先做幾項檢查');
+    expect(textOf(m.container)).toContain(AUTO_SYNC_SWITCH_LABEL);
+    expect(textOf(m.container)).toContain(AUTO_SYNC_HINT_OFF);
+    expect(AUTO_SYNC_HINT_OFF).toBe('打開後，這台電腦和手機會自動互相同步資料和圖庫。');
+    expect(AUTO_SYNC_HINT_ON).toBe('這台電腦和手機會自動互相同步資料和圖庫。');
+    const sw = switchOf(m.container);
+    expect(reactProps(sw).role).toBe('switch');
+    expect(reactProps(sw)['aria-checked']).toBe(false);
     expect(findElement(m.container, (el) => el.localName === 'li')).toBeNull();
     expect(m.html()).not.toContain('data-step');
+    expect(m.html()).not.toContain('啟用自動同步');
     const buttons: string[] = [];
     findElement(m.container, (el) => (el.localName === 'button' && buttons.push(el.textContent.trim()), false));
-    expect(buttons).toEqual(['啟用自動同步']);
+    expect(buttons).toEqual(['']);
     expect(f.calls).toEqual([]);
+    m.unmount();
+  });
+
+  it('開著時：aria-checked 是 true，說明換成開著的那一句', () => {
+    const f = fakeEnable();
+    const m = mountCard(f, { enabled: true });
+    expect(reactProps(switchOf(m.container))['aria-checked']).toBe(true);
+    expect(textOf(m.container)).toContain(AUTO_SYNC_HINT_ON);
+    expect(textOf(m.container)).not.toContain(AUTO_SYNC_HINT_OFF);
     m.unmount();
   });
 
@@ -244,24 +266,24 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     m.unmount();
   });
 
-  it('進行中：只顯示一行現在在做什麼，按鈕停用，重複按也只做一次', async () => {
+  it('進行中：只顯示一行現在在做什麼，開關停用，重複按也只做一次', async () => {
     const f = fakeEnable();
     let open!: () => void;
     f.gate = new Promise<void>((resolve) => (open = resolve));
     const m = mountCard(f);
     await act(async () => {
-      (reactProps(button(m.container, ENABLE_BUTTON)).onClick as () => void)();
+      (reactProps(switchOf(m.container)).onClick as () => void)();
     });
     expect(textOf(m.container)).toContain('正在檢查雲端連線……');
-    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(true);
+    expect(isDisabled(switchOf(m.container))).toBe(true);
     await act(async () => {
-      (reactProps(button(m.container, ENABLE_BUTTON)).onClick as () => void)();
+      (reactProps(switchOf(m.container)).onClick as () => void)();
     });
     expect(f.calls).toEqual(['test']);
     open();
     await settle();
     expect(f.calls.filter((c) => c === 'test')).toHaveLength(1);
-    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(false);
+    expect(isDisabled(switchOf(m.container))).toBe(false);
     m.unmount();
   });
 
@@ -274,10 +296,10 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     expect(ENABLE_RUNNING_SET).toBe('正在打開自動同步……');
   });
 
-  it('其他雲端或備份動作正在做（busy）：按鈕停用', () => {
+  it('其他雲端或備份動作正在做（busy）：開關停用', () => {
     const f = fakeEnable();
     const m = mountCard(f, { busy: true });
-    expect(isDisabled(button(m.container, ENABLE_BUTTON))).toBe(true);
+    expect(isDisabled(switchOf(m.container))).toBe(true);
     m.unmount();
   });
 
@@ -286,7 +308,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     const m = mountCard(f, { data: filledData({ password: '', masterPassword: '' }) });
     await enable(m);
     expect(textOf(m.container)).toContain('還沒填：「應用程式密碼」、「資料加密主密碼」');
-    expect(textOf(m.container)).toContain('填好之後再按「啟用自動同步」');
+    expect(textOf(m.container)).toContain('填好之後再打開「自動同步」');
     expect(f.calls).toEqual([]);
     m.unmount();
 
@@ -297,9 +319,9 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     editing.unmount();
   });
 
-  it('瀏覽器模式（沒有主程序功能）：按了說只有電腦版才能啟用', async () => {
+  it('瀏覽器模式（沒有主程序功能）：按了說只有電腦版才能打開、關閉自動同步', async () => {
     const m = mountFake(
-      <NewSyncActivationCard data={filledData()} masterEditing={false} busy={false} api={undefined} flushPendingSave={async () => true} />,
+      <AutoSyncSwitch enabled={false} data={filledData()} masterEditing={false} busy={false} api={undefined} flushPendingSave={async () => true} />,
     );
     await enable(m);
     expect(textOf(m.container)).toContain(ENABLE_NOT_AVAILABLE_TEXT);
@@ -332,7 +354,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     expect(f.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat']);
     expect(textOf(m.container)).toContain(ENABLE_MASTER_WRONG);
     expect(ENABLE_MASTER_WRONG).toContain('主密碼和雲端備份用的不一樣');
-    expect(ENABLE_MASTER_WRONG).toContain('再按一次「啟用自動同步」');
+    expect(ENABLE_MASTER_WRONG).toContain('再打開一次「自動同步」');
     m.unmount();
   });
 
@@ -350,7 +372,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     await enable(n);
     expect(g.calls).toEqual(['test', 'download:lifesync_backup_e2ee.dat']);
     expect(textOf(n.container)).toContain('沒辦法下載雲端備份');
-    expect(textOf(n.container)).toContain('再按一次「啟用自動同步」');
+    expect(textOf(n.container)).toContain('再打開一次「自動同步」');
     n.unmount();
   });
 
@@ -374,7 +396,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     await enable(m);
     expect(f.calls).toEqual(CHECKS);
     expect(textOf(m.container)).toContain('雲端不讓這個帳號登入');
-    expect(textOf(m.container)).toContain('改好之後再按一次「啟用自動同步」');
+    expect(textOf(m.container)).toContain('改好之後再打開一次「自動同步」');
     m.unmount();
 
     const g = fakeEnable();
@@ -453,7 +475,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
       await enable(m);
       expect(tried).toEqual([[DEVICE_FILE.data.byteLength, 'master-1']]);
       expect(textOf(m.container)).toContain('主密碼和雲端上自動同步的資料用的不一樣');
-      expect(textOf(m.container)).toContain('再按一次「啟用自動同步」');
+      expect(textOf(m.container)).toContain('再打開一次「自動同步」');
       expect(asked).toEqual([]);
       expect(f.calls).toEqual(CHECKS);
       m.unmount();
@@ -609,7 +631,7 @@ describe('新同步關著：「自動同步」小區塊（一顆按鈕，檢查�
     g.gate = new Promise<void>((resolve) => (open = resolve));
     const n = mountCard(g);
     await act(async () => {
-      (reactProps(button(n.container, ENABLE_BUTTON)).onClick as () => void)();
+      (reactProps(switchOf(n.container)).onClick as () => void)();
     });
     await act(async () => n.rerender(filledData({ url: 'https://other.example.test/dav' })));
     open();
@@ -929,7 +951,7 @@ describe('用自己的雲端設定開著：啟用的步驟自己做，畫面上�
     await settle();
     expect(steps.runLegacyGalleryCopy).toHaveBeenCalledTimes(1);
     expect(shown(m)).toContain('有 2 張沒有複製：cat.jpg、dog.png');
-    expect(shown(m)).toContain('新同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
+    expect(shown(m)).toContain('自動同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣');
     expect(shown(m)).toContain(ACTIVATION_KEEP_SEPARATELY_HINT);
     expect(hasButton(m.container, ACTIVATION_KEEP_SEPARATELY_BUTTON)).toBe(true);
     expect(hasButton(m.container, '再試一次')).toBe(true);
@@ -1145,101 +1167,152 @@ describe('nextActivationStep：選了不複製舊圖庫（skipped）時，圖庫
   });
 });
 
-// ── 關閉新同步 ─────────────────────────────────────────────────────────────
+// ── 關閉自動同步（開著的開關按下去） ───────────────────────────────────────────
 
-describe('「關閉新同步…」', () => {
+/** 開著的開關：主程序的寫開關、存檔都是假的，呼叫紀錄放在 calls */
+function mountClose({
+  flush = async () => true,
+  setResult = { ok: true as const, relaunching: true },
+  confirmAction,
+}: {
+  flush?: () => Promise<boolean>;
+  setResult?: NewSyncSettingSetResult | (() => Promise<never>);
+  confirmAction?: (message: string) => boolean;
+} = {}) {
+  const calls: string[] = [];
+  const api: EnableApi = {
+    newSyncSettingSet: async (req: { enabled: boolean }) => {
+      calls.push(`set:${req.enabled}`);
+      if (typeof setResult === 'function') return setResult();
+      return setResult;
+    },
+  };
+  const m = mountFake(
+    <AutoSyncSwitch
+      enabled
+      data={filledData()}
+      masterEditing={false}
+      busy={false}
+      api={api}
+      flushPendingSave={async () => (calls.push('flush'), flush())}
+      {...(confirmAction ? { confirmAction } : {})}
+    />,
+  );
+  return { m, calls };
+}
+
+describe('「自動同步」開關：開著時關閉它', () => {
   it('確認預設是不關（按取消什麼都不做）；按確定：先存好，再寫開關 enabled:false', async () => {
-    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' }, savepoint: ok, completedAt: ok.at });
-    const calls: string[] = [];
     const asked: string[] = [];
     let answer = false;
-    const controls = {
-      settingApi: {
-        newSyncSettingSet: async (req: { enabled: boolean }) => {
-          calls.push(`set:${req.enabled}`);
-          return { ok: true as const, relaunching: true };
-        },
-      },
-      flushPendingSave: async () => {
-        calls.push('flush');
-        return true;
-      },
-      confirmAction: (msg: string) => {
-        asked.push(msg);
-        return answer;
-      },
-      cleanupSlot: <LegacyCleanupCard api={undefined} />,
-    };
-    const m = mountFake(<NewSyncPanel sync={c.sync} status={c.status} variant="desktopUser" desktopUser={controls} />);
-    expect(m.html()).toContain('雲端同步');
-    // 「進階」裡有「清掉舊版雲端檔案…」（WP8）
-    expect(m.html()).toContain('data-slot="legacy-cleanup"');
-    expect(m.html()).toContain('清掉舊版雲端檔案…');
-    expect(m.html()).not.toContain('新同步（測試中）');
-    expect(m.html()).not.toContain('只在測試用的沙盒裡出現');
-    // 外觀和設定頁其他卡片一樣（F10 ③）：沒有「測試中」的紫色虛線框、圖示不是紫色
-    expect(m.html()).toContain('border border-white/60 shadow-xl');
-    expect(m.html()).not.toContain('border-dashed');
-    expect(m.html()).not.toContain('violet');
-    await press(button(m.container, '關閉新同步…'));
+    const { m, calls } = mountClose({ confirmAction: (msg) => (asked.push(msg), answer) });
+    await press(switchOf(m.container));
     expect(asked).toEqual([CONFIRM_CLOSE_NEW_SYNC]);
     expect(calls).toEqual([]);
+    // 按了取消：開關還是開著，畫面上沒有訊息
+    expect(reactProps(switchOf(m.container))['aria-checked']).toBe(true);
+    expect(textOf(m.container)).not.toContain('正在');
 
     answer = true;
-    await press(button(m.container, '關閉新同步…'));
+    await press(switchOf(m.container));
     expect(calls).toEqual(['flush', 'set:false']);
-    expect(m.html()).toContain('新同步已經關閉，App 正在重新開啟');
+    expect(textOf(m.container)).toContain(CLOSE_RELAUNCHING_TEXT);
+    expect(CLOSE_RELAUNCHING_TEXT).toBe('自動同步已經關閉，App 正在重新開啟……');
     m.unmount();
   });
 
-  it('存檔沒存好：不改開關', async () => {
-    const c = fakeController({});
-    const calls: string[] = [];
-    const m = mountFake(
-      <NewSyncPanel
-        sync={c.sync}
-        status={c.status}
-        variant="desktopUser"
-        desktopUser={{
-          settingApi: { newSyncSettingSet: async () => (calls.push('set'), { ok: true, relaunching: true }) },
-          flushPendingSave: async () => false,
-          confirmAction: () => true,
-        }}
-      />,
-    );
-    await press(button(m.container, '關閉新同步…'));
-    expect(calls).toEqual([]);
-    expect(m.html()).toContain('目前的修改沒有存好');
+  it('進行中：開關停用，顯示「正在存檔、同步，然後關閉自動同步……」，重複按也只做一次', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { m, calls } = mountClose({
+      confirmAction: () => true,
+      flush: async () => {
+        await gate;
+        return true;
+      },
+    });
+    await act(async () => {
+      (reactProps(switchOf(m.container)).onClick as () => void)();
+    });
+    expect(textOf(m.container)).toContain(CLOSE_RUNNING_TEXT);
+    expect(isDisabled(switchOf(m.container))).toBe(true);
+    await act(async () => {
+      (reactProps(switchOf(m.container)).onClick as () => void)();
+    });
+    release();
+    await settle();
+    expect(calls).toEqual(['flush', 'set:false']);
     m.unmount();
   });
 
-  it('沒給 confirmAction 時：「關閉新同步…」和啟用時「改用雲端上的資料」的確認，都走預設按「取消」的那種（window.confirmDestructive）', async () => {
+  it('存檔沒存好：不改開關，說原因', async () => {
+    const { m, calls } = mountClose({ confirmAction: () => true, flush: async () => false });
+    await press(switchOf(m.container));
+    expect(calls).toEqual(['flush']);
+    expect(textOf(m.container)).toContain(CLOSE_FLUSH_FAILED_TEXT);
+    expect(textOf(m.container)).toContain('目前的修改沒有存好');
+    expect(isDisabled(switchOf(m.container))).toBe(false);
+    m.unmount();
+  });
+
+  it('存檔丟出錯誤也一樣：不改開關', async () => {
+    const { m, calls } = mountClose({
+      confirmAction: () => true,
+      flush: async () => {
+        throw new Error('disk');
+      },
+    });
+    await press(switchOf(m.container));
+    expect(calls).toEqual(['flush']);
+    expect(textOf(m.container)).toContain(CLOSE_FLUSH_FAILED_TEXT);
+    m.unmount();
+  });
+
+  it('寫開關失敗（主程序回錯誤、或丟出錯誤）：說沒有關閉成功、自動同步還開著，可以再試', async () => {
+    const failed = mountClose({ confirmAction: () => true, setResult: { ok: false, code: 'WRITE_FAILED', error: 'disk full' } });
+    await press(switchOf(failed.m.container));
+    expect(textOf(failed.m.container)).toContain(closeSetFailedText('WRITE_FAILED', 'disk full'));
+    expect(textOf(failed.m.container)).toContain('自動同步還開著');
+    expect(reactProps(switchOf(failed.m.container))['aria-checked']).toBe(true);
+    failed.m.unmount();
+
+    const thrown = mountClose({
+      confirmAction: () => true,
+      setResult: async () => {
+        throw new Error('ipc gone');
+      },
+    });
+    await press(switchOf(thrown.m.container));
+    expect(textOf(thrown.m.container)).toContain('沒有關閉成功');
+    expect(textOf(thrown.m.container)).toContain('ipc gone');
+    thrown.m.unmount();
+
+    // 寫好了但 App 沒有自己重開
+    const noRelaunch = mountClose({ confirmAction: () => true, setResult: { ok: true, relaunching: false } });
+    await press(switchOf(noRelaunch.m.container));
+    expect(textOf(noRelaunch.m.container)).toContain('請把 LifeSync 關掉再打開');
+    noRelaunch.m.unmount();
+  });
+
+  it('沒給 confirmAction 時：關閉自動同步和打開時「改用雲端上的資料」的確認，都走預設按「取消」的那種（window.confirmDestructive）', async () => {
     const win = window as unknown as { confirm?: unknown; confirmDestructive?: unknown };
     const destructive = vi.fn(() => false);
     const plain = vi.fn(() => true);
     win.confirmDestructive = destructive;
     win.confirm = plain;
     try {
-      const c = fakeController({});
-      const calls: string[] = [];
-      const panel = mountFake(
-        <NewSyncPanel
-          sync={c.sync}
-          status={c.status}
-          variant="desktopUser"
-          desktopUser={{ settingApi: { newSyncSettingSet: async () => (calls.push('set'), { ok: true, relaunching: true }) }, flushPendingSave: async () => true }}
-        />,
-      );
-      await press(button(panel.container, '關閉新同步…'));
+      const { m, calls } = mountClose();
+      await press(switchOf(m.container));
       expect(destructive.mock.calls.map((a) => (a as unknown[])[0])).toEqual([CONFIRM_CLOSE_NEW_SYNC]);
       expect(calls).toEqual([]);
-      panel.unmount();
+      m.unmount();
 
       destructive.mockClear();
       const f = fakeEnable();
       f.preflight = { ok: true, lifeSyncExists: true, hasDeviceFiles: true, localHasSync: false, deviceFile: DEVICE_FILE };
       const card = mountFake(
-        <NewSyncActivationCard
+        <AutoSyncSwitch
+          enabled={false}
           data={filledData()}
           masterEditing={false}
           busy={false}
@@ -1261,79 +1334,77 @@ describe('「關閉新同步…」', () => {
     }
   });
 
-  it('確認文字照 §2：回到手動上傳、手機繼續同步但電腦看不到、舊備份是最後一次上傳、要整個復原用 before-enable-new-sync', () => {
-    expect(CONFIRM_CLOSE_NEW_SYNC).toContain('上傳到雲端');
-    expect(CONFIRM_CLOSE_NEW_SYNC).toContain('手機會繼續同步，但這台電腦看不到手機之後的修改');
-    expect(CONFIRM_CLOSE_NEW_SYNC).toContain('最後一次按「上傳到雲端」');
-    expect(CONFIRM_CLOSE_NEW_SYNC).toContain('before-enable-new-sync');
+  it('確認框全文：不提「以前的方式」「舊備份」，保留手動上傳、手機不再同步、可以再打開、要整個復原用 before-enable-new-sync', () => {
+    expect(CONFIRM_CLOSE_NEW_SYNC).toBe(
+      '確定要關閉自動同步嗎？\n\n' +
+        '・關閉後，這台電腦不會再自動同步，要自己按「上傳到雲端」才會備份到雲端。\n' +
+        '・手機上的修改不會再同步過來，這台之後的修改手機也看不到。\n' +
+        '・之後隨時可以再打開，會接著用原本那份同步資料。\n' +
+        '・想把一切回到打開自動同步之前的樣子：關閉後到設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」，' +
+        '選 backups 資料夾裡檔名有「before-enable-new-sync」的那個檔。\n\n' +
+        '按「確定」後會先同步一次，然後 App 會自己重新開一次。',
+    );
+    for (const word of ['以前', '舊備份', '新同步', '清掉舊版']) expect(CONFIRM_CLOSE_NEW_SYNC).not.toContain(word);
   });
 });
 
-// ── 設定頁：「雲端設定」 ─────────────────────────────────────────────────────
+// ── 電腦版自動同步開著：「雲端」卡片裡的內容（NewSyncPanel 的 variant 'desktopUser'）──────────
 
-const renderSettings = (extra: Partial<AppDataContextValue>) => {
-  const value = {
-    data: createDefaultData(),
-    setData: () => {},
-    updateData: () => {},
-    isSyncing: false,
-    setIsSyncing: () => {},
-    setSyncProgress: () => {},
-    markSecretReentered: () => {},
-    flushPendingSave: async () => true,
-    newSync: null,
-    newSyncStatus: null,
-    ...extra,
-  } as unknown as AppDataContextValue;
-  return renderToStaticMarkup(
-    <AppDataContext.Provider value={value}>
-      <SettingsView />
-    </AppDataContext.Provider>,
-  );
-};
-
-const userSync = { configSource: 'user' } as unknown as DesktopSync;
-
-describe('設定頁：新同步開著（用自己的雲端設定）', () => {
-  it('「雲端加密備份」變成「雲端設定」：欄位和測試連線；沒有上傳到雲端、上傳圖庫／下載圖庫、從雲端還原；沒有「自動同步」小區塊', () => {
-    const html = renderSettings({ data: filledData(), newSync: userSync, newSyncStatus: baseStatus({ activation: null }) });
-    expect(html).toContain('雲端設定</h2>');
-    expect(html).not.toContain('雲端加密備份</h2>');
-    expect(html).toContain('測試連線');
-    expect(html).toContain('WebDAV 伺服器網址');
-    expect(html).not.toContain('上傳到雲端</button>');
-    expect(html).not.toContain('上傳圖庫');
-    expect(html).not.toContain('下載圖庫');
-    expect(html).not.toContain('從雲端還原');
-    expect(html).not.toContain('讓這台電腦和手機自動互相同步資料和圖庫');
+describe('NewSyncPanel（desktopUser）：卡片裡的內容，不是獨立的卡片', () => {
+  it('沒有標題、沒有外框、沒有「進階」、沒有關閉按鈕、沒有「清掉舊版雲端檔案」；有狀態、立即同步、存檔點，圖庫在存檔點上面、雲端設定在最下面', () => {
+    const c = fakeController({ probe: ok, firstSync: ok, galleryProbe: ok, galleryCopy: { ...ok, status: 'nothingToCopy' }, savepoint: ok, completedAt: ok.at });
+    const m = mountFake(
+      <NewSyncPanel
+        sync={c.sync}
+        status={c.status}
+        variant="desktopUser"
+        gallerySlot={<p>圖庫小區塊</p>}
+        footerSlot={<p>雲端設定小區塊</p>}
+      />,
+    );
+    const html = m.html();
+    expect(findElement(m.container, (el) => el.localName === 'h2')).toBeNull();
+    expect(html).not.toContain('border border-white/60 shadow-xl');
+    expect(html).not.toContain('border-dashed');
+    expect(html).not.toContain('violet');
     expect(html).not.toContain('新同步（測試中）');
-    expect(html).toContain('關閉新同步…');
+    expect(html).not.toContain('只在測試用的沙盒裡出現');
+    expect(html).not.toContain('進階');
+    expect(html).not.toContain('關閉新同步');
+    expect(html).not.toContain('關閉自動同步');
+    expect(html).not.toContain('清掉舊版雲端檔案');
+    expect(html).not.toContain('legacy-cleanup');
+    expect(hasButton(m.container, '立即同步')).toBe(true);
+    expect(html).toContain('存檔點');
+    expect(html.indexOf('立即同步')).toBeLessThan(html.indexOf('圖庫小區塊'));
+    expect(html.indexOf('圖庫小區塊')).toBeLessThan(html.indexOf('存檔點'));
+    expect(html.indexOf('存檔點')).toBeLessThan(html.indexOf('雲端設定小區塊'));
+    m.unmount();
   });
 
-  it('主密碼唯讀、有說明（先關閉新同步）；這台沒有存好的主密碼（空的、解不開）時可以填', () => {
-    const locked = renderSettings({ data: filledData(), newSync: userSync, newSyncStatus: baseStatus({ activation: null }) });
-    expect(locked).toMatch(/name="masterPassword"[^>]*readOnly=""|readOnly=""[^>]*name="masterPassword"/);
-    expect(locked).toContain(MASTER_LOCKED_NOTE);
-    expect(locked).not.toContain('再輸入一次主密碼');
-
-    const empty = renderSettings({ data: filledData({ masterPassword: '' }), newSync: userSync, newSyncStatus: baseStatus({ activation: null }) });
-    expect(empty).not.toContain(MASTER_LOCKED_NOTE);
-    expect(empty).toContain('再輸入一次主密碼');
-    expect(empty).not.toMatch(/name="masterPassword"[^>]*readOnly/);
+  it('沙盒、手機不顯示這兩個位置（gallerySlot、footerSlot 只給 desktopUser 用）', () => {
+    const c = fakeController({});
+    const m = mountFake(<NewSyncPanel sync={c.sync} status={c.status} gallerySlot={<p>圖庫小區塊</p>} footerSlot={<p>雲端設定小區塊</p>} />);
+    expect(m.html()).not.toContain('圖庫小區塊');
+    expect(m.html()).not.toContain('雲端設定小區塊');
+    expect(m.html()).toContain('新同步（測試中）');
+    m.unmount();
   });
 
-  it('新同步關著：主密碼可以改，「雲端加密備份」卡片裡有「自動同步」小區塊（在圖庫備份下面、提醒上面），設定頁最上面沒有單獨的卡片', () => {
-    const html = renderSettings({ data: filledData() });
-    expect(html).toContain('讓這台電腦和手機自動互相同步資料和圖庫');
-    expect(html).toContain('啟用自動同步</button>');
-    expect(html).not.toContain('啟用自動同步…');
-    expect(html).not.toContain('先不要，收起來');
-    expect(html).not.toContain('雲端同步（新）');
-    expect(html.indexOf('雲端加密備份')).toBeLessThan(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫'));
-    expect(html.indexOf('雲端圖庫備份')).toBeLessThan(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫'));
-    expect(html.indexOf('讓這台電腦和手機自動互相同步資料和圖庫')).toBeLessThan(html.indexOf('* 提醒：'));
-    expect(html).not.toContain(MASTER_LOCKED_NOTE);
-    expect(html).toContain('再輸入一次主密碼');
+  it('存檔點清單：名稱是「啟用新同步」的，電腦版顯示成「啟用自動同步」（存在資料裡的名稱不變）', async () => {
+    const point = { type: 'savepoint', id: 'sp1', kind: 'manual', name: '啟用新同步', nameKnown: true, time: Date.UTC(2026, 10, 25, 1, 0), deviceId: 'aaaaaaaaaaaa', local: true, cloud: true, pending: false } as unknown as RestorePoint;
+    const c = fakeController({});
+    const sync = { ...c.sync, listRestorePoints: async () => ({ points: [point], cloudAvailable: true }) } as unknown as DesktopSync;
+    const m = mountFake(<NewSyncPanel sync={sync} status={c.status} variant="desktopUser" />);
+    await press(button(m.container, '列出可以讀回的'));
+    expect(textOf(m.container)).toContain('啟用自動同步');
+    expect(textOf(m.container)).not.toContain('啟用新同步');
+    // 手機（和沙盒）看到的名稱不變
+    const phone = mountFake(<NewSyncPanel sync={sync} status={c.status} variant="phone" />);
+    await press(button(phone.container, '列出可以讀回的'));
+    expect(textOf(phone.container)).toContain('啟用新同步');
+    m.unmount();
+    phone.unmount();
   });
 });
 

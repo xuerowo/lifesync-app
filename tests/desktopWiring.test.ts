@@ -13,7 +13,6 @@ import type { BackupZipInvoker } from '../src/platform/desktopFullBackup.ts';
 import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import type { BackupZipProgressEvent } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
-import { LEGACY_CLEANUP_IPC } from '../src/shared/legacyCleanup.ts';
 import type { SyncGalleryRequest, SyncGalleryResponse } from '../src/shared/syncGalleryIpc.ts';
 import { handleSyncGalleryRequest } from '../electron/syncGalleryMain.ts';
 import { removeLeftoverGalleryTemps } from '../electron/galleryFiles.ts';
@@ -169,12 +168,6 @@ describe('preload.ts 的頻道名稱', () => {
       expect(preload).toContain(`ipcRenderer.invoke('${channel}', backupDir)`);
       expect(main).toContain(`ipcMain.handle('${channel}'`);
     }
-  });
-
-  it('清掉舊版雲端檔案的兩個頻道和 LEGACY_CLEANUP_IPC 一致', () => {
-    const preload = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.ts'), 'utf-8');
-    expect(preload).toContain(`ipcRenderer.invoke('${LEGACY_CLEANUP_IPC.plan}')`);
-    expect(preload).toContain(`ipcRenderer.invoke('${LEGACY_CLEANUP_IPC.execute}', { token: String(token ?? '') })`);
   });
 });
 

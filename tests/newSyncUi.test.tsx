@@ -104,7 +104,9 @@ describe('設定頁', () => {
 // 檔案在 tests/__snapshots__/；真的要改電腦版畫面時才用 vitest -u 更新。
 // 第 3 階段 WP8 更新過一次：只多了 max-md:（768 寬以下才生效）的樣式，768 以上的畫面經截圖比對沒有變。
 // 第 6 階段 WP7 再更新一次（S4）：settings-desktop-off.html 在「雲端加密備份」卡片的「雲端圖庫備份」下面、「* 提醒」上面，
-// 多了一個「自動同步」小區塊（標題、一句說明、一顆「啟用自動同步」按鈕），其他逐字一樣；沙盒的兩個快照沒有變
+// 多了一個「自動同步」小區塊（標題、一句說明、一顆「啟用自動同步」按鈕），其他逐字一樣；沙盒的兩個快照沒有變。
+// 之後又改了一次：電腦版的雲端合併成一張「雲端」卡片，最上面是「自動同步」開關（role=switch，關著），下面是雲端設定、
+// 測試連線、上傳到雲端、從雲端還原、雲端圖庫備份、提醒；settings-desktop-off.html 因此大改（用 -u 更新）。沙盒的兩個快照照舊沒有變
 describe('電腦版、沙盒的畫面和手機版加入前逐字一樣', () => {
   const at = new Date(2026, 10, 24, 14, 3).getTime();
   const offline = { status: 'offline', step: 'list', code: 'NETWORK', message: 'x', notices: [], stats: {} } as unknown as SyncOutcome;

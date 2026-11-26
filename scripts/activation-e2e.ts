@@ -1,8 +1,8 @@
-// 電腦版「啟用自動同步」的自動測試（第 6 階段計畫 WP9、§5 的 A1–A9）。
+// 電腦版「自動同步」開關的自動測試（第 6 階段計畫 WP9、§5 的 A1–A8；清掉舊版雲端檔案的 A9 已經跟著功能一起拿掉）。
 //
 // 用法（在專案資料夾執行；同一時間只跑一份）：
 //   npm run activation:e2e
-//   npm run activation:e2e -- --only A4,A8        只跑這幾個情境（需要的準備會自己做，例如 A9 會先啟用）
+//   npm run activation:e2e -- --only A4,A8        只跑這幾個情境（需要的準備會自己做，例如 A8 會先啟用）
 //   npm run activation:e2e -- --skip-build        A7 不重新建置 APK，沿用上次這支程式建的（系統暫存資料夾的
 //                                                 lifesync-activation-e2e-cloud\app-dev-debug-8766.apk）
 //   npm run activation:e2e -- --serial emulator-5556   A7 指定模擬器（有好幾台時）
@@ -12,7 +12,7 @@
 // 1. 在這支程式裡開假雲端（scripts/mock-webdav.ts，127.0.0.1:8766，系統暫存資料夾裡的全新資料夾），記下每個請求。
 //    8765 是別的測試（phone:e2e、沙盒 --new-sync）用的，這支程式完全不碰；8766 已經有人用就不跑。
 // 2. 電腦沙盒：node scripts/dev-sandbox.ts --built --debug-port <空的連接埠>（不加 --new-sync），
-//    像用戶一樣在設定頁填雲端設定（網址指到假雲端），用 CDP 點畫面：「上傳到雲端」「上傳圖庫」、「啟用自動同步」那一顆按鈕（檢查自動做，確認框由這支程式自動回答）。
+//    像用戶一樣在設定頁填雲端設定（網址指到假雲端），用 CDP 點畫面：「上傳到雲端」「上傳圖庫」、「雲端」卡片最上面的「自動同步」開關（打開時檢查自動做，打開、關閉的確認框都由這支程式自動回答）。
 //    開關檔寫在沙盒自己的 .electron-userdata\lifesync-new-sync.json。
 // 3. App 自己重新開啟（app.relaunch）之後，新的 Electron 不是沙盒程式的子程序：用同一個連接埠重新接上 CDP；
 //    結束時依指令列找出還開著的 Electron（指令列含沙盒資料夾），一個一個關掉。
@@ -60,14 +60,11 @@ import {
 } from './phone-e2e.ts';
 import { compareSides, defaultAdbPath, formatReport } from './sync-compare.ts';
 import type { AdbRunner } from './sync-compare.ts';
-import { parseNewSyncSetting } from '../electron/newSyncSetting.ts';
 import {
-  CLOSE_NEW_SYNC_BUTTON,
+  AUTO_SYNC_HINT_OFF,
   CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_PLAIN,
   CONFIRM_ENABLE_USE_CLOUD,
-  ENABLE_BUTTON,
-  ENABLE_CARD_TITLE,
   ENABLE_CONNECTION_RUNNING,
   ENABLE_MASTER_RUNNING,
   ENABLE_MASTER_WRONG,
@@ -79,7 +76,6 @@ import {
   ACTIVATION_RETRY_BUTTON,
   preflightFailedText,
 } from '../src/domain/newSyncEnableText.ts';
-import { CLEANUP_BLOCKED_HEADING, CLEANUP_DELETE_BUTTON, CLEANUP_OPEN_BUTTON } from '../src/domain/legacyCleanupText.ts';
 import { galleryCloudName, referencedGalleryNames } from '../src/shared/galleryNames.ts';
 import { NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncSetting.ts';
 import type { ActivationRecord, NewSyncSetting } from '../src/shared/newSyncSetting.ts';
@@ -96,28 +92,26 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 export const E2E_MOCK_PORT = 8766;
 /** 別的測試的假雲端連接埠：這支程式不開、不連 */
 export const OTHER_MOCK_PORT = 8765;
-export const ACTIVATION_SCENARIO_IDS = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9'] as const;
+export const ACTIVATION_SCENARIO_IDS = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8'] as const;
 export type ActivationScenarioId = (typeof ACTIVATION_SCENARIO_IDS)[number];
 /**
- * 執行順序：A1–A4、A8、A9、A7 共用同一個沙盒（主沙盒）和同一個假雲端；跑完關掉，
+ * 執行順序：A1–A4、A8、A7 共用同一個沙盒（主沙盒）和同一個假雲端；跑完關掉，
  * A5、A6 各自用新的沙盒和新的假雲端（同一時間只有一個假雲端開在 8766）
  */
-export const RUN_ORDER: readonly ActivationScenarioId[] = ['A1', 'A2', 'A3', 'A4', 'A8', 'A9', 'A7', 'A5', 'A6'];
+export const RUN_ORDER: readonly ActivationScenarioId[] = ['A1', 'A2', 'A3', 'A4', 'A8', 'A7', 'A5', 'A6'];
 /** A7 建置 APK、放測試用雲端設定的資料夾（系統暫存資料夾底下；建置時把 TEMP 指到這裡） */
 export const CLOUD_CONFIG_DIR_NAME = 'lifesync-activation-e2e-cloud';
-const DAY_MS = 24 * 60 * 60 * 1000;
 const LEGACY_BACKUP = 'lifesync_backup_e2ee.dat';
 
 const TITLES: Record<ActivationScenarioId, string> = {
-  A1: '關著：「雲端加密備份」裡多一個「自動同步」小區塊；上傳、還原、圖庫按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
+  A1: '關著：「雲端」卡片最上面有關著的「自動同步」開關；上傳、還原、圖庫按鈕照常；沒有 /LifeSync 請求；沒有身分檔、開關檔',
   A2: '主密碼和雲端上的舊 .dat 不一樣 → 擋下，開關檔沒寫',
   A3: '啟用前檢查遇到轉址（/LifeSync/ 回 302）→ 擋下、白話說明，不跟著轉',
   A4: '啟用 → 快照 before-enable-new-sync；第一次資料 PUT 之前先探測；雲端只有一個 .lsync',
   A5: '雲端不支援 COPY/MOVE、不理 Overwrite: F → 替代做法；舊圖庫複製的大小（內容）相同',
   A6: '複製舊圖庫取消再接著做 → 這次複製 + 之前就有 = 全部；根目錄 /gallery/ 一個位元組都沒變',
   A7: '測試版手機 App 加入（模擬器連 http://10.0.2.2:8766/），sync-compare 一致',
-  A8: '開 → 關 → 開：dataSetId 不變，沒有重新轉換',
-  A9: '清掉舊版雲端檔案（啟用時間往前調 8 天）：主 .dat、舊版、驗證過的舊圖庫刪掉；其他留著；/LifeSync/ 沒變；只有單一檔案的 DELETE',
+  A8: '開 → 關 → 開（都用開關）：dataSetId 不變，沒有重新轉換',
 };
 
 // ── 參數 ────────────────────────────────────────────────────────────────────
@@ -151,7 +145,7 @@ export function parseActivationArgs(argv: string[]): ActivationE2eOptions {
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
       const bad = ids.filter((id) => !(ACTIVATION_SCENARIO_IDS as readonly string[]).includes(id));
-      if (bad.length || ids.length === 0) throw new ActivationArgsError(`--only 只能填 A1～A9（用逗號分開）：${bad.join(', ') || '(空的)'}`);
+      if (bad.length || ids.length === 0) throw new ActivationArgsError(`--only 只能填 A1～A8（用逗號分開）：${bad.join(', ') || '(空的)'}`);
       options.only = new Set(ids as ActivationScenarioId[]);
     } else if (arg === '--skip-build') options.skipBuild = true;
     else if (arg === '--keep') options.keep = true;
@@ -254,33 +248,6 @@ export function probeBeforeFirstDataPut(requests: readonly LoggedRequest[]): {
     firstDataPut: dataIndex === -1 ? null : requests[dataIndex],
     writesBeforeProbe,
   };
-}
-
-/**
- * A9：清理時的請求只准 DELETE 清理前就存在的「檔案」（不准刪資料夾），也不准寫任何東西
- * @param filesBefore 清理前雲端上所有檔案的路徑（開頭有斜線）
- */
-export function checkCleanupRequests(requests: readonly LoggedRequest[], filesBefore: ReadonlySet<string>): {
-  deletes: string[];
-  notFiles: string[];
-  otherWrites: LoggedRequest[];
-} {
-  const deletes = requests.filter((r) => r.method === 'DELETE').map((r) => r.path);
-  return {
-    deletes,
-    notFiles: deletes.filter((p) => !filesBefore.has(p)),
-    otherWrites: requests.filter((r) => WRITE_METHODS.has(r.method) && r.method !== 'DELETE'),
-  };
-}
-
-/** A9：把開關檔的 enabledAt 往前調 days 天（App 關著時改；格式不對時丟錯，不寫壞） */
-export function backdateEnabledAt(text: string, now: number, days: number): { text: string; setting: NewSyncSetting } {
-  const parsed = parseNewSyncSetting(JSON.parse(text.replace(/^\uFEFF/, '')));
-  if (!parsed) throw new Error('開關檔格式不對');
-  if (!parsed.enabled || parsed.enabledAt === null) throw new Error('開關檔不是「開著」');
-  const next: NewSyncSetting = { ...parsed, enabledAt: now - days * DAY_MS };
-  if (!parseNewSyncSetting(next)) throw new Error('改完的開關檔格式不對');
-  return { text: JSON.stringify(next, null, 2) + '\n', setting: next };
 }
 
 // ── 程序（重新啟動後留下的 Electron）────────────────────────────────────────
@@ -549,7 +516,7 @@ class Page {
   }
 
   /**
-   * 「雲端同步」裡啟用的步驟現在長怎樣：none＝什麼都沒有（沒開始或做完了）；working＝有「正在完成自動同步的設定」那一行；
+   * 「雲端」卡片裡啟用的步驟現在長怎樣：none＝什麼都沒有（沒開始或做完了）；working＝有「正在完成自動同步的設定」那一行；
    * attention＝沒有那一行、但有訊息或按鈕（某一步沒成功、或要用戶決定）。text 是那一塊的文字
    */
   activationView() {
@@ -812,17 +779,26 @@ const lsyncFiles = (ctx: Ctx) => {
 };
 const lsyncHeader = (ctx: Ctx, name: string) => peekHeader(new Uint8Array(fs.readFileSync(path.join(davDir(ctx), 'LifeSync', 'sync', name))));
 
-/** 「自動同步」小區塊進行中會出現的那一行字（有這些字＝還在做） */
+/** 「自動同步」開關進行中會出現的那一行字（有這些字＝還在做） */
 const ENABLE_RUNNING_TEXTS = [ENABLE_CONNECTION_RUNNING, ENABLE_MASTER_RUNNING, ENABLE_PREFLIGHT_RUNNING, ENABLE_RUNNING_SNAPSHOT, ENABLE_RUNNING_FLUSH, ENABLE_RUNNING_SET];
 
-/** 「自動同步」小區塊裡的訊息框文字（最後一則；沒有時 null）和進行中的那一行字 */
+/** 「自動同步」開關下面的訊息框文字（最後一則；沒有時 null）和進行中的那一行字 */
 const enableCardState = (p: Page) =>
   p.eval<{ running: boolean; last: string | null }>(
-    `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.trim() === ${J(ENABLE_CARD_TITLE)}); const card = h && h.closest('.border-dashed'); if (!card) return { running: false, last: null }; const boxes = [...card.querySelectorAll('[role="status"]')]; return { running: boxes.some((b) => ${J(ENABLE_RUNNING_TEXTS)}.includes(b.textContent)), last: boxes.length ? boxes[boxes.length - 1].textContent : null }; })()`,
+    `(() => { const card = document.querySelector('[data-testid="auto-sync-switch"]'); if (!card) return { running: false, last: null }; const boxes = [...card.querySelectorAll('[role="status"]')]; return { running: boxes.some((b) => ${J(ENABLE_RUNNING_TEXTS)}.includes(b.textContent)), last: boxes.length ? boxes[boxes.length - 1].textContent : null }; })()`,
+  );
+
+/** 「自動同步」開關的選擇器（role="switch" 的那顆按鈕） */
+const SWITCH = 'button[role="switch"]';
+
+/** 開關現在的樣子：有幾顆、aria-checked、旁邊的那一句說明 */
+const switchView = (p: Page) =>
+  p.eval<{ count: number; checked: string | null; hint: string | null }>(
+    `(() => { const els = [...document.querySelectorAll('button[role="switch"]')]; const hint = document.getElementById('auto-sync-switch-hint'); return { count: els.length, checked: els[0] ? els[0].getAttribute('aria-checked') : null, hint: hint ? hint.textContent : null }; })()`,
   );
 
 /**
- * 按「啟用自動同步」，等檢查做完；有一項沒過就停在那裡（回傳畫面上的訊息）。
+ * 打開「自動同步」開關，等檢查做完；有一項沒過就停在那裡（回傳畫面上的訊息）。
  * 檢查都過的話會繼續啟用、App 重新開啟（這支函式不處理那種情況，要啟用請用 clickEnable）。
  * 回傳按下去之後畫面問的確認（沙盒自動回答「確定」）
  */
@@ -831,9 +807,9 @@ async function pressEnableExpectStop(desktop: Desktop): Promise<{ message: strin
   await p.openSettings();
   await sleep(200);
   const confirmsBefore = (await p.confirms()).length;
-  await p.click('button', ENABLE_BUTTON);
+  await p.click(SWITCH);
   await sleep(400);
-  const message = await waitFor('「啟用自動同步」的結果', async () => {
+  const message = await waitFor('打開「自動同步」的結果', async () => {
     const r = await enableCardState(p);
     return !r.running && r.last ? r.last : null;
   }, { timeoutMs: 90_000 });
@@ -841,7 +817,7 @@ async function pressEnableExpectStop(desktop: Desktop): Promise<{ message: strin
 }
 
 /**
- * 按「啟用自動同步」：檢查自動做、確認框自動回答「確定」、啟用，等 App 重新開啟。
+ * 打開「自動同步」開關：檢查自動做、確認框自動回答「確定」、啟用，等 App 重新開啟。
  * 回傳按下去之後畫面問的確認（重新開啟前一直讀，最後讀到的那份）
  */
 async function clickEnable(desktop: Desktop): Promise<string[]> {
@@ -859,11 +835,11 @@ async function clickEnable(desktop: Desktop): Promise<string[]> {
     }
   })();
   try {
-    await p.click('button', ENABLE_BUTTON);
+    await p.click(SWITCH);
     await desktop.waitRelaunch();
   } catch (e) {
     const state = await enableCardState(p).catch(() => null);
-    throw new CheckFailed(`按了「啟用自動同步」之後沒有重新開啟：${messageOf(e)}${state?.last ? `；畫面上：${oneLine(state.last, 300)}` : ''}`);
+    throw new CheckFailed(`打開「自動同步」開關之後沒有重新開啟：${messageOf(e)}${state?.last ? `；畫面上：${oneLine(state.last, 300)}` : ''}`);
   } finally {
     stop = true;
     await poll;
@@ -911,7 +887,7 @@ async function desktopSyncNow(desktop: Desktop) {
   await sleep(500);
 }
 
-/** 完整啟用：按「啟用自動同步」（檢查自動做）、等重新開啟、等啟用步驟做完 */
+/** 完整啟用：打開「自動同步」開關（檢查自動做）、等重新開啟、等啟用步驟做完 */
 async function enableNewSync(ctx: Ctx, desktop: Desktop): Promise<{ confirms: string[]; clickAt: number; reqAt: number }> {
   const clickAt = Date.now();
   const reqAt = ctx.requests.length;
@@ -955,14 +931,16 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const p = main.desktop.p;
     await p.openSettings();
     const body = (await p.text()) ?? '';
-    const cardCount = await p.eval<number>(`[...document.querySelectorAll('h3')].filter((h) => h.textContent.trim() === ${J(ENABLE_CARD_TITLE)}).length`);
-    ev.push(`設定頁「${ENABLE_CARD_TITLE}」小區塊 ${cardCount} 個；「立即同步」按鈕 ${body.includes('立即同步') ? '有' : '沒有'}；「（測試中）」${body.includes('測試中') ? '有' : '沒有'}`);
-    check(cardCount === 1, '「自動同步」小區塊應該剛好一個');
-    const cardView = await p.eval<{ items: number; buttons: string[] }>(
-      `(() => { const h = [...document.querySelectorAll('h3')].find((e) => e.textContent.trim() === ${J(ENABLE_CARD_TITLE)}); const card = h && h.closest('.border-dashed'); return { items: card ? card.querySelectorAll('li').length : -1, buttons: card ? [...card.querySelectorAll('button')].map((b) => b.textContent.trim()) : [] }; })()`,
-    );
-    ev.push(`小區塊裡的清單項目 ${cardView.items} 個、按鈕：${cardView.buttons.join('、')}`);
-    check(cardView.items === 0 && cardView.buttons.length === 1 && cardView.buttons[0] === ENABLE_BUTTON, '小區塊應該沒有清單、只有一顆「啟用自動同步」');
+    const sw = await switchView(p);
+    const titles = await p.eval<string[]>(`[...document.querySelectorAll('h2')].map((h) => h.textContent.trim())`);
+    ev.push(`設定頁大標題：${titles.join('、')}；「自動同步」開關 ${sw.count} 顆、aria-checked=${sw.checked}、說明：${sw.hint ?? '(沒有)'}；「立即同步」按鈕 ${body.includes('立即同步') ? '有' : '沒有'}；「（測試中）」${body.includes('測試中') ? '有' : '沒有'}`);
+    check(sw.count === 1, '「自動同步」開關應該剛好一顆');
+    check(sw.checked === 'false', '關著時開關的 aria-checked 應該是 false');
+    check(sw.hint === AUTO_SYNC_HINT_OFF, `關著時的說明不對：${sw.hint}`);
+    check(titles.filter((t) => t === '雲端').length === 1 && !titles.some((t) => t.includes('雲端加密備份') || t.includes('雲端同步') || t.includes('雲端圖庫')), `雲端應該只有一張卡片：${titles.join('、')}`);
+    for (const word of ['進階', '清掉舊版雲端檔案', '關閉新同步', '啟用自動同步']) {
+      check(!body.replace('進階：只匯入資料檔', '').includes(word), `設定頁不該再有「${word}」`);
+    }
     check(!body.includes('立即同步'), '關著時不該有新同步的「立即同步」');
     for (const b of ['上傳到雲端', '從雲端還原', '上傳圖庫', '下載圖庫']) {
       check(await p.eval<boolean>(`[...document.querySelectorAll('button')].some((e) => e.offsetParent !== null && e.textContent.includes(${J(b)}))`), `按鈕「${b}」不見了`);
@@ -1253,13 +1231,15 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     const head0 = lsyncHeader(ctx, files0[0]);
     // 開 → 關
     await d.p.openSettings();
-    await d.p.click('button', CLOSE_NEW_SYNC_BUTTON);
+    const onView = await switchView(d.p);
+    check(onView.checked === 'true', `開著時開關的 aria-checked 應該是 true：${onView.checked}`);
+    await d.p.click(SWITCH);
     await d.waitRelaunch();
     await d.p.openSettings();
     const off = d.readSetting();
-    const cardShown = await d.p.eval<boolean>(`[...document.querySelectorAll('h3')].some((h) => h.textContent.trim() === ${J(ENABLE_CARD_TITLE)})`);
-    ev.push(`關閉後：開關檔 enabled=${off?.enabled}；設定頁有「${ENABLE_CARD_TITLE}」小區塊：${cardShown}；dataSetId ${d.dataSetId()}`);
-    check(off?.enabled === false && cardShown, '關閉後應該回到關著的畫面');
+    const offView = await switchView(d.p);
+    ev.push(`用開關關閉後：開關檔 enabled=${off?.enabled}；設定頁的開關 aria-checked=${offView.checked}；dataSetId ${d.dataSetId()}`);
+    check(off?.enabled === false && offView.checked === 'false', '關閉後應該回到關著的畫面（開關是關的）');
     check(d.dataSetId() === id0, '關閉後資料檔的 dataSetId 不該變');
     main.phase = 'off';
     // 關 → 開
@@ -1282,66 +1262,7 @@ const scenarios: Record<ActivationScenarioId, ScenarioFn> = {
     check(newDevicePuts.length === 0, '不該上傳新的裝置檔');
     check(d.activation().completedAt, '啟用紀錄應該還是做完的');
   },
-
-  async A9(ctx, ev) {
-    const main = await ensureMainOn(ctx);
-    const d = main.desktop;
-    const dav = davDir(ctx);
-    // 一張沒複製過的舊圖庫檔（直接放進假雲端）：要留著
-    const unverified = '/gallery/e2e-unverified.png.e2ee';
-    fs.writeFileSync(path.join(dav, 'gallery', 'e2e-unverified.png.e2ee'), crypto.randomBytes(3_000));
-    // 關掉 App，把開關檔的 enabledAt 往前調 8 天（App 開著時改會被蓋掉）
-    await d.close();
-    const backdated = backdateEnabledAt(fs.readFileSync(d.settingFile, 'utf-8'), Date.now(), 8);
-    fs.writeFileSync(d.settingFile, backdated.text, 'utf-8');
-    ev.push(`enabledAt 改成 ${new Date(backdated.setting.enabledAt!).toISOString()}`);
-    await d.start({ LIFESYNC_SANDBOX_CLEANUP_DIALOG: 'confirm' });
-    await waitActivationDone(ctx, d);
-    await desktopSyncNow(d);
-    const before = listTree(dav);
-    const lifeSyncBefore = listTree(path.join(dav, 'LifeSync')).files;
-    const prevBefore = prevVersions(ctx);
-    const p = d.p;
-    await p.click('[data-slot="legacy-cleanup"] button', CLEANUP_OPEN_BUTTON);
-    const planText = await waitFor('清理計畫', () => p.text('[data-testid="legacy-cleanup-plan"]'), { timeoutMs: 60_000 });
-    ev.push(`計畫：${oneLine(planText, 300)}`);
-    check(!planText.includes(CLEANUP_BLOCKED_HEADING), '條件應該都符合');
-    check(planText.includes(unverified), '沒複製過的舊圖庫檔應該列在留著的檔裡');
-    const reqAt = ctx.requests.length;
-    await p.click('[data-slot="legacy-cleanup"] button', CLEANUP_DELETE_BUTTON);
-    const result = await waitFor('清理結果', async () => {
-      const t = await p.eval<string | null>(`(() => { const card = document.querySelector('[data-testid="legacy-cleanup-card"]'); const boxes = card ? [...card.querySelectorAll('[role="status"]')] : []; const last = boxes[boxes.length - 1]; return last && !last.textContent.includes('正在') ? last.textContent : null; })()`);
-      return t;
-    }, { timeoutMs: 120_000 });
-    ev.push(`結果：${oneLine(result, 200)}；畫面確認 ${(await p.confirms()).length} 次（沙盒自動回答主程序的確認）`);
-    check(result.includes('清好了'), '應該全部清好');
-    const after = listTree(dav);
-    const reqs = ctx.requests.slice(reqAt);
-    const cleanupReqs = checkCleanupRequests(reqs, new Set(before.files.keys()));
-    const expected = [`/${LEGACY_BACKUP}`, ...prevBefore.map((n) => `/${n}`), ...main.images.map((n) => `/gallery/${n}.e2ee`)].sort();
-    const gone = [...before.files.keys()].filter((f) => !after.files.has(f)).sort();
-    ev.push(`刪掉 ${gone.length} 個：${gone.join('、')}`);
-    ev.push(`清理時的請求：${Object.entries(countBy(reqs.map((r) => r.method))).map(([m, n]) => `${m} ${n}`).join('、')}；DELETE 不是清理前就有的檔 ${cleanupReqs.notFiles.length} 個；其他寫入 ${cleanupReqs.otherWrites.length} 個`);
-    check(J(gone) === J(expected), `刪掉的檔不對：應該是 ${expected.join('、')}`);
-    check(cleanupReqs.notFiles.length === 0 && cleanupReqs.otherWrites.length === 0, `只准刪單一檔案：${[...cleanupReqs.notFiles, ...cleanupReqs.otherWrites.map((r) => `${r.method} ${r.path}`)].join('; ')}`);
-    check(J([...cleanupReqs.deletes].sort()) === J(expected), 'DELETE 的路徑應該剛好是刪掉的那些檔');
-    // 順序（S8）：舊圖庫 → 舊版本 → 主備份 .dat 最後
-    const kindOf = (p2: string) => (p2.startsWith('/gallery/') ? 0 : p2 === `/${LEGACY_BACKUP}` ? 2 : 1);
-    const kinds = cleanupReqs.deletes.map(kindOf);
-    ev.push(`刪除順序：${cleanupReqs.deletes.map((p2) => ['圖', '舊版', '主備份'][kindOf(p2)]).join(' → ')}`);
-    check(kinds.every((k, i) => i === 0 || kinds[i - 1] <= k) && kinds[kinds.length - 1] === 2, '刪除順序應該是舊圖庫 → 舊版本 → 主備份 .dat 最後');
-    check(after.files.has(unverified) && after.dirs.has('/gallery'), '沒複製過的舊圖庫檔和 /gallery/ 資料夾要留著');
-    const lifeSyncDiff = diffTrees(lifeSyncBefore, listTree(path.join(dav, 'LifeSync')).files);
-    ev.push(`/LifeSync/ 前後：${lifeSyncDiff.length === 0 ? `一樣（${lifeSyncBefore.size} 個檔，逐位元組）` : lifeSyncDiff.join('；')}；/gallery/ 還在、留著 ${unverified}`);
-    check(lifeSyncDiff.length === 0, '/LifeSync/ 不該變');
-  },
 };
-
-function countBy(values: string[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const v of values) out[v] = (out[v] ?? 0) + 1;
-  return out;
-}
 
 /** 沙盒裡快照檔的名稱（backups\ 底下，不看建置複本和 Electron 的資料夾） */
 function snapshotNames(dir: string): string[] {

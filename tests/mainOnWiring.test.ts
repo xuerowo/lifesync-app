@@ -16,7 +16,6 @@ import { BACKUP_ZIP_CHANNELS } from '../src/shared/backupZipIpc.ts';
 import type { BackupZipExportResponse, BackupZipOpenResponse, BackupZipRestoreGalleryResponse } from '../src/shared/backupZipIpc.ts';
 import { SYNC_GALLERY_CHANNEL } from '../src/shared/syncGalleryIpc.ts';
 import { NEW_SYNC_IPC } from '../src/shared/newSyncSetting.ts';
-import { LEGACY_CLEANUP_IPC } from '../src/shared/legacyCleanup.ts';
 import { UNUSED_IMAGES_IPC } from '../src/shared/unusedImages.ts';
 import { encryptedSize, parseContentHashName } from '../src/shared/galleryNames.ts';
 import { galleryTempPath } from '../src/sync/cloudLayout.ts';
@@ -214,8 +213,8 @@ describe('新同步打開時 main.ts 的接線', () => {
     expect((await invoke(NEW_SYNC_IPC.settingGet)).result).toEqual({ active: true, configSource: 'test', setting: null, corrupt: false });
     // 測試裡沒給測試用設定檔：照舊回 NO_TEST_CONFIG（不是 USER_CONFIG）
     expect((await invoke('sync-test-config-get')).result).toMatchObject({ ok: false, code: 'NO_TEST_CONFIG' });
-    // 清掉舊版雲端檔案（WP8）只給用自己雲端設定的電腦：測試用雲端設定時沒有處理程序
-    for (const channel of Object.values(LEGACY_CLEANUP_IPC)) expect(fakeElectron.handlers.has(channel), channel).toBe(false);
+    // 已經拿掉的「清掉舊版雲端檔案」不會再有處理程序
+    for (const channel of ['legacy-cleanup-plan', 'legacy-cleanup-execute']) expect(fakeElectron.handlers.has(channel), channel).toBe(false);
     // 改開關檔不影響這次（測試開關還在）：不重新啟動
     expect((await invoke(NEW_SYNC_IPC.settingSet, { enabled: true })).result).toEqual({ ok: true, relaunching: false });
     expect(fakeElectron.appCalls).toEqual([]);

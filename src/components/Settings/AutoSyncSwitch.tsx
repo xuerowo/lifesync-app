@@ -1,24 +1,31 @@
-// 設定頁「雲端加密備份」卡片裡的「自動同步」小區塊（第 6 階段 §2「Desktop OFF」、S4、WP7）：只在電腦版、新同步關著時出現，
-// 放在備份按鈕和「雲端圖庫備份」小區塊的下面（SettingsView.tsx 放它）。
-// 畫面上只有標題、一句說明和一顆「啟用自動同步」按鈕。按下去之後，下面這些自動一項一項做，進行中只顯示一行現在在做什麼：
-// 雲端設定填好了、主密碼不在修改中 → 測試連線 → 主密碼打得開雲端備份（沒有雲端備份就略過）
+// 設定頁「雲端」卡片最上面那一列：「自動同步」開關（電腦版；第 6 階段 §2、S4、WP7，後來把「啟用自動同步」按鈕改成開關）。
+// 開關是 role="switch"，aria-checked 反映現在有沒有開著（userSync）；旁邊一句說明，進行中的那一行字和訊息都在開關下面。
+//
+// 打開（開關關著時按它）：雲端設定填好了、主密碼不在修改中 → 測試連線 → 主密碼打得開雲端備份（沒有雲端備份就略過）
 // → 檢查雲端（new-sync-preflight：轉址擋下；雲端已有自動同步的資料時，主密碼要解得開其中一個同步檔（F10 ②），
 //   而且這台沒開過 → 啟用時再問一次；這台開過、雲端上是同一組資料 → 接著用；這台開過、雲端上是另一組 → 啟用時再問一次）
 // → 確認（雲端上有資料、或另一組資料時用各自的說明；其他情況問一次「確定要啟用嗎」，預設按取消）
 // → 啟用：快照 before-enable-new-sync（失敗就停）→ 存好畫面上的資料（F7）→ 寫開關（主程序重新啟動 App）。
-// 任何一項沒過就停在那裡，在按鈕下面顯示那一項的訊息；改好之後再按一次按鈕，從頭重做。
-// 檢查的途中雲端設定被改了，也不啟用（要重按、重新檢查）。
+// 任何一項沒過就停在那裡，在開關下面顯示那一項的訊息；改好之後再打開一次，從頭重做。
+// 檢查的途中雲端設定被改了，也不啟用（要重新打開、重新檢查）。
+//
+// 關閉（開關開著時按它）：確認（預設按取消）→ 存好畫面上的資料 → 寫開關（主程序先同步一次再重新啟動 App）。
+// 存檔沒存好、寫開關失敗，都不改開關，在開關下面說原因。
 // 文字都在 src/domain/newSyncEnableText.ts。
 
 import { useRef, useState } from 'react';
-import { Smartphone } from 'lucide-react';
 import {
+  AUTO_SYNC_HINT_OFF,
+  AUTO_SYNC_HINT_ON,
+  AUTO_SYNC_SWITCH_LABEL,
+  CLOSE_FLUSH_FAILED_TEXT,
+  CLOSE_NO_RELAUNCH_TEXT,
+  CLOSE_RELAUNCHING_TEXT,
+  CLOSE_RUNNING_TEXT,
+  CONFIRM_CLOSE_NEW_SYNC,
   CONFIRM_ENABLE_OTHER_DATA_SET,
   CONFIRM_ENABLE_PLAIN,
   CONFIRM_ENABLE_USE_CLOUD,
-  ENABLE_BUTTON,
-  ENABLE_CARD_INTRO,
-  ENABLE_CARD_TITLE,
   ENABLE_CONFIG_CHANGED_TEXT,
   ENABLE_CONNECTION_RUNNING,
   ENABLE_FLUSH_FAILED_TEXT,
@@ -33,6 +40,7 @@ import {
   ENABLE_RUNNING_SET,
   ENABLE_RUNNING_SNAPSHOT,
   ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
+  closeSetFailedText,
   enableConfigMissingText,
   enableConnectionFailedText,
   enableMasterDownloadFailedText,
@@ -56,10 +64,12 @@ import type { DecodeDeviceFile } from './newSyncMasterCheck.ts';
 /** 雲端備份的檔名（設定頁「上傳到雲端」存的那份） */
 const LEGACY_BACKUP_FILE = 'lifesync_backup_e2ee.dat';
 
-/** 這個小區塊用到的主程序功能（瀏覽器模式沒有 electronAPI） */
+/** 這個開關用到的主程序功能（瀏覽器模式沒有 electronAPI） */
 export type EnableApi = Partial<Pick<ElectronAPI, 'cloudTestConnection' | 'cloudDownload' | 'newSyncPreflight' | 'newSyncSettingSet' | 'snapshotData'>>;
 
-export interface NewSyncActivationCardProps {
+export interface AutoSyncSwitchProps {
+  /** 自動同步現在有沒有開著（開關的樣子；開著時按它是關閉、關著時按它是打開） */
+  enabled: boolean;
   /** 畫面上的資料（雲端設定、拍快照前先存的那份） */
   data: LifeSyncData;
   /** 主密碼欄正在修改、還沒按「確認主密碼」 */
@@ -69,7 +79,7 @@ export interface NewSyncActivationCardProps {
   api: EnableApi | undefined;
   /** 把還在等的存檔存完（F7）；回傳有沒有存好 */
   flushPendingSave: () => Promise<boolean>;
-  /** 測試用：解密（雲端備份、自動同步的同步檔）、確認對話框（預設 confirmDestructive：預設按鈕是「取消」） */
+  /** 測試用：解密（雲端備份、自動同步的同步檔）、確認對話框（打開、關閉都用；預設 confirmDestructive：預設按鈕是「取消」） */
   decrypt?: (data: Uint8Array, password: string) => Promise<string>;
   decodeDeviceFile?: DecodeDeviceFile;
   confirmAction?: (message: string) => boolean;
@@ -84,9 +94,6 @@ const TONE_CLASS: Record<Tone, string> = {
   error: 'bg-rose-50 border-rose-200 text-rose-700',
   info: 'bg-sky-50 border-sky-200 text-sky-800',
 };
-
-const primaryButtonClass =
-  'px-5 py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-600 text-white text-xs md:text-sm font-black shadow-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
 
 /** 雲端設定的「指紋」：檢查開始時記下來，之後不一樣＝設定改過了 */
 const configKey = (c: LifeSyncData['cloudConfig']) => JSON.stringify([c.url.trim(), c.username.trim(), c.password, c.masterPassword]);
@@ -110,7 +117,8 @@ function MessageBox({ message }: { message: Message }) {
   );
 }
 
-const NewSyncActivationCard = ({
+const AutoSyncSwitch = ({
+  enabled,
   data,
   masterEditing,
   busy,
@@ -119,10 +127,10 @@ const NewSyncActivationCard = ({
   decrypt = decryptData,
   decodeDeviceFile = decodeLsync,
   confirmAction = (message) => confirmDestructive(message),
-}: NewSyncActivationCardProps) => {
+}: AutoSyncSwitchProps) => {
   /** 現在在做哪一項（一行字）；null＝沒有在做 */
   const [progress, setProgress] = useState<string | null>(null);
-  /** 沒過或做完時，按鈕下面的訊息 */
+  /** 沒過或做完時，開關下面的訊息 */
   const [message, setMessage] = useState<Message | null>(null);
 
   const config = data.cloudConfig;
@@ -131,9 +139,9 @@ const NewSyncActivationCard = ({
   const latestKey = useRef(key);
   latestKey.current = key;
   const available = typeof api?.newSyncSettingSet === 'function' && typeof api.newSyncPreflight === 'function';
-  const disabled = busy || progress !== null;
+  const disabled = busy || progress !== null || (enabled && typeof api?.newSyncSettingSet !== 'function');
 
-  /** 按「啟用自動同步」：檢查一項一項自動做 → 確認 → 快照 → 存好 → 寫開關（主程序寫好後重新啟動 App） */
+  /** 打開開關：檢查一項一項自動做 → 確認 → 快照 → 存好 → 寫開關（主程序寫好後重新啟動 App） */
   const handleEnable = async () => {
     if (disabled) return;
     setMessage(null);
@@ -230,19 +238,65 @@ const NewSyncActivationCard = ({
     }
   };
 
+  /** 關閉開關：確認（預設取消）→ 存好 → 寫開關（主程序先同步一次再重新啟動 App） */
+  const handleClose = async () => {
+    if (disabled) return;
+    setMessage(null);
+    if (!api?.newSyncSettingSet) return;
+    if (!confirmAction(CONFIRM_CLOSE_NEW_SYNC)) return;
+    try {
+      setProgress(CLOSE_RUNNING_TEXT);
+      let flushed = false;
+      try {
+        flushed = await flushPendingSave();
+      } catch {
+        flushed = false;
+      }
+      if (!flushed) return setMessage({ tone: 'error', text: CLOSE_FLUSH_FAILED_TEXT });
+      try {
+        const res = await api.newSyncSettingSet({ enabled: false });
+        if (res.ok) setMessage({ tone: 'ok', text: res.relaunching ? CLOSE_RELAUNCHING_TEXT : CLOSE_NO_RELAUNCH_TEXT });
+        else setMessage({ tone: 'error', text: closeSetFailedText(res.code, res.error) });
+      } catch (error) {
+        setMessage({ tone: 'error', text: closeSetFailedText('UNKNOWN', errorText(error)) });
+      }
+    } finally {
+      setProgress(null);
+    }
+  };
+
   return (
-    <div className="p-6 md:p-8 rounded-3xl md:rounded-[40px] bg-sky-900/5 border-2 border-dashed border-sky-200 text-sky-950 space-y-4">
-      <div className="space-y-2">
-        <div className="flex items-center gap-2 md:gap-3">
-          <Smartphone className="w-5 h-5 md:w-6 md:h-6 text-sky-500" />
-          <h3 className="text-base md:text-lg font-black text-sky-900">{ENABLE_CARD_TITLE}</h3>
+    <div className="space-y-3" data-testid="auto-sync-switch">
+      <div className="flex items-center justify-between gap-4 p-4 md:p-5 rounded-2xl bg-white/70 border border-sky-100">
+        <div className="space-y-1 min-w-0">
+          <p id="auto-sync-switch-label" className="text-base md:text-lg font-black text-sky-900">
+            {AUTO_SYNC_SWITCH_LABEL}
+          </p>
+          <p id="auto-sync-switch-hint" className="text-[12px] md:text-xs font-bold text-sky-700 leading-relaxed">
+            {enabled ? AUTO_SYNC_HINT_ON : AUTO_SYNC_HINT_OFF}
+          </p>
         </div>
-        <p className="text-[12px] md:text-xs font-bold text-sky-700 leading-relaxed">{ENABLE_CARD_INTRO}</p>
-      </div>
-      <div className="flex flex-wrap gap-3 max-md:flex-col">
-        <button type="button" onClick={() => void handleEnable()} disabled={disabled} className={primaryButtonClass}>
-          {ENABLE_BUTTON}
-        </button>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs font-black text-sky-700" aria-hidden="true">
+            {enabled ? '開' : '關'}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-labelledby="auto-sync-switch-label"
+            aria-describedby="auto-sync-switch-hint"
+            onClick={() => void (enabled ? handleClose() : handleEnable())}
+            disabled={disabled}
+            className={`relative w-14 h-8 rounded-full border-2 transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 disabled:opacity-40 disabled:cursor-not-allowed ${
+              enabled ? 'bg-sky-500 border-sky-500' : 'bg-sky-100 border-sky-200'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-6' : 'translate-x-0'}`}
+            />
+          </button>
+        </div>
       </div>
       {progress !== null && <MessageBox message={{ tone: 'info', text: progress }} />}
       {progress === null && message && <MessageBox message={message} />}
@@ -250,4 +304,4 @@ const NewSyncActivationCard = ({
   );
 };
 
-export default NewSyncActivationCard;
+export default AutoSyncSwitch;

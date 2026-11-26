@@ -347,7 +347,7 @@ export type KeepSeparatelyRun =
 
 /**
  * 用戶選了「分開保留，繼續下一步」：新圖庫本來就有同名、大小不一樣的那幾張（existingDiffers）不複製、不蓋掉，
- * 舊圖庫的留在原本的地方（清掉舊版雲端檔案時也不會刪，因為大小對不上）。記成 keptSeparately，這一步就算做完。
+ * 舊圖庫的留在原本的地方（因為大小對不上，不會被當成同一張）。記成 keptSeparately，這一步就算做完。
  * 只有其他都好了（做完、沒有失敗、這次複製的大小都對）才做：其他問題要先「再試一次」
  */
 export async function keepLegacyCopiesSeparately(ctx: ActivationContext): Promise<KeepSeparatelyRun> {

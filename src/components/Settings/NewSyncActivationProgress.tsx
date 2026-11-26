@@ -1,4 +1,4 @@
-// 「雲端同步」（電腦版用自己的雲端設定開著新同步，NewSyncPanel 的 variant 'desktopUser'）裡的啟用進度（第 6 階段 §2「Desktop ON」、WP7）。
+// 「雲端」卡片（電腦版用自己的雲端設定開著自動同步，NewSyncPanel 的 variant 'desktopUser'）裡的啟用進度（第 6 階段 §2「Desktop ON」、WP7）。
 // 啟用的步驟照 nextActivationStep（src/platform/newSyncActivation.ts）：① 檢查雲端、② 第一次同步由控制器自己做（同步時）；
 // ③ 檢查圖庫、④ 複製舊圖庫、⑤ 建立存檔點在這一頁開著時自動做
 // （每一步這次開 App 只自動做一次；沒成功時有「再試一次」，取消了也要按「再試一次」才接著做）。
