@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 describe('抽卡後先下載抽中的圖片', () => {
-  it('抽中圖庫圖片 → ensureLocal(檔名, always)', async () => {
+  it('抽中圖庫圖片 → ensureLocal(檔名)', async () => {
     const { sync, ensureLocal } = fakeSync();
     setGalleryImageEnvForTests({ currentSync: () => sync });
     const { lottery, m } = withLottery(onlyN([{ id: 'p1', type: 'image-pool', folderPath: 'x', content: ['gallery\\cat.png'] } as LotteryPrize]));
@@ -58,7 +58,7 @@ describe('抽卡後先下載抽中的圖片', () => {
       result = lottery().performLottery();
     });
     expect(result).toEqual({ rarity: 'N', prize: { type: 'image', content: 'gallery\\cat.png' } });
-    expect(ensureLocal).toHaveBeenCalledWith('cat.png', { autoDownload: 'always' });
+    expect(ensureLocal).toHaveBeenCalledWith('cat.png');
   });
 
   it('指定稀有度抽（performLotteryForRarity）也會先下載', async () => {
@@ -69,7 +69,7 @@ describe('抽卡後先下載抽中的圖片', () => {
     await act(async () => {
       lottery().performLotteryForRarity('N');
     });
-    expect(ensureLocal).toHaveBeenCalledWith('dog.jpg', { autoDownload: 'always' });
+    expect(ensureLocal).toHaveBeenCalledWith('dog.jpg');
   });
 
   it('圖庫同步是 null（電腦新同步沒打開）→ 不下載，抽卡結果照舊', async () => {
@@ -98,7 +98,7 @@ describe('抽卡後先下載抽中的圖片', () => {
       { prize: { type: 'image', content: 'gallery/a.png' } },
     ]);
     expect(ensureLocal).toHaveBeenCalledTimes(1);
-    expect(ensureLocal).toHaveBeenCalledWith('a.png', { autoDownload: 'always' });
+    expect(ensureLocal).toHaveBeenCalledWith('a.png');
   });
 
   it('圖庫同步丟錯也不影響抽卡', async () => {

@@ -238,8 +238,8 @@ describe('圖庫、完整備份的入口', () => {
     expect(extras.cancelFullBackup).toHaveBeenCalledTimes(1)
     await hook.importFromCache(['a.png'], { rarity: 'R' })
     expect(extras.importFromCache).toHaveBeenCalledWith(['a.png'], { rarity: 'R' })
-    await hook.galleryEnsure('a.png', 'unmetered')
-    expect(extras.galleryEnsure).toHaveBeenCalledWith('a.png', 'unmetered')
+    await hook.galleryEnsure('a.png')
+    expect(extras.galleryEnsure).toHaveBeenCalledWith('a.png')
     // 原本的轉接還在
     expect(await hook.syncNow()).toEqual({ status: 'synced', trigger: 'manual' })
   })

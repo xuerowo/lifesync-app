@@ -2,7 +2,7 @@
 // - 還原照 D17 的順序：選檔 → 檢查 → 確認 → 整份還原第一步（要先同步成功）→ 放回圖片（不蓋掉）→ 換上資料 → 圖庫有變化；
 //   前面任何一步失敗或取消，資料都不變；選好的 zip 最後一定 discard
 // - 手機在加入雲端資料之前不還原（stage2 B17）
-// - 匯出前說 zip 沒有加密；手機缺圖片時先問（先下載缺的／照樣匯出，D18）；用行動數據時「先下載」被拒絕
+// - 匯出前說 zip 沒有加密；手機缺圖片時先問（先下載缺的／照樣匯出，D18）；沒網路時「先下載」被拒絕
 // - 電腦版新同步打開時的資料夾還原也照 D17 的順序（讀資料 → 確認 → 第一步 → 放圖片 → 換資料）
 // 用假的 port、假的同步控制器、假的主程序，只看呼叫順序和給用戶的訊息。內容都是編的測試資料。
 import { describe, expect, it } from 'vitest';
@@ -126,12 +126,12 @@ describe('還原完整備份 zip（D17）', () => {
     expect(log).toEqual(['openZip', 'confirm', 'begin:before-backup-restore', 'restoreGallery:tok-1', 'finish', 'markChanged', 'discard:tok-1']);
     expect(sync.finished).toEqual([DATA]);
     expect(message).toContain('完整備份還原成功！');
-    expect(message).toContain('新加進這支手機 2 張');
-    expect(message).toContain('1 張這支手機裡已經有、內容一樣，略過');
-    expect(message).toContain('原本的資料已經在手機上另外備份了一份。');
+    expect(message).toContain('新加進圖庫 2 張');
+    expect(message).toContain('1 張圖庫裡已經有、內容一樣，略過');
+    expect(message).toContain('原本的資料已經另外備份了一份。');
     // 確認文字：不蓋掉、這份備份是什麼、兩台一起回到這份資料
     expect(confirms[0]).toContain('已經有同名的圖片一律保留原本的，不會被蓋掉');
-    expect(confirms[0]).toContain('在電腦上匯出，有 3 張圖片（約 3\u00a0MB）');
+    expect(confirms[0]).toContain('匯出，有 3 張圖片（約 3\u00a0MB）');
     expect(confirms[0]).toContain('另一台裝置同步時也會跟著回到這份資料');
     expect(confirms[0]).not.toContain('新同步已經打開');
   });
@@ -176,7 +176,7 @@ describe('還原完整備份 zip（D17）', () => {
     const log: string[] = [];
     const port = fakePort(log, { gallery: fail('CANCELLED', '已取消。') });
     const message = await runZipRestore(restoreDeps(log, { port }).deps);
-    expect(message).toBe('還原已取消。目前的資料沒有變動。已經放進這支手機的圖片會留著（原本就有的圖片都沒有被蓋掉）。');
+    expect(message).toBe('還原已取消。目前的資料沒有變動。已經放進圖庫的圖片會留著（原本就有的圖片都沒有被蓋掉）。');
     expect(log).toEqual(['openZip', 'confirm', 'begin:before-backup-restore', 'restoreGallery:tok-1', 'discard:tok-1']);
   });
 
@@ -246,7 +246,7 @@ describe('還原完整備份 zip（D17）', () => {
       port: fakePort([], { open: opened({ manifest: { ...(opened() as { manifest: NonNullable<Extract<FullBackupOpenResult, { ok: true }>['manifest']> }).manifest, createdBy: 'phone', missingReferencedImages: 4 } }) }),
     });
     await runZipRestore(withMissing.deps);
-    expect(withMissing.confirms[0]).toContain('在手機上匯出');
+    expect(withMissing.confirms[0]).toContain('匯出，');
     expect(withMissing.confirms[0]).toContain('匯出時有 4 張資料用到的圖片不在那台上');
   });
 });
@@ -342,26 +342,26 @@ describe('匯出完整備份 zip', () => {
   });
 
   it('D18 的兩個按鈕和說明', () => {
-    expect(downloadMissingFirstLabel(2, 3.4 * 1024 * 1024)).toBe('先下載缺的 2 張（約 3.4\u00a0MB，只在 Wi-Fi）');
+    expect(downloadMissingFirstLabel(2, 3.4 * 1024 * 1024)).toBe('先下載缺的 2 張（約 3.4\u00a0MB）');
     expect(exportAnywayLabel(3)).toBe('照樣匯出（備份裡少 3 張）');
     expect(missingImagesPromptText(3, 2)).toContain('其中 2 張可以先從雲端下載');
     expect(missingImagesPromptText(3, 0)).toContain('現在沒辦法先下載');
   });
 
-  it('選「先下載」、用的是行動數據：不下載也不匯出，白話說只在 Wi-Fi', async () => {
+  it('選「先下載」、沒網路：不下載也不匯出，說原因', async () => {
     const log: string[] = [];
     const { deps } = exportDeps(log, {
       countMissing: async () => ({ missing: 2, downloadable: 2, downloadableBytes: 1024 }),
       chooseMissing: async () => 'download',
       downloadMissing: async () => {
         log.push('download');
-        return dlStatus({ state: 'refused', reason: 'metered', remaining: 2, remainingBytes: 1024 });
+        return dlStatus({ state: 'refused', reason: 'offline', remaining: 2, remainingBytes: 1024 });
       },
     });
     const message = await runZipExport(deps);
     expect(log).toEqual(['confirm', 'download']);
-    expect(message).toContain('現在用的是行動數據');
-    expect(message).toContain('只在連上 Wi-Fi 時才能用');
+    expect(message).toContain('現在連不上網路或雲端');
+    expect(message).not.toContain('Wi-Fi');
     expect(message).toContain('沒有匯出。');
   });
 
@@ -430,7 +430,7 @@ describe('匯出完整備份 zip', () => {
       exported: { ok: true, fileName: 'a.zip', imageCount: 1, totalBytes: 100, missingReferencedImages: 2, skippedImages: 1 },
     });
     const message = await runZipExport(partial.deps);
-    expect(message).toContain('資料用到的圖片裡有 2 張這支手機沒有，備份裡少了這幾張。');
+    expect(message).toContain('資料用到的圖片裡有 2 張這台沒有，備份裡少了這幾張。');
     expect(message).toContain('圖庫裡有 1 個檔案的名稱有問題或太大');
   });
 });

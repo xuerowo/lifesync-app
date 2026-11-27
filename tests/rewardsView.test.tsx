@@ -2,7 +2,7 @@
 // - 電腦版畫面不變：卡池設定、展開的卡池圖片、抽卡紀錄的 HTML 和加手機區塊之前一模一樣（快照是改之前產生的）
 // - 手機（Android App）才有「從相簿加入圖片」，沒有「從資料夾加入圖片」；瀏覽器模式（開發用）照舊是資料夾
 // - 從相簿加圖片 → 一個圖庫卡池；摘要；卡池名稱不准斜線
-// - 展開的卡池用行動數據時「下載這個卡池的 N 張（約 X MB）」
+// - 展開的卡池預覽不再有「下載這個卡池」按鈕：缺的圖自動下載（不分 Wi-Fi 或行動數據）
 // - 名稱欄（D20）：/、\、結尾的斜線都只顯示最後一段
 // 內容都是編的測試資料。
 import { act } from 'react';
@@ -15,8 +15,8 @@ vi.mock('../src/platform/detect.ts', () => ({ detectPlatform: () => platform.kin
 vi.mock('../src/platform/gallerySyncInstance.ts', () => ({ currentGallerySync: () => null, getGallerySync: async () => null }));
 
 import RewardsView from '../src/components/Rewards/RewardsView.tsx';
-import { PhoneGalleryImportCard, PoolDownloadButton } from '../src/components/Rewards/PhoneGalleryImport.tsx';
-import type { PhoneGalleryImportDeps, PoolDownloadDeps } from '../src/components/Rewards/PhoneGalleryImport.tsx';
+import { PhoneGalleryImportCard } from '../src/components/Rewards/PhoneGalleryImport.tsx';
+import type { PhoneGalleryImportDeps } from '../src/components/Rewards/PhoneGalleryImport.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue, DataUpdater } from '../src/contexts/useAppData.ts';
 import type { GallerySync, GallerySyncStatus } from '../src/platform/galleryTypes.ts';
@@ -198,7 +198,7 @@ describe('手機的獎勵庫', () => {
     expect(html).toContain('>cats</p>');
   });
 
-  it('展開的卡池：沒有圖庫同步時不顯示下載按鈕，圖片照常排出來', async () => {
+  it('展開的卡池：沒有「下載這個卡池」按鈕，圖片照常排出來', async () => {
     const mounted = mountTab('config');
     click(findElement(mounted.container, (el) => el.localName === 'button' && el.attributes.get('aria-label') === '展開圖片')!);
     await flush();
@@ -297,7 +297,7 @@ describe('從相簿加圖片（PhoneGalleryImportCard）', () => {
     const status = findElement(mounted.container, (el) => el.attributes.get('role') === 'status')!;
     expect(status.textContent).toContain('加了 2 張到 SR 級卡池「相簿 2026-11-25」；2 張沒加進來：');
     expect(status.textContent).toContain('太大了（一張最多 32 MB）：huge.png');
-    expect(status.textContent).toContain('讀不到這張照片（可能被刪掉了，或雲端相簿還沒下載到手機）：1 張');
+    expect(status.textContent).toContain('讀不到這張照片（可能被刪掉了，或雲端相簿還沒下載到這台）：1 張');
     mounted.unmount();
   });
 
@@ -393,121 +393,6 @@ describe('從相簿加圖片（PhoneGalleryImportCard）', () => {
     await act(async () => finish({ ok: true, cancelled: true, items: [] }));
     await flush();
     expect(byText(mounted.container, 'button', '從相簿選圖片')).not.toBeNull();
-    mounted.unmount();
-  });
-});
-
-// ── 下載這個卡池缺的圖 ─────────────────────────────────────────────────────────
-
-describe('下載這個卡池的 N 張（PoolDownloadButton）', () => {
-  beforeAll(() => {
-    vi.stubGlobal('window', { HTMLIFrameElement: class {} });
-    installFakeDomGlobals(() => {});
-  });
-  afterAll(() => {
-    vi.unstubAllGlobals();
-  });
-
-  const status = (): GallerySyncStatus => ({
-    state: 'idle', pendingUploads: 0, missingLocal: 2, missingEverywhere: 0, unsafe: 0, tooLarge: 0, decryptFailed: 0,
-    lastPassAt: null, lastError: null, downloadAll: null,
-  });
-
-  function fakeSync(downloads?: { name: string; cloudSize: number | null }[]) {
-    const sync: GallerySync & { lastPlan?: () => unknown } = {
-      getStatus: status,
-      subscribe: () => () => {},
-      markChanged: () => {},
-      ensureLocal: async (name) => ({ ok: true, name }),
-      downloadAll: async () => null,
-      stopDownloadAll: () => {},
-    };
-    if (downloads) sync.lastPlan = () => ({ downloads });
-    return sync;
-  }
-
-  const MB = 1024 * 1024;
-  const CONTENT = ['gallery\\a.png', 'gallery\\b.png', 'gallery\\c.png', 'C:\\old\\d.png', 'gallery\\b.png'];
-
-  function setup(over: Partial<PoolDownloadDeps> & { local?: Set<string> } = {}) {
-    const local = over.local ?? new Set(['a.png']);
-    const deps: PoolDownloadDeps = {
-      getSync: async () => fakeSync([{ name: 'b.png', cloudSize: 3 * MB + 44 }, { name: 'c.png', cloudSize: 1.5 * MB + 44 }]),
-      environment: async () => ({ connected: true, unmetered: false }),
-      localNames: async () => new Set(local),
-      download: vi.fn(async (name: string) => { local.add(name); }),
-      ...over,
-    };
-    const mounted = mountFake(<PoolDownloadButton content={CONTENT} deps={deps} />);
-    return { mounted, deps, local };
-  }
-
-  it('用行動數據、有缺的圖：寫張數和大約大小；按了逐張下載，下載完就不見', async () => {
-    const { mounted, deps } = setup();
-    await flush();
-    expect(mounted.container.textContent).toContain('現在用行動數據，卡池的圖片不會自動下載。');
-    const btn = byText(mounted.container, 'button', '下載這個卡池的 2 張（約 4.5 MB）')!;
-    expect(btn).not.toBeNull();
-    click(btn);
-    await flush();
-    expect(deps.download).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(deps.download).mock.calls.map((c) => c[0]).sort()).toEqual(['b.png', 'c.png']);
-    expect(mounted.html()).toBe('');
-    mounted.unmount();
-  });
-
-  it('下載中顯示進度；下載不了的留在按鈕上', async () => {
-    const pending: (() => void)[] = [];
-    const { mounted } = setup({
-      // 下載「完成」了但檔案沒存進來（例如雲端上沒有）
-      download: vi.fn(() => new Promise<void>((res) => { pending.push(res); })),
-    });
-    await flush();
-    click(byText(mounted.container, 'button', '下載這個卡池的 2 張')!);
-    await flush();
-    expect(mounted.container.textContent).toContain('下載中……（0/2）');
-    await act(async () => pending.shift()!());
-    await flush();
-    expect(mounted.container.textContent).toContain('下載中……（1/2）');
-    await act(async () => pending.shift()!());
-    await flush();
-    // 兩張都沒真的存進來（假的 download 沒加到 local）：按鈕還在
-    expect(byText(mounted.container, 'button', '下載這個卡池的 2 張')).not.toBeNull();
-    mounted.unmount();
-  });
-
-  it('不知道大小時不寫 MB', async () => {
-    const { mounted } = setup({ getSync: async () => fakeSync([{ name: 'b.png', cloudSize: 3 * MB }]) });
-    await flush();
-    const btn = findElement(mounted.container, (el) => el.localName === 'button')!;
-    expect(btn.textContent).toBe('下載這個卡池的 2 張');
-    mounted.unmount();
-  });
-
-  it('沒有 lastPlan 的圖庫同步也能用（不寫大小）', async () => {
-    const { mounted } = setup({ getSync: async () => fakeSync() });
-    await flush();
-    expect(findElement(mounted.container, (el) => el.localName === 'button')!.textContent).toBe('下載這個卡池的 2 張');
-    mounted.unmount();
-  });
-
-  it('讀不到網路狀態：當成用行動數據，照樣顯示', async () => {
-    const { mounted } = setup({ environment: async () => null });
-    await flush();
-    expect(byText(mounted.container, 'button', '下載這個卡池的 2 張')).not.toBeNull();
-    mounted.unmount();
-  });
-
-  it.each([
-    ['Wi-Fi（會自動下載）', { environment: async () => ({ connected: true, unmetered: true }) }],
-    ['沒網路', { environment: async () => ({ connected: false, unmetered: false }) }],
-    ['沒有圖庫同步', { getSync: async () => null }],
-    ['讀不到手機的圖庫', { localNames: async () => null }],
-    ['全部都有了', { local: new Set(['a.png', 'b.png', 'c.png']) }],
-  ] as [string, Partial<PoolDownloadDeps> & { local?: Set<string> }][])('%s：不顯示', async (_label, over) => {
-    const { mounted } = setup(over);
-    await flush();
-    expect(mounted.html()).toBe('');
     mounted.unmount();
   });
 });

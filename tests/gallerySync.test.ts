@@ -529,7 +529,7 @@ describe('下載', () => {
     expect(t.sync.getStatus().missingLocal).toBe(0);
   });
 
-  it('手機 ensureLocal：只差大小寫的照 D6 找、存成資料要的名字；不安全、太大、解不開、雲端沒有、行動數據、沒網路各自回原因', async () => {
+  it('手機 ensureLocal：只差大小寫的照 D6 找、存成資料要的名字；不安全、太大、解不開、雲端沒有、沒網路各自回原因', async () => {
     const s = await startServer();
     const plain = seedCloud(s, ['cat.jpg', 'big.png']);
     putCloud(s, 'big.png.e2ee', fakeEncrypt(randomBytes(3000), MASTER));
@@ -537,7 +537,7 @@ describe('下載', () => {
     const t = setup(s, {
       platform: 'phone',
       refs: ['Cat.JPG', 'big.png', 'wrong.png', 'later.png'],
-      env: { connected: true, unmetered: true, freeBytes: null },
+      env: { connected: true, freeBytes: null },
       deps: { maxDownloadBytes: 1000 },
     });
     await t.sync.runPass();
@@ -572,16 +572,11 @@ describe('下載', () => {
     expect(t.port.files.get('later.png')).toEqual(later);
     expect(t.controller.listings()).toBe(3);
 
-    // 只在 Wi-Fi 自動下載的（卡池格子）
+    // 資料後來才用到的圖（例如卡池格子）：沒有任何「只在 Wi-Fi」的條件，要就下載
     const moreNames = seedCloud(s, ['m.png']);
     t.controller.data = dataWith('m.png');
-    t.port.env = { connected: true, unmetered: false, freeBytes: null };
-    expect(await t.sync.ensureLocal('m.png', { autoDownload: 'unmetered' })).toMatchObject({ ok: false, reason: 'metered' });
-    t.port.env = { connected: false, unmetered: false, freeBytes: null };
-    expect(await t.sync.ensureLocal('m.png', { autoDownload: 'unmetered' })).toMatchObject({ ok: false, reason: 'offline' });
-    t.port.env = { connected: true, unmetered: false, freeBytes: null };
     t.clock.now += 61_000;
-    expect(await t.sync.ensureLocal('m.png', { autoDownload: 'always' })).toEqual({ ok: true, name: 'm.png' });
+    expect(await t.sync.ensureLocal('m.png')).toEqual({ ok: true, name: 'm.png' });
     expect(t.port.files.get('m.png')).toEqual(moreNames['m.png']);
 
     // 沒網路
@@ -590,30 +585,30 @@ describe('下載', () => {
     expect(await t.sync.ensureLocal('nothere.png')).toMatchObject({ ok: false, reason: 'offline' });
   });
 
-  it('手機「下載全部圖片」：行動數據、空間不夠時拒絕；中途換成行動數據就停，再按一次接著下載剩下的', async () => {
+  it('手機「下載全部圖片」：沒網路、空間不夠時拒絕；中途沒網路就停，再按一次接著下載剩下的', async () => {
     const s = await startServer();
     const names = ['p1.png', 'p2.png', 'p3.png'];
     seedCloud(s, names);
-    const t = setup(s, { platform: 'phone', refs: names, env: { connected: true, unmetered: false, freeBytes: null } });
+    const t = setup(s, { platform: 'phone', refs: names, env: { connected: false, freeBytes: null } });
     await t.sync.runPass();
     expect(t.sync.getStatus().downloadAll).toMatchObject({ state: 'idle', remaining: 3 });
     expect(t.sync.getStatus().downloadAll!.remainingBytes).toBeGreaterThan(0);
 
-    expect(await t.sync.downloadAll()).toMatchObject({ state: 'refused', reason: 'metered' });
-    t.port.env = { connected: true, unmetered: true, freeBytes: 100 * 1024 * 1024 };
+    expect(await t.sync.downloadAll()).toMatchObject({ state: 'refused', reason: 'offline' });
+    t.port.env = { connected: true, freeBytes: 100 * 1024 * 1024 };
     expect(await t.sync.downloadAll()).toMatchObject({ state: 'refused', reason: 'noSpace' });
     expect(downloads(t.port)).toEqual([]);
 
-    t.port.env = { connected: true, unmetered: true, freeBytes: null };
+    t.port.env = { connected: true, freeBytes: null };
     t.port.gate = async (op) => {
-      // 第一張下載時換成行動數據
-      if (op === 'download') t.port.env = { connected: true, unmetered: false, freeBytes: null };
+      // 第一張下載時網路斷了
+      if (op === 'download') t.port.env = { connected: false, freeBytes: null };
     };
-    expect(await t.sync.downloadAll()).toMatchObject({ state: 'paused', reason: 'metered', remaining: 2 });
+    expect(await t.sync.downloadAll()).toMatchObject({ state: 'paused', reason: 'offline', remaining: 2 });
     expect(downloads(t.port)).toHaveLength(1);
 
     t.port.gate = async () => {};
-    t.port.env = { connected: true, unmetered: true, freeBytes: null };
+    t.port.env = { connected: true, freeBytes: null };
     expect(await t.sync.downloadAll()).toMatchObject({ state: 'done', remaining: 0, remainingBytes: 0 });
     expect([...t.port.files.keys()].sort()).toEqual(names);
     expect(t.sync.getStatus().missingLocal).toBe(0);

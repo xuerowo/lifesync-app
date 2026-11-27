@@ -229,8 +229,8 @@ describe('「自動同步」開關：關著時打開它（檢查自動做）', (
     const m = mountCard(f);
     expect(textOf(m.container)).toContain(AUTO_SYNC_SWITCH_LABEL);
     expect(textOf(m.container)).toContain(AUTO_SYNC_HINT_OFF);
-    expect(AUTO_SYNC_HINT_OFF).toBe('打開後，這台電腦和手機會自動互相同步資料和圖庫。');
-    expect(AUTO_SYNC_HINT_ON).toBe('這台電腦和手機會自動互相同步資料和圖庫。');
+    expect(AUTO_SYNC_HINT_OFF).toBe('打開後，資料和圖庫會自動和你的其他裝置同步。');
+    expect(AUTO_SYNC_HINT_ON).toBe('資料和圖庫會自動和你的其他裝置同步。');
     const sw = switchOf(m.container);
     expect(reactProps(sw).role).toBe('switch');
     expect(reactProps(sw)['aria-checked']).toBe(false);
@@ -1334,11 +1334,11 @@ describe('「自動同步」開關：開著時關閉它', () => {
     }
   });
 
-  it('確認框全文：不提「以前的方式」「舊備份」，保留手動上傳、手機不再同步、可以再打開、要整個復原用 before-enable-new-sync', () => {
+  it('確認框全文：不提「以前的方式」「舊備份」，保留手動上傳、其他裝置不再同步、可以再打開、要整個復原用 before-enable-new-sync', () => {
     expect(CONFIRM_CLOSE_NEW_SYNC).toBe(
       '確定要關閉自動同步嗎？\n\n' +
-        '・關閉後，這台電腦不會再自動同步，要自己按「上傳到雲端」才會備份到雲端。\n' +
-        '・手機上的修改不會再同步過來，這台之後的修改手機也看不到（手機和其他開著自動同步的裝置之間照常同步）。\n' +
+        '・關閉後，這台不會再自動同步，要自己按「上傳到雲端」才會備份到雲端。\n' +
+        '・其他裝置上的修改不會再同步到這台，這台之後的修改其他裝置也看不到（其他裝置之間照常同步）。\n' +
         '・之後隨時可以再打開，會接著用原本那份同步資料。\n' +
         '・想把一切回到打開自動同步之前的樣子：關閉後到設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」，' +
         '選 backups 資料夾裡檔名有「before-enable-new-sync」的那個檔。\n\n' +

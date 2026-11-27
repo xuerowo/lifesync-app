@@ -214,8 +214,8 @@ type EnsureResult = { ok: true; name: string } | { ok: false; reason: string; me
 
 const galleryPass = (page: Page) => page.eval<GalleryStatusLite | null>(`${HOOK}.galleryPass()`, 600_000);
 const galleryStatus = (page: Page) => page.eval<GalleryStatusLite | null>(`${HOOK}.galleryStatus()`);
-const galleryEnsure = (page: Page, name: string, mode: 'always' | 'unmetered' = 'always') =>
-  page.eval<EnsureResult | null>(`${HOOK}.galleryEnsure(${J(name)}, ${J(mode)})`, 600_000);
+const galleryEnsure = (page: Page, name: string) =>
+  page.eval<EnsureResult | null>(`${HOOK}.galleryEnsure(${J(name)})`, 600_000);
 
 /** 同步資料，再跑一輪圖庫同步 */
 async function syncAndPass(page: Page) {
@@ -1022,29 +1022,32 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
       if (wifiInitiallyOn) await ctx.adb.shell('svc wifi enable', { allowFail: true });
     };
     const removeRestore = ctx.cleanup.add('Wi-Fi、計量設定改回原本的樣子', restoreNet);
+    const slowMetered = ctx.mock!.faults.add({ method: 'GET', path: /^\/LifeSync\/gallery\/[^/]+\.e2ee$/, action: { type: 'delay', ms: 2_500 } });
     try {
-      // 1. 關 Wi-Fi（行動數據）→ 拒絕
-      await ctx.adb.shell('svc wifi disable');
-      const cell = await waitNetwork(ctx, '換成行動數據', (n) => n.transport !== 'WIFI' && n.transport !== null);
-      const r1 = await ctx.phone.eval<GalleryStatusLite['downloadAll']>(`${HOOK}.galleryDownloadAll()`, 120_000);
-      ev.push(`關 Wi-Fi（${cell.transport}）：下載全部 → ${r1?.state}/${r1?.reason}`);
-      check(r1?.state === 'refused' && r1.reason === 'metered', '用行動數據時應該拒絕（metered）');
-      // 2. Wi-Fi 設成計量 → 拒絕
-      await ctx.adb.shell('svc wifi enable');
-      await waitNetwork(ctx, 'Wi-Fi 回來', (n) => n.transport === 'WIFI');
+      // 1. Wi-Fi 設成計量（App 看到的和行動數據一樣）→ 「下載全部圖片」照樣開始下載，不拒絕、不暫停
       // 這個指令在 API 36 模擬器上設成功了也回 255，所以不看結束碼，改看下面網路真的變成計量
       await ctx.adb.shell('cmd netpolicy set metered-network AndroidWifi true', { allowFail: true });
       await waitNetwork(ctx, 'Wi-Fi 變成計量', (n) => n.transport === 'WIFI' && !n.unmetered);
-      const r2 = await ctx.phone.eval<GalleryStatusLite['downloadAll']>(`${HOOK}.galleryDownloadAll()`, 120_000);
-      ev.push(`Wi-Fi 設成計量：下載全部 → ${r2?.state}/${r2?.reason}`);
-      check(r2?.state === 'refused' && r2.reason === 'metered', '計量的 Wi-Fi 應該拒絕（metered）');
+      void ctx.phone.eval(`${HOOK}.galleryDownloadAll()`, 600_000).catch(() => {});
+      const running = await waitFor('計量的網路下載全部也開始跑', async () => {
+        const s = await galleryStatus(ctx.phone);
+        return s?.downloadAll?.state === 'running' ? s : null;
+      }, { timeoutMs: 60_000, intervalMs: 500 });
+      ev.push(`Wi-Fi 設成計量：下載全部 → ${running.downloadAll?.state}/${running.downloadAll?.reason}，剩 ${running.downloadAll?.remaining} 張`);
+      check(running.downloadAll?.state === 'running' && running.downloadAll.reason === null, '計量的網路也應該照常下載（不拒絕、不暫停）');
+      await ctx.phone.eval(`${HOOK}.galleryStopDownloadAll()`, 120_000);
+      await waitFor('下載全部停下來', async () => {
+        const s = await galleryStatus(ctx.phone);
+        return s?.downloadAll?.state !== 'running' ? s : null;
+      }, { timeoutMs: 60_000, intervalMs: 500 });
       await ctx.adb.shell('cmd netpolicy set metered-network AndroidWifi false', { allowFail: true });
       await waitNetwork(ctx, 'Wi-Fi 回到不計流量', (n) => n.transport === 'WIFI' && n.unmetered);
     } finally {
+      slowMetered.remove();
       await restoreNet();
       removeRestore();
     }
-    // 3. Wi-Fi：有進度；下載途中強制停止，重開後接著下載
+    // 2. 一般的 Wi-Fi：有進度；下載途中強制停止，重開後接著下載（接著上面那一輪，已經下載好的不再下載）
     const slow = ctx.mock!.faults.add({ method: 'GET', path: /^\/LifeSync\/gallery\/[^/]+\.e2ee$/, action: { type: 'delay', ms: 2_500 } });
     try {
       const startedAt = Date.now();
@@ -1357,10 +1360,10 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     const big = await ensureBigOnDesktop(ctx, ev);
     // 手機也要有夠大的圖，匯出才不會在取消之前就做完
     await ctx.phone.syncNow();
-    let got40 = await galleryEnsure(ctx.phone, big.big40, 'always');
+    let got40 = await galleryEnsure(ctx.phone, big.big40);
     for (let i = 0; i < 2 && got40?.ok === false && got40.reason === 'offline'; i++) {
       await sleep(5_000);
-      got40 = await galleryEnsure(ctx.phone, big.big40, 'always');
+      got40 = await galleryEnsure(ctx.phone, big.big40);
     }
     check(got40?.ok, `手機下載不到 40 MB 那張：${J(got40)}`);
     const dir = zipDialogDirOf(ctx.sandboxDir!);

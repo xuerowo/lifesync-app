@@ -24,11 +24,11 @@ export const APP_PASSWORD_HELP_STEPS: readonly string[] = [
 
 /** 為什麼手機要另外一組 */
 export const APP_PASSWORD_HELP_SEPARATE =
-  '手機和電腦各用一組：手機掉了或不用了，只要在同一頁把「LifeSync 手機」這一組撤銷，電腦用的那一組不受影響。';
+  '每台裝置各用一組：這台掉了或不用了，只要在同一頁把這台用的那一組（名稱是「LifeSync 手機」）撤銷，其他裝置用的那一組不受影響。';
 
 /** 其他欄位要填什麼 */
 export const APP_PASSWORD_HELP_SAME_AS_DESKTOP =
-  'WebDAV 伺服器網址和主密碼，要和電腦版填的一模一樣；使用者名稱是你登入 Koofr 用的 Email。';
+  'WebDAV 伺服器網址和主密碼，要和你其他裝置填的一模一樣；使用者名稱是你登入 Koofr 用的 Email。';
 
 /** 唯一的外部連結：Koofr 網站 */
 export const KOOFR_WEBSITE_URL = 'https://koofr.eu';

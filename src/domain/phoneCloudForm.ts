@@ -74,7 +74,7 @@ export function checkPhoneCloudForm(
       if (masterPassword !== masterConfirm) return { ok: false, error: '兩次輸入的主密碼不一樣，請再確認一次。' };
       input.masterPassword = masterPassword;
     } else if (!stored?.hasMasterPassword) {
-      return { ok: false, error: '請輸入主密碼（要和電腦版用的一樣），並在下一欄再輸入一次。' };
+      return { ok: false, error: '請輸入主密碼（要和你其他裝置用的一樣），並在下一欄再輸入一次。' };
     }
   }
   return { ok: true, input };

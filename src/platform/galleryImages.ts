@@ -44,11 +44,11 @@ let phoneSource: PhoneGallerySource | null = null;
 export function setPhoneGallerySource(source: PhoneGallerySource | null): void {
   phoneSource = source;
   for (const entry of [...entries.values()]) {
-    if (entry.listeners.size === 0 && entry.demands.size === 0) {
+    if (entry.listeners.size === 0 && entry.viewers.size === 0) {
       entries.delete(entry.name);
       continue;
     }
-    void runEntry(entry, entryMode(entry), true);
+    void runEntry(entry, true);
   }
 }
 
@@ -89,28 +89,24 @@ export function setGalleryImageEnvForTests(over?: Partial<GalleryImageEnv>): voi
 
 // ── 共用：同一張圖同時只問圖庫同步一次 ─────────────────────────────────────────
 
-/** 自動下載的規則：'always' 一律下載；'unmetered' 只在不計流量的網路（Wi-Fi）才自動下載 */
-export type AutoDownload = 'always' | 'unmetered';
-
 const inflight = new Map<string, Promise<GalleryEnsureResult>>();
 
 /**
- * 請圖庫同步確保本機有這張圖（同一張圖、同一種規則還在問的時候，回傳同一個結果，不重複問）。
+ * 請圖庫同步確保本機有這張圖（同一張圖還在問的時候，回傳同一個結果，不重複問）。
  * 不會丟錯：圖庫同步丟錯時回傳 reason 'error'。
  */
-export function ensureGalleryImage(sync: GallerySync, name: string, autoDownload: AutoDownload): Promise<GalleryEnsureResult> {
-  const key = `${autoDownload}\u0000${name}`;
-  const pending = inflight.get(key);
+export function ensureGalleryImage(sync: GallerySync, name: string): Promise<GalleryEnsureResult> {
+  const pending = inflight.get(name);
   if (pending) return pending;
   const p = (async (): Promise<GalleryEnsureResult> => {
     try {
-      return await sync.ensureLocal(name, { autoDownload });
+      return await sync.ensureLocal(name);
     } catch (e) {
       console.error('[galleryImages] 下載圖片失敗:', e);
       return { ok: false, reason: 'error', message: e instanceof Error ? e.message : String(e) };
     }
-  })().finally(() => inflight.delete(key));
-  inflight.set(key, p);
+  })().finally(() => inflight.delete(name));
+  inflight.set(name, p);
   return p;
 }
 
@@ -140,20 +136,18 @@ export type GalleryImageView =
   | { kind: 'loading' }
   /** 可以顯示了；url 給 <img src> */
   | { kind: 'ready'; url: string }
-  /** 顯示不出來：text 是圖片位置上的字；download 有的話是「點一下下載」 */
-  | { kind: 'problem'; problem: ImageProblem; text: string; download?: () => void };
+  /** 顯示不出來：text 是圖片位置上的字 */
+  | { kind: 'problem'; problem: ImageProblem; text: string };
 
 interface Entry {
   name: string;
   view: GalleryImageView;
   /** 正在查或下載 */
   busy: boolean;
-  /** 查完之後要再用 'always' 查一次（查的途中有人要一律下載） */
-  upgrade: boolean;
   /** 這次 App 開著時下載過幾次（網址的 ?v=） */
   version: number;
-  /** 正在顯示這張圖的地方要的自動下載規則 */
-  demands: Set<{ mode: AutoDownload }>;
+  /** 正在畫面上顯示這張圖的地方有幾處 */
+  viewers: Set<object>;
   listeners: Set<() => void>;
 }
 
@@ -162,21 +156,21 @@ const entries = new Map<string, Entry>();
 const MAX_ENTRIES = 300;
 
 const LOADING: GalleryImageView = { kind: 'loading' };
-const problemView = (problem: ImageProblem, download?: () => void): GalleryImageView =>
-  ({ kind: 'problem', problem, text: imagePlaceholderText(problem, 'phone'), ...(download ? { download } : {}) });
+const problemView = (problem: ImageProblem): GalleryImageView =>
+  ({ kind: 'problem', problem, text: imagePlaceholderText(problem, 'phone') });
 const STATIC_FAILED = problemView('failed');
 const STATIC_DESKTOP_ONLY = problemView('desktopOnly');
 
 function getEntry(name: string): Entry {
   let entry = entries.get(name);
   if (entry) return entry;
-  entry = { name, view: LOADING, busy: false, upgrade: false, version: 0, demands: new Set(), listeners: new Set() };
+  entry = { name, view: LOADING, busy: false, version: 0, viewers: new Set(), listeners: new Set() };
   entries.set(name, entry);
   if (entries.size > MAX_ENTRIES) {
     // Map 照加入的先後排，先丟最早加入、現在沒在畫面上的
     for (const old of entries.values()) {
       if (entries.size <= MAX_ENTRIES) break;
-      if (old !== entry && !old.busy && old.listeners.size === 0 && old.demands.size === 0) entries.delete(old.name);
+      if (old !== entry && !old.busy && old.listeners.size === 0 && old.viewers.size === 0) entries.delete(old.name);
     }
   }
   return entry;
@@ -187,9 +181,6 @@ function setView(entry: Entry, view: GalleryImageView) {
   for (const l of [...entry.listeners]) l();
 }
 
-const entryMode = (entry: Entry): AutoDownload =>
-  [...entry.demands].some((d) => d.mode === 'always') ? 'always' : 'unmetered';
-
 const withVersion = (url: string, version: number) =>
   version > 0 ? `${url}${url.includes('?') ? '&' : '?'}v=${version}` : url;
 
@@ -197,29 +188,21 @@ const withVersion = (url: string, version: number) =>
  * 查一張圖：本機有 → ready；沒有 → 請圖庫同步下載。
  * visible：查的時候先顯示「載入中」（第一次查、用戶點了下載）；背景重試時不閃，維持原本的字。
  */
-async function runEntry(entry: Entry, mode: AutoDownload, visible: boolean): Promise<void> {
-  if (entry.busy) {
-    if (mode === 'always') entry.upgrade = true;
-    return;
-  }
+async function runEntry(entry: Entry, visible: boolean): Promise<void> {
+  if (entry.busy) return;
   entry.busy = true;
-  entry.upgrade = false;
   if (visible && entry.view.kind !== 'loading') setView(entry, LOADING);
   try {
-    setView(entry, await lookUp(entry, mode, visible));
+    setView(entry, await lookUp(entry, visible));
   } catch (e) {
     console.error('[galleryImages] 查圖片失敗:', e);
     setView(entry, STATIC_FAILED);
   } finally {
     entry.busy = false;
   }
-  if (entry.upgrade && entry.view.kind !== 'ready') {
-    entry.upgrade = false;
-    await runEntry(entry, 'always', true);
-  }
 }
 
-async function lookUp(entry: Entry, mode: AutoDownload, visible: boolean): Promise<GalleryImageView> {
+async function lookUp(entry: Entry, visible: boolean): Promise<GalleryImageView> {
   const source = phoneSource;
   if (!source) return STATIC_FAILED;
   const found = await source.uriFor(entry.name);
@@ -230,11 +213,8 @@ async function lookUp(entry: Entry, mode: AutoDownload, visible: boolean): Promi
   watchSync(sync);
   // 要下載了：第一次查時本來就在「載入中」；背景重試時維持原本的字，下載完才換
   if (visible && entry.view.kind !== 'loading') setView(entry, LOADING);
-  const result = await ensureGalleryImage(sync, entry.name, mode);
-  if (!result.ok) {
-    const problem = imageProblemFromEnsure(result.reason);
-    return problemView(problem, problem === 'tapToDownload' ? () => void downloadGalleryImage(entry.name) : undefined);
-  }
+  const result = await ensureGalleryImage(sync, entry.name);
+  if (!result.ok) return problemView(imageProblemFromEnsure(result.reason));
   entry.version += 1;
   const after = await source.uriFor(entry.name);
   if (!after.exists) return STATIC_FAILED;
@@ -254,17 +234,8 @@ function retryVisibleProblems() {
   for (const entry of entries.values()) {
     if (entry.busy || entry.listeners.size === 0) continue;
     if (entry.view.kind !== 'problem' || !isRetryableImageProblem(entry.view.problem)) continue;
-    void runEntry(entry, entryMode(entry), false);
+    void runEntry(entry, false);
   }
-}
-
-/**
- * 一律下載這張圖（用戶點了「點一下下載」，或 WP10 的「下載這個卡池的 N 張」逐張呼叫）。
- * 畫面上顯示這張圖的地方會跟著變成載入中、再顯示圖片。
- */
-export async function downloadGalleryImage(name: string): Promise<void> {
-  if (!isSafeGalleryName(name)) return;
-  await runEntry(getEntry(name), 'always', true);
 }
 
 /** 沒有圖庫圖片時給 useSyncExternalStore 的假訂閱 */
@@ -273,13 +244,9 @@ const noSubscribe = () => () => {};
 /**
  * 手機上顯示一張圖庫圖片（IpcImage 的手機分支用）。
  * @param ref 資料裡的路徑（'gallery\<檔名>'）；絕對路徑（C:\…）→「這張圖片只在電腦上」；其他形狀 →「載入失敗」
- * @param options.autoDownload 'always'（預設）本機沒有就下載；'unmetered' 用行動數據時不自動下載，顯示「點一下下載」
+ * 本機沒有就下載（Wi-Fi、行動數據都一樣）。
  */
-export function useGalleryImage(
-  ref: string | null | undefined,
-  options: { autoDownload?: AutoDownload } = {},
-): GalleryImageView {
-  const mode = options.autoDownload ?? 'always';
+export function useGalleryImage(ref: string | null | undefined): GalleryImageView {
   const rawName = galleryNameOf(ref);
   const name = rawName !== null && isSafeGalleryName(rawName) ? rawName : null;
   const entry = name !== null ? getEntry(name) : null;
@@ -302,16 +269,14 @@ export function useGalleryImage(
     if (!entry) return;
     // 畫面還沒掛上的時候被丟掉了（記太多張）：放回去，其他地方要同一張圖時才會共用這一筆
     if (!entries.has(entry.name)) entries.set(entry.name, entry);
-    const demand = { mode };
-    entry.demands.add(demand);
-    // 第一次查（或之前查到要點一下才下載、現在這裡要一律下載）
-    if (entry.view.kind === 'loading' || (mode === 'always' && entry.view.kind === 'problem' && entry.view.problem === 'tapToDownload')) {
-      void runEntry(entry, mode, true);
-    }
+    const viewer = {};
+    entry.viewers.add(viewer);
+    // 第一次查
+    if (entry.view.kind === 'loading') void runEntry(entry, true);
     return () => {
-      entry.demands.delete(demand);
+      entry.viewers.delete(viewer);
     };
-  }, [entry, mode]);
+  }, [entry]);
 
   if (!entry) return isAbsoluteImagePath(ref) ? STATIC_DESKTOP_ONLY : STATIC_FAILED;
   return view;
@@ -333,12 +298,12 @@ export function prefetchDrawnImages(results: ReadonlyArray<{ prize: DrawnPrize }
     if (name !== null && isSafeGalleryName(name)) names.add(name);
   }
   for (const name of names) {
-    void ensureGalleryImage(sync, name, 'always').then((result) => {
+    void ensureGalleryImage(sync, name).then((result) => {
       // 手機上這張圖已經在畫面上、而且還沒顯示出來：下載好了就重新查
       const entry = entries.get(name);
       if (result.ok && entry && !entry.busy && entry.view.kind !== 'ready') {
         entry.version += 1;
-        void runEntry(entry, entryMode(entry), false);
+        void runEntry(entry, false);
       }
     });
   }

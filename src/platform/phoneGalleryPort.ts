@@ -405,11 +405,8 @@ export function createPhoneGalleryPort(plugins: PhoneGalleryPlugins = defaultPlu
       run(async () => {
         const env = await step(() => gallery.environment(), fromGalleryStoreError);
         if (!isRecord(env)) return fail('UNKNOWN', 'LifeSyncGallery.environment returned an unexpected value');
-        const connected = env.connected === true;
         return {
-          connected,
-          // 沒連上就談不上不計流量
-          unmetered: connected && env.unmetered === true,
+          connected: env.connected === true,
           freeBytes: typeof env.freeBytes === 'number' && Number.isFinite(env.freeBytes) && env.freeBytes >= 0 ? env.freeBytes : null,
         };
       }),

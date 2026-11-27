@@ -115,11 +115,12 @@ describe('提示文字', () => {
 });
 
 describe('confirmJsonImportMessage（手機）', () => {
-  it('說「這支手機」，不說電腦、瀏覽器模式，也不承諾會自動備份', () => {
+  it('說「這台」，不說電腦、手機、瀏覽器模式，也不承諾會自動備份', () => {
     const phone = confirmJsonImportMessage('a.json', { canSnapshot: false, device: 'phone' });
-    expect(phone).toContain('取代這支手機上目前的資料嗎');
-    expect(phone).toContain('保留這支手機目前的');
-    expect(phone).toContain('手機版目前不會在覆蓋前自動備份');
+    expect(phone).toContain('取代這台上目前的資料嗎');
+    expect(phone).toContain('保留這台目前的');
+    expect(phone).toContain('這個版本目前不會在覆蓋前自動備份');
+    expect(phone).not.toContain('手機');
     expect(phone).not.toContain('電腦');
     expect(phone).not.toContain('瀏覽器模式');
     expect(phone).not.toContain('backups');

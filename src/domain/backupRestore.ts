@@ -41,12 +41,12 @@ function failureLines(errors: ReadonlyArray<{ name?: string; reason?: unknown } 
 }
 
 /** 同名但內容不同、保留這台的圖片 */
-function conflictLines(conflicts: readonly string[], device: 'computer' | 'phone'): string[] {
+function conflictLines(conflicts: readonly string[]): string[] {
   if (conflicts.length === 0) return [];
   const listed = conflicts.slice(0, MAX_LISTED_CONFLICTS).map((name) => `・${name}`);
   if (conflicts.length > listed.length) listed.push(`……還有 ${conflicts.length - listed.length} 張沒有列出`);
   return [
-    `有 ${conflicts.length} 張圖片${device === 'phone' ? '這支手機' : '圖庫裡'}已經有同名、但內容不一樣的，保留了原本的（沒有換成備份裡的）：`,
+    `有 ${conflicts.length} 張圖片圖庫裡已經有同名、但內容不一樣的，保留了原本的（沒有換成備份裡的）：`,
     ...listed,
   ];
 }
@@ -54,14 +54,13 @@ function conflictLines(conflicts: readonly string[], device: 'computer' | 'phone
 /** 不蓋掉的還原：圖片的結果（新加了幾張、一樣的略過幾張、保留原本的、失敗的） */
 function keepGalleryLines(
   r: { added: number; skippedSame: number; conflicts: readonly string[]; failed: number; errors?: ReadonlyArray<{ name?: string; reason?: unknown }> },
-  device: 'computer' | 'phone',
 ): string[] {
-  const where = device === 'phone' ? '這支手機' : '圖庫';
+  const where = '圖庫';
   const total = r.added + r.skippedSame + r.conflicts.length + r.failed;
   if (total === 0) return ['這份備份裡沒有圖片，圖庫沒有變動。'];
   const parts = [`新加進${where} ${r.added} 張`];
   if (r.skippedSame > 0) parts.push(`${r.skippedSame} 張${where}裡已經有、內容一樣，略過`);
-  const lines = [`備份裡的圖片：${parts.join('，')}。`, ...conflictLines(r.conflicts, device)];
+  const lines = [`備份裡的圖片：${parts.join('，')}。`, ...conflictLines(r.conflicts)];
   if (r.failed > 0) {
     lines.push(`有 ${r.failed} 張圖片沒有放回去（讀不出來或內容壞了）${r.errors && r.errors.length > 0 ? '：' : '。'}`);
     if (r.errors && r.errors.length > 0) lines.push(...failureLines(r.errors, r.failed));
@@ -98,7 +97,6 @@ export function backupRestoreSuccessMessage(gallery: GalleryInfo): string {
   if (keep) {
     const lines = keepGalleryLines(
       { added: copied, skippedSame: Number(gallery.skippedSame) || 0, conflicts: gallery.conflicts ?? [], failed, errors: gallery.errors },
-      'computer',
     );
     return [
       failed > 0 ? `完整備份還原成功，但有 ${failed} 張圖片沒有複製回圖庫。` : '完整備份還原成功！',
@@ -154,7 +152,7 @@ const NOTHING_CHANGED = '目前的資料沒有變動。';
  * 匯出前的確認：說清楚 zip 沒有加密（D15；用戶交代的決定：拿到檔案的人都看得到內容）。
  */
 export function confirmZipExportMessage(device: Device): string {
-  const where = device === 'phone' ? '接下來會讓你選要存在哪裡（例如手機的「下載」資料夾、或雲端硬碟）。' : '接下來會讓你選要存在哪裡。';
+  const where = device === 'phone' ? '接下來會讓你選要存在哪裡（例如「下載」資料夾、或雲端硬碟）。' : '接下來會讓你選要存在哪裡。';
   return (
     '匯出完整備份會把所有資料和圖庫裡的每一張圖片，存成一個 zip 檔。\n\n' +
     '注意：這個 zip 檔沒有加密。拿到這個檔案的人都看得到裡面的資料和圖片，' +
@@ -165,14 +163,14 @@ export function confirmZipExportMessage(device: Device): string {
 }
 
 /** 匯出成功 */
-export function zipExportSuccessMessage(result: Extract<FullBackupExportResult, { ok: true }>, device: Device): string {
+export function zipExportSuccessMessage(result: Extract<FullBackupExportResult, { ok: true }>): string {
   const lines = [
     '完整備份匯出成功！',
     `檔名：${result.fileName}`,
     `裡面有 ${result.imageCount} 張圖片，整個檔案${approxSizeText(result.totalBytes)}。`,
   ];
   if (result.missingReferencedImages > 0) {
-    lines.push(`資料用到的圖片裡有 ${result.missingReferencedImages} 張${device === 'phone' ? '這支手機' : '這台電腦'}沒有，備份裡少了這幾張。`);
+    lines.push(`資料用到的圖片裡有 ${result.missingReferencedImages} 張這台沒有，備份裡少了這幾張。`);
   }
   if (result.skippedImages && result.skippedImages > 0) {
     lines.push(`圖庫裡有 ${result.skippedImages} 個檔案的名稱有問題或太大（超過 256 MB），沒有放進備份。`);
@@ -197,8 +195,8 @@ export function zipOpenFailureMessage(failure: FullBackupFailure): string | null
 }
 
 /** 還原圖片時失敗或取消：資料還沒換（D17），已經放進去的圖片留著，原本的圖都沒被蓋掉 */
-export function zipGalleryFailureMessage(failure: FullBackupFailure, device: Device): string {
-  const kept = `已經放進${device === 'phone' ? '這支手機' : '圖庫'}的圖片會留著（原本就有的圖片都沒有被蓋掉）。`;
+export function zipGalleryFailureMessage(failure: FullBackupFailure): string {
+  const kept = `已經放進圖庫的圖片會留著（原本就有的圖片都沒有被蓋掉）。`;
   if (failure.code === 'CANCELLED') return `還原已取消。${NOTHING_CHANGED}${kept}`;
   if (failure.code === 'NOT_OPEN') {
     return `還原沒有完成：剛才選的備份檔已經關掉了（App 可能被系統關掉過）。請再按一次「還原完整備份」、重新選一次備份檔。\n\n${NOTHING_CHANGED}${kept}`;
@@ -209,13 +207,13 @@ export function zipGalleryFailureMessage(failure: FullBackupFailure, device: Dev
 /** 還原成功：資料換好了，圖片的結果（不蓋掉）、略過的東西 */
 export function zipRestoreSuccessMessage(
   result: Extract<GalleryRestoreResult, { ok: true }> & { errors?: ReadonlyArray<{ name: string; reason: string }> },
-  { device, problems, snapshotNote = '' }: { device: Device; problems?: BackupReadProblems; snapshotNote?: string },
+  { problems, snapshotNote = '' }: { problems?: BackupReadProblems; snapshotNote?: string },
 ): string {
   const lines = [
     result.failed > 0 ? `完整備份還原成功，但有 ${result.failed} 張圖片沒有放回去。` : '完整備份還原成功！',
     '',
     '資料：已換成備份裡的內容。',
-    ...keepGalleryLines(result, device),
+    ...keepGalleryLines(result),
   ];
   if (problems && problems.ignoredEntries > 0) {
     lines.push(`備份檔裡有 ${problems.ignoredEntries} 個不認得的檔案，略過了（不影響還原）。`);

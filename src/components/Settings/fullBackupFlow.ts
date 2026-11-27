@@ -116,7 +116,7 @@ export async function runZipRestore(deps: ZipRestoreDeps): Promise<string | null
 
     deps.onStep?.('gallery');
     const gallery: GalleryRestoreResult = await port.restoreGallery(token, deps.onProgress);
-    if (!gallery.ok) return zipGalleryFailureMessage(gallery, device);
+    if (!gallery.ok) return zipGalleryFailureMessage(gallery);
 
     deps.onStep?.('data');
     try {
@@ -125,7 +125,7 @@ export async function runZipRestore(deps: ZipRestoreDeps): Promise<string | null
       return `還原時發生錯誤：${errorText(error)}`;
     }
     deps.markGalleryChanged();
-    return zipRestoreSuccessMessage(gallery, { device, problems: opened.problems, snapshotNote: savedNote(begun, device) });
+    return zipRestoreSuccessMessage(gallery, { problems: opened.problems, snapshotNote: savedNote(begun, device) });
   } finally {
     await port.discard(token);
   }
@@ -156,7 +156,7 @@ export interface ZipExportDeps {
   countMissing?: () => Promise<MissingImagesInfo>;
   /** 手機：缺圖片時讓用戶選（D18 的兩個按鈕和取消）；afterDownload：剛下載過一次、還是有缺 */
   chooseMissing?: (info: MissingImagesInfo, afterDownload: boolean) => Promise<MissingImagesChoice>;
-  /** 手機：先下載缺的（圖庫同步的「下載全部圖片」，只在 Wi-Fi） */
+  /** 手機：先下載缺的（圖庫同步的「下載全部圖片」） */
   downloadMissing?: () => Promise<GalleryDownloadAllStatus | null>;
   onProgress?: (p: FullBackupProgress) => void;
   onStep?: (step: 'download' | 'export') => void;
@@ -197,7 +197,7 @@ export async function runZipExport(deps: ZipExportDeps): Promise<string | null> 
     },
     deps.onProgress,
   );
-  return result.ok ? zipExportSuccessMessage(result, device) : zipExportFailureMessage(result);
+  return result.ok ? zipExportSuccessMessage(result) : zipExportFailureMessage(result);
 }
 
 // ── 電腦版（新同步打開）還原以前的資料夾備份 ──────────────────────────────────

@@ -10,9 +10,9 @@ export const CLOUD_VERSIONS_KEPT = 5;
 /** 按「上傳到雲端」時的確認文字：上傳會整份取代雲端上的備份，不會合併 */
 export const CONFIRM_CLOUD_UPLOAD =
   '確定要上傳到雲端嗎？\n\n' +
-  '上傳後，雲端上的備份會整份換成這台電腦目前的資料，不會和雲端那份合併。\n' +
+  '上傳後，雲端上的備份會整份換成這台目前的資料，不會和雲端那份合併。\n' +
   `雲端上原本那份會先另存為舊版（最多保留最近 ${CLOUD_VERSIONS_KEPT} 份），萬一傳錯還救得回來。\n\n` +
-  '如果這台電腦是剛安裝、還沒有你的資料，請改按「從雲端還原」，以免用空白的資料蓋掉雲端的備份。';
+  '如果這台是剛安裝、還沒有你的資料，請改按「從雲端還原」，以免用空白的資料蓋掉雲端的備份。';
 
 /**
  * 「上傳到雲端」成功後的訊息（H7）。
@@ -41,7 +41,7 @@ export function cloudUploadSuccessMessage(
 export function cloudRestoreFailureMessage(error: unknown): string {
   const code = (error as { code?: unknown } | null | undefined)?.code; // 只讀欄位；不是物件時讀到 undefined
   const message = (error as { message?: unknown } | null | undefined)?.message;
-  const unchanged = '這台電腦上的資料沒有變動。';
+  const unchanged = '這台上的資料沒有變動。';
   if (code === 'DECRYPT_FAILED') {
     return `解密失敗：雲端上的備份解不開。最可能的原因是主密碼和上傳時用的不一樣，請檢查主密碼是否正確；也可能是雲端上的檔案損壞。\n\n${unchanged}`;
   }
@@ -75,7 +75,7 @@ export function galleryResultMessage(
     aborted ? `圖庫${isUpload ? '上傳' : '下載'}已中斷。` : `圖庫${isUpload ? '上傳' : '下載'}完成！`,
     '',
     isUpload ? `新上傳：${done} 張` : `新下載：${done} 張`,
-    isUpload ? `雲端已經有、略過：${skipped} 張` : `這台電腦已經有、略過：${skipped} 張`,
+    isUpload ? `雲端已經有、略過：${skipped} 張` : `這台已經有、略過：${skipped} 張`,
     `失敗：${failed} 張`,
   ];
 

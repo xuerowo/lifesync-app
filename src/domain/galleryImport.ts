@@ -1,10 +1,7 @@
 // 手機從相簿加圖片進卡池（手機版第 5 階段，第 5 階段計畫的 D8、D13，WP10）。
-// 純函式：卡池名稱的預設值和檢查、挑選器結果 → 一個圖庫卡池獎品、每種失敗的白話原因、加完的摘要，
-// 以及展開卡池時「下載這個卡池的 N 張（約 X MB）」要用的計算。畫面在 src/components/Rewards/PhoneGalleryImport.tsx。
+// 純函式：卡池名稱的預設值和檢查、挑選器結果 → 一個圖庫卡池獎品、每種失敗的白話原因、加完的摘要。畫面在 src/components/Rewards/PhoneGalleryImport.tsx。
 
 import type { GalleryStoreErrorCode } from '../platform/galleryStorePlugin.ts';
-import { ENCRYPTED_OVERHEAD_BYTES, galleryNameOf } from '../shared/galleryNames.ts';
-import { isSyncableGalleryName } from '../sync/galleryPlan.ts';
 import type { ImagePoolPrize, Rarity } from '../types/data.ts';
 
 // ── 卡池名稱 ───────────────────────────────────────────────────────────────────
@@ -46,16 +43,16 @@ export const GALLERY_IMPORT_FAILURE_TEXT: Record<GalleryStoreErrorCode, string> 
   TOO_LARGE: '太大了（一張最多 32 MB）',
   UNSUPPORTED_TYPE: '不是支援的圖片格式（可以用 JPG、PNG、GIF、WEBP、BMP、HEIC）',
   CONVERT_UNSUPPORTED: 'HEIC、AVIF 照片要 Android 9 以上才能加',
-  CONVERT_FAILED: '照片轉檔失敗（檔案可能壞了，或這支手機打不開這種格式）',
+  CONVERT_FAILED: '照片轉檔失敗（檔案可能壞了，或這台打不開這種格式）',
   NAME_CONFLICT: '圖庫裡已經有一張同名但內容不同的圖片',
-  READ_FAILED: '讀不到這張照片（可能被刪掉了，或雲端相簿還沒下載到手機）',
-  NO_SPACE: '手機空間不夠',
+  READ_FAILED: '讀不到這張照片（可能被刪掉了，或雲端相簿還沒下載到這台）',
+  NO_SPACE: '這台的空間不夠',
   UNSAFE_NAME: '檔名有問題',
-  FILE_ERROR: '存到手機時出了問題',
+  FILE_ERROR: '存到這台時出了問題',
   INVALID_ARGUMENT: '程式出了問題',
   NOT_FOUND: '找不到這張照片',
   BUSY: '選圖片的畫面已經開著',
-  NOT_AVAILABLE: '這支手機不能用這個功能',
+  NOT_AVAILABLE: '這台不能用這個功能',
   UNKNOWN: '不明原因',
 };
 
@@ -66,7 +63,7 @@ export function galleryImportFailureText(code: string): string {
 /** 整個選圖片的畫面打不開時的說明 */
 export function galleryPickerFailureText(code: string): string {
   if (code === 'BUSY') return '選圖片的畫面已經開著，請先把它關掉。';
-  if (code === 'NOT_AVAILABLE') return '這支手機打不開選圖片的畫面。';
+  if (code === 'NOT_AVAILABLE') return '這台打不開選圖片的畫面。';
   return '打不開選圖片的畫面，請再試一次。';
 }
 
@@ -164,52 +161,3 @@ export function planGalleryImport(
 export function galleryImportSummaryText(plan: GalleryImportPlan): string {
   return [plan.headline, ...plan.details].join('\n');
 }
-
-// ── 展開卡池時下載缺的圖 ───────────────────────────────────────────────────────
-
-/** 卡池裡這台還沒有的圖（圖庫檔名，照卡池的順序、不重複；不是圖庫圖片、名稱不能同步的不算） */
-export function missingPoolImages(content: readonly unknown[], localNames: ReadonlySet<string>): string[] {
-  const missing: string[] = [];
-  for (const ref of content) {
-    const name = galleryNameOf(ref);
-    if (name === null || !isSyncableGalleryName(name) || localNames.has(name) || missing.includes(name)) continue;
-    missing.push(name);
-  }
-  return missing;
-}
-
-/**
- * 缺的圖大約幾個位元組：雲端加密檔的大小減掉加密多出來的 44 位元組，加總。
- * 有任何一張不知道大小（還沒比對過雲端清單）就回 null，按鈕上不寫大小。
- */
-export function poolDownloadBytes(missing: readonly string[], cloudSizes: ReadonlyMap<string, number | null>): number | null {
-  let total = 0;
-  for (const name of missing) {
-    const size = cloudSizes.get(name);
-    if (typeof size !== 'number' || !Number.isFinite(size)) return null;
-    total += Math.max(0, size - ENCRYPTED_OVERHEAD_BYTES);
-  }
-  return total;
-}
-
-/** 位元組 → 「約 X MB」裡的 X（不到 0.1 寫 0.1；10 以下一位小數；以上取整數） */
-export function approxMegabytes(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  if (mb < 0.1) return '0.1';
-  if (mb < 10) return mb.toFixed(1);
-  return String(Math.round(mb));
-}
-
-/** 「下載這個卡池的 N 張（約 X MB）」；不知道大小時不寫括號 */
-export function poolDownloadButtonText(count: number, bytes: number | null): string {
-  const base = `下載這個卡池的 ${count} 張`;
-  return bytes !== null && bytes > 0 ? `${base}（約 ${approxMegabytes(bytes)} MB）` : base;
-}
-
-/** 下載中按鈕上的字 */
-export function poolDownloadProgressText(done: number, total: number): string {
-  return `下載中……（${done}/${total}）`;
-}
-
-/** 用行動數據時，按鈕旁的說明 */
-export const POOL_DOWNLOAD_NOTE = '現在用行動數據，卡池的圖片不會自動下載。';

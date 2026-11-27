@@ -83,7 +83,7 @@ export interface SyncDebugHook {
   /** 馬上跑一輪圖庫同步，跑完回傳狀態 */
   galleryPass(): Promise<GallerySyncStatus | null>;
   /** 要一張圖（和畫面顯示時一樣） */
-  galleryEnsure(name: string, autoDownload?: 'always' | 'unmetered'): Promise<GalleryEnsureResult | null>;
+  galleryEnsure(name: string): Promise<GalleryEnsureResult | null>;
   /** 手機的「下載全部圖片」 */
   galleryDownloadAll(): Promise<GalleryDownloadAllStatus | null>;
   galleryStopDownloadAll(): Promise<void>;
@@ -242,9 +242,9 @@ export function defaultSyncDebugExtras(controller: SyncController, platform: Pla
       if (typeof runPass === 'function') await runPass.call(g);
       return g.getStatus();
     },
-    async galleryEnsure(name, autoDownload = 'always') {
+    async galleryEnsure(name) {
       const g = await gallerySync();
-      return g ? g.ensureLocal(name, { autoDownload }) : null;
+      return g ? g.ensureLocal(name) : null;
     },
     async galleryDownloadAll() {
       const g = await gallerySync();

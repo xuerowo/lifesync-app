@@ -29,7 +29,7 @@ describe('cloudErrorReason', () => {
   });
 
   it('404：下載時說雲端還沒有備份；圖庫下載說還沒有圖庫；其他時候說網址可能打錯', () => {
-    expect(cloudErrorReason(httpError(404, 'Not Found'), { action: 'download' })).toContain('雲端上還沒有備份，請先在另一台電腦按「上傳到雲端」');
+    expect(cloudErrorReason(httpError(404, 'Not Found'), { action: 'download' })).toContain('雲端上還沒有備份，請先在另一台按「上傳到雲端」');
     expect(cloudErrorReason(httpError(404, 'Not Found'), { action: 'gallery-download' })).toContain('「上傳圖庫」');
     expect(cloudErrorReason(httpError(404, 'Not Found'), { action: 'test' })).toContain('網址');
   });

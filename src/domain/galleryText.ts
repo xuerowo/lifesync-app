@@ -1,6 +1,6 @@
 // 設定頁「雲端圖庫」卡片和完整備份匯出前提示的白話文字（手機版第 5 階段 WP11，第 5 階段計畫 D9、D18）。
 // 卡片顯示圖庫同步（src/platform/gallerySync.ts）的狀態：還有幾張等著上傳、這台少了幾張、有問題的圖片。
-// 手機另外有「下載全部圖片」（只在 Wi-Fi 等不計流量的網路）和「連上 Wi-Fi 時自動下載全部圖片」的開關（預設關）。
+// 手機另外有「下載全部圖片」和「自動下載全部圖片」的開關（預設關）。Wi-Fi、行動數據都一樣下載。
 
 import type { GalleryDownloadAllStatus, GallerySyncStatus } from '../platform/galleryTypes.ts';
 import { IMAGE_PLACEHOLDER_TEXT } from './imagePlaceholderText.ts';
@@ -34,25 +34,21 @@ export function approxSizeText(bytes: number): string {
   return s.startsWith('不到') ? s : `約 ${s}`;
 }
 
-/** 「下載全部圖片」要多留給手機用的空間（和 gallerySync.ts 的 DOWNLOAD_ALL_SPACE_MARGIN_BYTES 一樣） */
+/** 「下載全部圖片」要多留給系統自己用的空間（和 gallerySync.ts 的 DOWNLOAD_ALL_SPACE_MARGIN_BYTES 一樣） */
 const SPACE_MARGIN_TEXT = `200${NBSP}MB`;
 
 export const GALLERY_CARD_TITLE = '雲端圖庫';
 
+const GALLERY_CARD_HINT_COMMON =
+  '抽卡獎品用到的圖片會自動加密後放到雲端，你的各台裝置會互相補上對方缺的圖片；不會刪掉或蓋掉任何一張已經有的圖片。';
+
 export const GALLERY_CARD_HINT: Record<GalleryTextPlatform, string> = {
-  phone:
-    '抽卡獎品用到的圖片會自動加密後放到雲端，電腦和手機互相補上對方缺的圖片；不會刪掉或蓋掉任何一張已經有的圖片。' +
-    '手機上缺的圖片要看的時候才下載，也可以在 Wi-Fi 下一次全部下載。',
-  desktop:
-    '抽卡獎品用到的圖片會自動加密後放到雲端，電腦和手機互相補上對方缺的圖片；不會刪掉或蓋掉任何一張已經有的圖片。' +
-    '這台缺的圖片會在背景自動下載，一次一張。',
+  phone: `${GALLERY_CARD_HINT_COMMON}這台缺的圖片要看的時候才下載，也可以一次全部下載。`,
+  desktop: `${GALLERY_CARD_HINT_COMMON}這台缺的圖片會在背景自動下載，一次一張。`,
 };
 
 /** 圖庫同步還沒建好（新同步還在準備、雲端還沒設定好） */
 export const GALLERY_NOT_READY_TEXT = '圖庫同步還沒開始：要先設定好雲端、同步成功一次，才會開始同步圖片。';
-
-/** 「這台」的說法 */
-const here = (platform: GalleryTextPlatform) => (platform === 'phone' ? '這支手機' : '這台電腦');
 
 /** 上次檢查的時間（今天只寫時間，其他天寫日期） */
 export function lastPassText(at: number, now: number = Date.now()): string {
@@ -106,16 +102,13 @@ export function galleryStatusLines(status: GallerySyncStatus, platform: GalleryT
     lines.push({ tone: 'info', text: `這台少了 ${status.missingLocal} 張${size}${how}` });
   }
   if (status.missingEverywhere > 0) {
-    lines.push({ tone: 'warning', text: `有 ${status.missingEverywhere} 張資料用到的圖片，${here(platform)}和雲端都沒有（等另一台同步上來）` });
+    lines.push({ tone: 'warning', text: `有 ${status.missingEverywhere} 張資料用到的圖片，這台和雲端都沒有（等另一台同步上來）` });
   }
   if (status.unsafe > 0) {
     lines.push({ tone: 'warning', text: `有 ${status.unsafe} 張圖片的檔名有問題（例如結尾是點或空白），不能同步` });
   }
   if (status.tooLarge > 0) {
-    lines.push({
-      tone: 'warning',
-      text: platform === 'phone' ? `有 ${status.tooLarge} 張圖片太大，手機開不了` : `有 ${status.tooLarge} 張圖片太大，這台處理不了`,
-    });
+    lines.push({ tone: 'warning', text: `有 ${status.tooLarge} 張圖片太大，這台處理不了` });
   }
   if (status.decryptFailed > 0) {
     lines.push({ tone: 'error', text: `有 ${status.decryptFailed} 張圖片${IMAGE_PLACEHOLDER_TEXT.decryptFailed}` });
@@ -151,7 +144,7 @@ export const STOP_DOWNLOAD_ALL_LABEL = '停止下載';
 
 /** 按鈕旁邊的「還有 N 張、約 X MB」 */
 export function downloadAllRemainingText(d: GalleryDownloadAllStatus): string {
-  if (d.remaining === 0) return '這支手機已經有資料用到的全部圖片。';
+  if (d.remaining === 0) return '這台已經有資料用到的全部圖片。';
   return `還有 ${d.remaining} 張、${approxSizeText(d.remainingBytes)}`;
 }
 
@@ -175,13 +168,9 @@ export function downloadAllStatusLine(d: GalleryDownloadAllStatus): GalleryLine 
 function downloadAllReasonText(d: GalleryDownloadAllStatus): string {
   const resume = '之後再按一次「下載全部圖片」，會從還沒下載的繼續。';
   switch (d.reason) {
-    case 'metered':
-      return d.state === 'refused'
-        ? '現在用的是行動數據，為了不用掉你的流量，「下載全部圖片」只在連上 Wi-Fi 時才能用。請連上 Wi-Fi 再按一次。'
-        : `換成行動數據了，為了不用掉你的流量，下載先停下來。連上 Wi-Fi 後${resume}`;
     case 'noSpace':
       return (
-        `手機的空間不夠：還要下載${approxSizeText(d.remainingBytes)}，另外要留 ${SPACE_MARGIN_TEXT} 給手機自己用。` +
+        `這台的空間不夠：還要下載${approxSizeText(d.remainingBytes)}，另外要留 ${SPACE_MARGIN_TEXT} 給系統自己用。` +
         `請先清出一些空間（例如刪掉不用的 App 或影片），${d.state === 'refused' ? '再按一次。' : resume}`
       );
     case 'offline':
@@ -195,25 +184,25 @@ function downloadAllReasonText(d: GalleryDownloadAllStatus): string {
   }
 }
 
-export const AUTO_DOWNLOAD_ALL_LABEL = '連上 Wi-Fi 時自動下載全部圖片';
-export const AUTO_DOWNLOAD_ALL_HINT = '預設關閉。打開後，每次同步完、而且連著 Wi-Fi 時，會自動把這支手機缺的圖片都下載下來（用行動數據時不會）。';
+export const AUTO_DOWNLOAD_ALL_LABEL = '自動下載全部圖片';
+export const AUTO_DOWNLOAD_ALL_HINT = '預設關閉。打開後，每次同步完，會自動把這台缺的圖片都下載下來。';
 
-// ── 手機匯出完整備份時，資料用到的圖片這支手機還沒有（D18）──────────────────
+// ── 手機匯出完整備份時，資料用到的圖片這台還沒有（D18）──────────────────
 
-/** 「先下載缺的 N 張（約 X MB，只在 Wi-Fi）」 */
+/** 「先下載缺的 N 張（約 X MB）」 */
 export const downloadMissingFirstLabel = (count: number, bytes: number): string =>
-  `先下載缺的 ${count} 張（${approxSizeText(bytes)}，只在 Wi-Fi）`;
+  `先下載缺的 ${count} 張（${approxSizeText(bytes)}）`;
 
 /** 「照樣匯出（備份裡少 N 張）」 */
 export const exportAnywayLabel = (missing: number): string => `照樣匯出（備份裡少 ${missing} 張）`;
 
 /** 提示的說明 */
 export function missingImagesPromptText(missing: number, downloadable: number): string {
-  const head = `資料用到的圖片裡，有 ${missing} 張這支手機還沒有，直接匯出的話備份裡會少這 ${missing} 張。`;
+  const head = `資料用到的圖片裡，有 ${missing} 張這台還沒有，直接匯出的話備份裡會少這 ${missing} 張。`;
   if (downloadable <= 0) return `${head}\n這些圖片雲端上目前也沒有（等另一台同步上來），現在沒辦法先下載。`;
   if (downloadable < missing) return `${head}\n其中 ${downloadable} 張可以先從雲端下載，其他的雲端上目前也沒有。`;
   return `${head}\n可以先從雲端把它們下載下來再匯出。`;
 }
 
 /** 先下載之後還是有缺的（例如有幾張雲端也沒有、或下載失敗） */
-export const STILL_MISSING_AFTER_DOWNLOAD_TEXT = '已經下載完能下載的圖片，但還是有圖片這支手機沒有。要照樣匯出嗎？';
+export const STILL_MISSING_AFTER_DOWNLOAD_TEXT = '已經下載完能下載的圖片，但還是有圖片這台沒有。要照樣匯出嗎？';

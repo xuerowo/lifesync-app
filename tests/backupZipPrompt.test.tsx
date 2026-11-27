@@ -13,10 +13,10 @@ const prompt = (props: Partial<MissingImagesPromptProps>) =>
   );
 
 describe('缺圖片時的詢問', () => {
-  it('雲端都有：可以先下載（只在 Wi-Fi）或照樣匯出', () => {
+  it('雲端都有：可以先下載或照樣匯出', () => {
     const html = prompt({});
-    expect(html).toContain('有 3 張這支手機還沒有');
-    expect(html).toContain('先下載缺的 3 張（約 12\u00a0MB，只在 Wi-Fi）');
+    expect(html).toContain('有 3 張這台還沒有');
+    expect(html).toContain('先下載缺的 3 張（約 12\u00a0MB）');
     expect(html).toContain('照樣匯出（備份裡少 3 張）');
     expect(html).toContain('取消，不匯出');
   });
@@ -30,7 +30,7 @@ describe('缺圖片時的詢問', () => {
 
   it('下載過還是有缺：改問要不要照樣匯出', () => {
     const html = prompt({ missing: 1, downloadable: 0, downloadableBytes: 0, afterDownload: true });
-    expect(html).toContain('還是有圖片這支手機沒有');
+    expect(html).toContain('還是有圖片這台沒有');
     expect(html).toContain('照樣匯出（備份裡少 1 張）');
   });
 

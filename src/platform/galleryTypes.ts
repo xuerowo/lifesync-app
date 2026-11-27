@@ -86,8 +86,8 @@ export interface GalleryLocalPort {
     maxBytes?: number;
   }): Promise<GalleryResult<{ size: number }>>;
   /**
-   * 網路和空間（手機的「下載全部圖片」、autoDownload 'unmetered' 用，D8、D9）。
-   * 電腦不用提供：沒有這個方法時當成連得上、不計流量、空間不限。
+   * 網路和空間（手機的「下載全部圖片」用，D8、D9）。
+   * 電腦不用提供：沒有這個方法時當成連得上、空間不限。
    */
   environment?(): Promise<GalleryResult<GalleryEnvironment>>;
 }
@@ -96,8 +96,6 @@ export interface GalleryLocalPort {
 export interface GalleryEnvironment {
   /** 有連上網路（Android 的 VALIDATED） */
   connected: boolean;
-  /** 不計流量（Wi-Fi 等；Android 的 NOT_METERED 或 TEMPORARILY_NOT_METERED） */
-  unmetered: boolean;
   /** 圖庫所在位置還剩幾個位元組；不知道時 null */
   freeBytes: number | null;
 }
@@ -115,15 +113,15 @@ export type GallerySyncState =
   /** 不能用（沒連線設定、同步模式不是 active、手機暫停中） */
   | 'disabled';
 
-/** 「下載全部圖片」（手機，只在不計流量的網路，D9） */
+/** 「下載全部圖片」（手機，D9） */
 export interface GalleryDownloadAllStatus {
   state: 'idle' | 'running' | 'paused' | 'done' | 'refused';
   /** 還有幾張沒下載 */
   remaining: number;
   /** 還要下載大約幾個位元組（雲端的加密大小減掉 44 的合計） */
   remainingBytes: number;
-  /** refused／paused 的原因：metered 用行動數據、noSpace 空間不夠、offline 沒網路、paused App 暫停 */
-  reason: 'metered' | 'noSpace' | 'offline' | 'paused' | null;
+  /** refused／paused 的原因：noSpace 空間不夠、offline 沒網路、paused App 暫停 */
+  reason: 'noSpace' | 'offline' | 'paused' | null;
 }
 
 /** 圖庫同步的狀態（plan 第 2 節第 7 步；畫面的圖庫卡片顯示這些） */
@@ -155,8 +153,8 @@ export type GalleryEnsureResult =
   | {
       ok: false;
       /** offline 沒網路；notInCloud 雲端上還沒有；tooLarge 太大；decryptFailed 解不開；unsafe 名稱不安全；
-       *  metered 只在 Wi-Fi 才自動下載（autoDownload 'unmetered'）；disabled 圖庫同步沒開；error 其他錯誤 */
-      reason: 'offline' | 'notInCloud' | 'tooLarge' | 'decryptFailed' | 'unsafe' | 'metered' | 'disabled' | 'error';
+       *  disabled 圖庫同步沒開；error 其他錯誤 */
+      reason: 'offline' | 'notInCloud' | 'tooLarge' | 'decryptFailed' | 'unsafe' | 'disabled' | 'error';
       message: string;
     };
 
@@ -167,13 +165,12 @@ export interface GallerySync {
   /** 有新變化（加了圖片、資料用到新的圖、整份還原完成）：排一輪 */
   markChanged(): void;
   /**
-   * 確保本機有這張圖（畫面顯示時找不到才呼叫；排在最前面）。
-   * autoDownload：'always' 一律下載；'unmetered' 只在不計流量的網路才下載（否則回 metered）
+   * 確保本機有這張圖（畫面顯示時找不到才呼叫；排在最前面）。Wi-Fi、行動數據都一樣下載。
    */
-  ensureLocal(name: string, options?: { autoDownload?: 'always' | 'unmetered' }): Promise<GalleryEnsureResult>;
+  ensureLocal(name: string): Promise<GalleryEnsureResult>;
   /**
-   * 手機的「下載全部圖片」（D9）：只在不計流量的網路、空間夠（多留 200 MB）時開始，每張下載前再檢查一次，
-   * 換成行動數據、App 進背景時停下（狀態 paused），之後再按一次從剩下的繼續。電腦什麼都不做。
+   * 手機的「下載全部圖片」（D9）：連得上網路、空間夠（多留 200 MB）時開始，每張下載前再檢查一次，
+   * App 進背景、沒網路、空間不夠時停下（狀態 paused），之後再按一次從剩下的繼續。電腦什麼都不做。
    * 做完（或被拒絕、停下）時回傳當時的 downloadAll 狀態（電腦是 null）。
    */
   downloadAll(): Promise<GalleryDownloadAllStatus | null>;

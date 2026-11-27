@@ -1,5 +1,5 @@
 // 設定頁的「雲端圖庫」卡片（src/components/Settings/GalleryCard.tsx、src/domain/galleryText.ts，手機版第 5 階段 WP11）：
-// 狀態的白話說法、手機的「下載全部圖片」（用行動數據時拒絕、空間不夠、進度、停止）和自動下載的開關（預設關）。
+// 狀態的白話說法、手機的「下載全部圖片」（Wi-Fi、行動數據都能用；沒網路、空間不夠、進度、停止）和自動下載的開關（預設關）。
 // 畫面固定在 tests/__snapshots__/gallery-card.html。內容都是編的測試資料。
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -63,9 +63,9 @@ describe('圖庫狀態的白話說法', () => {
 
   it('有問題的圖片：兩邊都沒有、檔名有問題、太大、解不開', () => {
     const lines = texts(status({ missingEverywhere: 2, unsafe: 1, tooLarge: 1, decryptFailed: 4 }));
-    expect(lines).toContain('有 2 張資料用到的圖片，這支手機和雲端都沒有（等另一台同步上來）');
+    expect(lines).toContain('有 2 張資料用到的圖片，這台和雲端都沒有（等另一台同步上來）');
     expect(lines).toContain('有 1 張圖片的檔名有問題（例如結尾是點或空白），不能同步');
-    expect(lines).toContain('有 1 張圖片太大，手機開不了');
+    expect(lines).toContain('有 1 張圖片太大，這台處理不了');
     expect(lines).toContain('有 4 張圖片解不開（主密碼不同或檔案壞了）');
     expect(texts(status({ tooLarge: 1 }), 'desktop')).toContain('有 1 張圖片太大，這台處理不了');
   });
@@ -90,21 +90,29 @@ describe('圖庫狀態的白話說法', () => {
     // \u300c\u7d04\u300d\u53ea\u52a0\u5728\u6709\u6578\u5b57\u7684\u6642\u5019\uff1a\u5f88\u5c0f\u7684\u4e0d\u6703\u8b8a\u6210\u300c\u7d04 \u4e0d\u5230 0.1 MB\u300d\uff08D18 \u8a62\u554f\u7684\u6309\u9215\u4e0a\u770b\u5230\u904e\uff09
     expect(approxSizeText(3.44 * MB)).toBe('\u7d04 3.4\u00a0MB');
     expect(approxSizeText(1000)).toBe('\u4e0d\u5230 0.1\u00a0MB');
-    expect(downloadMissingFirstLabel(2, 1000)).toBe('\u5148\u4e0b\u8f09\u7f3a\u7684 2 \u5f35\uff08\u4e0d\u5230 0.1\u00a0MB\uff0c\u53ea\u5728 Wi-Fi\uff09');
+    expect(downloadMissingFirstLabel(2, 1000)).toBe('\u5148\u4e0b\u8f09\u7f3a\u7684 2 \u5f35\uff08\u4e0d\u5230 0.1\u00a0MB\uff09');
   });
 });
 
 describe('手機的「下載全部圖片」', () => {
-  it('用行動數據：拒絕，白話說只在 Wi-Fi', () => {
-    const line = downloadAllStatusLine(dl({ state: 'refused', reason: 'metered', remaining: 5, remainingBytes: 10 * MB }));
-    expect(line?.text).toBe('現在用的是行動數據，為了不用掉你的流量，「下載全部圖片」只在連上 Wi-Fi 時才能用。請連上 Wi-Fi 再按一次。');
-    expect(downloadAllStatusLine(dl({ state: 'paused', reason: 'metered' }))?.text).toContain('換成行動數據了');
+  it('沒有「用行動數據」這種拒絕或暫停：只剩沒網路、空間不夠、App 在背景，而且文字裡完全不提 Wi-Fi、流量', () => {
+    const states: Array<GalleryDownloadAllStatus['state']> = ['refused', 'paused'];
+    const reasons: Array<GalleryDownloadAllStatus['reason']> = ['offline', 'noSpace', 'paused', null];
+    for (const state of states) {
+      for (const reason of reasons) {
+        const text = downloadAllStatusLine(dl({ state, reason, remaining: 5, remainingBytes: 10 * MB }))?.text ?? '';
+        expect(text).not.toContain('Wi-Fi');
+        expect(text).not.toContain('流量');
+        expect(text).not.toContain('行動數據');
+      }
+    }
+    expect(downloadAllStatusLine(dl({ state: 'refused', reason: 'offline' }))?.text).toBe('現在連不上網路或雲端，沒辦法下載。連上之後再按一次。');
   });
 
   it('空間不夠：說要多少、另外留 200 MB', () => {
     expect(DOWNLOAD_ALL_SPACE_MARGIN_BYTES).toBe(200 * MB);
     const line = downloadAllStatusLine(dl({ state: 'refused', reason: 'noSpace', remaining: 50, remainingBytes: 264 * MB }));
-    expect(line?.text).toContain('手機的空間不夠：還要下載約 264\u00a0MB，另外要留 200\u00a0MB 給手機自己用。');
+    expect(line?.text).toContain('這台的空間不夠：還要下載約 264\u00a0MB，另外要留 200\u00a0MB 給系統自己用。');
   });
 
   it('下載中：顯示剩幾張和「停止下載」；不在下載時顯示「還有 N 張、約 X MB」', () => {
@@ -123,14 +131,17 @@ describe('手機的「下載全部圖片」', () => {
     const none = view({});
     const noneButton = none.slice(none.lastIndexOf('<button', none.indexOf('下載全部圖片')), none.indexOf('下載全部圖片'));
     expect(noneButton).toContain('disabled=""');
-    expect(none).toContain('這支手機已經有資料用到的全部圖片。');
+    expect(none).toContain('這台已經有資料用到的全部圖片。');
   });
 
   it('自動下載的開關：預設關，和協調者讀同一個 localStorage 位置', () => {
     expect(AUTO_DOWNLOAD_ALL_KEY).toBe(AUTO_DOWNLOAD_ALL_STORAGE_KEY);
+    // 位置沒有換：以前打開過「連上 Wi-Fi 時自動下載」的人，現在照樣是開著的（只是不再看 Wi-Fi）
+    expect(AUTO_DOWNLOAD_ALL_KEY).toBe('lifesync.gallery.autoDownloadAll');
     expect(readAutoDownloadAll()).toBe(false);
     const html = view({});
-    expect(html).toContain('連上 Wi-Fi 時自動下載全部圖片');
+    expect(html).toContain('自動下載全部圖片');
+    expect(html).not.toContain('Wi-Fi');
     expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*>/);
     expect(view({ autoDownloadAll: true })).toMatch(/<input type="checkbox"[^>]*checked=""/);
   });
@@ -150,7 +161,7 @@ describe('畫面（tests/__snapshots__/gallery-card.html）', () => {
       view({}),
       view({ status: status({ pendingUploads: 3, missingLocal: 12, missingEverywhere: 1, decryptFailed: 1, downloadAll: dl({ remaining: 12, remainingBytes: 34.5 * MB }) }) }),
       view({ status: status({ state: 'running', missingLocal: 4, downloadAll: dl({ state: 'running', remaining: 4, remainingBytes: 8 * MB }) }), autoDownloadAll: true }),
-      view({ status: status({ missingLocal: 5, downloadAll: dl({ state: 'refused', reason: 'metered', remaining: 5, remainingBytes: 10 * MB }) }) }),
+      view({ status: status({ missingLocal: 5, downloadAll: dl({ state: 'refused', reason: 'offline', remaining: 5, remainingBytes: 10 * MB }) }) }),
       view({ status: status({ missingLocal: 50, downloadAll: dl({ state: 'refused', reason: 'noSpace', remaining: 50, remainingBytes: 264 * MB }) }) }),
       view({ status: status({ state: 'stopped', lastError: { code: 'AUTH_FAILED', message: 'HTTP 401' } }) }),
       view({ platform: 'desktop', status: status({ downloadAll: null, pendingUploads: 1, missingLocal: 2 }) }),

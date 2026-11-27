@@ -1,25 +1,20 @@
-// 手機的獎勵庫：從相簿加圖片進卡池、展開卡池時下載缺的圖（手機版第 5 階段，第 5 階段計畫的 D8、D13，WP10）。
+// 手機的獎勵庫：從相簿加圖片進卡池（手機版第 5 階段，第 5 階段計畫的 D8、D13，WP10）。
 // 只在 Android App 裡出現（RewardsView 用 detectPlatform() === 'capacitor' 判斷）；電腦版照舊是「從資料夾加入圖片」。
 // - PhoneGalleryImportCard：選稀有度、打卡池名稱（預設「相簿 2026-11-25」）、按「從相簿選圖片」開系統的相片挑選器，
 //   選好的圖片存進手機的圖庫（檔名是內容雜湊名），建立一個圖庫卡池（content = 'gallery\<檔名>' 的清單、folderPath = 卡池名稱）。
 //   不改 rewardFolderPath（那是電腦版資料夾路徑的欄位）。
-// - PoolDownloadButton：卡池預覽在行動數據時不自動下載（IpcImage autoDownload 'unmetered'），
-//   這裡給一個「下載這個卡池的 N 張（約 X MB）」一次下載這個卡池缺的圖。
 // 文字和計算在 src/domain/galleryImport.ts。
 
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, ImageIcon, Plus, RotateCw } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ImageIcon, Plus, RotateCw } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { RARITY_NAMES } from '../../constants/index.tsx';
 import { RARITIES } from '../../domain/lottery.ts';
 import {
-  POOL_DOWNLOAD_NOTE, checkGalleryPoolName, defaultGalleryPoolName, galleryPickerFailureText, missingPoolImages,
-  planGalleryImport, poolDownloadButtonText, poolDownloadBytes, poolDownloadProgressText,
+  checkGalleryPoolName, defaultGalleryPoolName, galleryPickerFailureText, planGalleryImport,
 } from '../../domain/galleryImport.ts';
 import type { GalleryPickOutcome } from '../../domain/galleryImport.ts';
-import { downloadGalleryImage, watchGalleryPasses } from '../../platform/galleryImages.ts';
-import { currentGallerySync, getGallerySync } from '../../platform/gallerySyncInstance.ts';
-import type { GallerySync } from '../../platform/galleryTypes.ts';
+import { currentGallerySync } from '../../platform/gallerySyncInstance.ts';
 import type { Rarity } from '../../types/data.ts';
 
 // ── 從相簿加圖片 ───────────────────────────────────────────────────────────────
@@ -159,150 +154,6 @@ export function PhoneGalleryImportCard({ deps = defaultImportDeps }: { deps?: Ph
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-// ── 展開卡池時下載缺的圖 ───────────────────────────────────────────────────────
-
-/** 下載按鈕用到的外部功能（測試時換成假的） */
-export interface PoolDownloadDeps {
-  /** 圖庫同步（沒有時 null：沒辦法下載，不顯示按鈕） */
-  getSync: () => Promise<GallerySync | null>;
-  /** 網路狀態；讀不到時 null（當成用行動數據） */
-  environment: () => Promise<{ connected: boolean; unmetered: boolean } | null>;
-  /** 這支手機圖庫裡有的檔名；讀不到時 null（不顯示按鈕） */
-  localNames: () => Promise<ReadonlySet<string> | null>;
-  /** 一律下載一張（畫面上的這張圖會跟著顯示出來） */
-  download: (name: string) => Promise<void>;
-}
-
-const defaultPoolDownloadDeps: PoolDownloadDeps = {
-  getSync: async () => currentGallerySync() ?? (await getGallerySync()),
-  async environment() {
-    try {
-      const { LifeSyncGallery } = await import('../../platform/galleryStorePlugin.ts');
-      const env = await LifeSyncGallery.environment();
-      return { connected: env.connected === true, unmetered: env.connected === true && env.unmetered === true };
-    } catch (e) {
-      console.error('[PoolDownload] 讀不到網路狀態:', e);
-      return null;
-    }
-  },
-  async localNames() {
-    try {
-      const { LifeSyncGallery } = await import('../../platform/galleryStorePlugin.ts');
-      const { files } = await LifeSyncGallery.list();
-      return new Set(files.map(f => f.name));
-    } catch (e) {
-      console.error('[PoolDownload] 讀不到手機的圖庫:', e);
-      return null;
-    }
-  },
-  download: downloadGalleryImage,
-};
-
-/**
- * 雲端上每張圖的加密檔大小（圖庫同步上一輪比對出來、這台還沒有的那些）。
- * 只有協調者（gallerySync.ts）有 lastPlan；拿不到時是空的，按鈕上就不寫大小。
- */
-function cloudSizesOf(sync: GallerySync): Map<string, number | null> {
-  const sizes = new Map<string, number | null>();
-  const lastPlan = (sync as { lastPlan?: () => { downloads?: ReadonlyArray<{ name: string; cloudSize: number | null }> } | null }).lastPlan;
-  if (typeof lastPlan !== 'function') return sizes;
-  try {
-    for (const d of lastPlan.call(sync)?.downloads ?? []) sizes.set(d.name, d.cloudSize);
-  } catch {
-    // 拿不到就不寫大小
-  }
-  return sizes;
-}
-
-type PoolDownloadState =
-  | { kind: 'hidden' }
-  | { kind: 'ready'; missing: string[]; bytes: number | null }
-  | { kind: 'downloading'; done: number; total: number };
-
-/** 同時下載幾張（和圖庫同步的下載數一樣） */
-const POOL_DOWNLOAD_CONCURRENCY = 2;
-
-/**
- * 展開的卡池預覽上方：用行動數據、而且這個卡池有圖片還沒下載時，顯示「下載這個卡池的 N 張（約 X MB）」。
- * Wi-Fi（會自動下載）、沒網路、沒有圖庫同步、全部都有了的時候什麼都不顯示。
- */
-export function PoolDownloadButton({ content, deps = defaultPoolDownloadDeps }: { content: readonly string[]; deps?: PoolDownloadDeps }) {
-  const [state, setState] = useState<PoolDownloadState>({ kind: 'hidden' });
-  const [refresh, setRefresh] = useState(0);
-  const downloading = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const contentKey = content.join('\n');
-
-  useEffect(() => {
-    let cancelled = false;
-    let unwatch: (() => void) | null = null;
-    void (async () => {
-      const sync = await deps.getSync();
-      if (cancelled) return;
-      if (!sync) { setState({ kind: 'hidden' }); return; }
-      // 圖庫同步每做完一輪（可能背景下載了幾張、網路變了）再看一次
-      unwatch = watchGalleryPasses(sync, () => setRefresh(n => n + 1));
-      const env = await deps.environment();
-      if (cancelled || downloading.current) return;
-      // 讀不到網路狀態時當成用行動數據（和圖庫同步一樣保守）；沒網路、Wi-Fi 都不顯示
-      if (env && (!env.connected || env.unmetered)) { setState({ kind: 'hidden' }); return; }
-      const local = await deps.localNames();
-      if (cancelled || downloading.current) return;
-      const missing = local ? missingPoolImages(contentKey === '' ? [] : contentKey.split('\n'), local) : [];
-      setState(missing.length > 0 ? { kind: 'ready', missing, bytes: poolDownloadBytes(missing, cloudSizesOf(sync)) } : { kind: 'hidden' });
-    })();
-    return () => {
-      cancelled = true;
-      unwatch?.();
-    };
-  }, [contentKey, deps, refresh]);
-
-  const downloadAll = async (missing: readonly string[]) => {
-    if (downloading.current) return;
-    downloading.current = true;
-    let done = 0;
-    setState({ kind: 'downloading', done, total: missing.length });
-    const queue = [...missing];
-    const worker = async () => {
-      for (let name = queue.shift(); name !== undefined; name = queue.shift()) {
-        try {
-          await deps.download(name);
-        } catch (e) {
-          console.error('[PoolDownload] 下載失敗:', e);
-        }
-        done += 1;
-        if (mounted.current) setState({ kind: 'downloading', done, total: missing.length });
-      }
-    };
-    try {
-      await Promise.all(Array.from({ length: Math.min(POOL_DOWNLOAD_CONCURRENCY, missing.length) }, worker));
-    } finally {
-      downloading.current = false;
-      // 再看一次還缺幾張（下載不了的會留在按鈕上）
-      if (mounted.current) setRefresh(n => n + 1);
-    }
-  };
-
-  if (state.kind === 'hidden') return null;
-  return (
-    <div className="mb-3 flex flex-col gap-1.5">
-      <p className="text-[12px] font-bold text-gray-500">{POOL_DOWNLOAD_NOTE}</p>
-      <button
-        onClick={() => { if (state.kind === 'ready') void downloadAll(state.missing); }}
-        disabled={state.kind === 'downloading'}
-        className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-sky-500 text-white text-[13px] font-black shadow-sm active:bg-sky-600 disabled:bg-sky-300"
-      >
-        {state.kind === 'downloading' ? <RotateCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-        {state.kind === 'downloading' ? poolDownloadProgressText(state.done, state.total) : poolDownloadButtonText(state.missing.length, state.bytes)}
-      </button>
     </div>
   );
 }

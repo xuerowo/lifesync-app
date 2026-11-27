@@ -173,7 +173,7 @@ describe('手機的「雲端同步」面板（NewSyncPanel variant phone）', ()
     expect(describeBlockReason('differentDataSet', undefined, 'phoneUser')).toContain('按「用雲端的」');
   });
 
-  it('還沒加入雲端的資料：說會加入、手機上的資料會換掉（不是「第一次同步時會自動開始」）', () => {
+  it('還沒加入雲端的資料：說會加入、這台的資料會換掉（不是「第一次同步時會自動開始」）', () => {
     const html = phonePanel(status({ mode: 'unconverted' }));
     expect(html).toContain('還沒加入雲端上的資料');
     expect(html).toContain(PHONE_UNCONVERTED_HINT);
@@ -213,27 +213,27 @@ describe('手機的「雲端同步」面板（NewSyncPanel variant phone）', ()
     for (const text of [CLOUD_EMPTY_TEXT, PHONE_USER_CLOUD_EMPTY_TEXT]) expect(text).not.toContain('沙盒');
   });
 
-  it('連不上：說修改存在手機裡；測試版補一句模擬雲端在電腦上', () => {
+  it('連不上：說修改有存起來（不分手機電腦）；測試版補一句模擬雲端在電腦上', () => {
     const offline = outcome({ status: 'offline', step: 'list', code: 'NETWORK', message: 'x' });
-    expect(describeSyncOutcome(offline, { device: 'phoneUser' }).text).toContain('存在手機裡');
+    expect(describeSyncOutcome(offline, { device: 'phoneUser' }).text).toContain('這台的修改都有存起來');
     expect(describeSyncOutcome(offline, { device: 'phoneUser' }).text).not.toContain('模擬雲端');
     expect(describeSyncOutcome(offline, { device: 'phoneTest' }).text).toContain('電腦上的模擬雲端');
-    expect(describeSyncOutcome(offline).text).toContain('存在電腦裡');
+    expect(describeSyncOutcome(offline).text).toContain('這台的修改都有存起來');
   });
 
   it('主密碼解不開：測試版說要重新建置，正式版說到雲端設定重新輸入', () => {
     expect(describeBlockReason('wrongPassword', undefined, 'phoneTest')).toContain('npm run android:apk');
     expect(describeBlockReason('wrongPassword', undefined, 'phoneUser')).toContain('「雲端設定」重新輸入主密碼');
-    expect(describeBlockReason('commitFailed', undefined, 'phoneUser')).toContain('這支手機');
+    expect(describeBlockReason('commitFailed', undefined, 'phoneUser')).toContain('沒能存進這台');
   });
 
-  it('時間差太多：說手機的時間', () => {
-    expect(describeNotice({ kind: 'clockSkew', offsetMs: 10 * 60_000 }, 'phoneTest')).toContain('手機的時間設定');
+  it('時間差太多：說這台的時間（手機、電腦一樣）', () => {
+    expect(describeNotice({ kind: 'clockSkew', offsetMs: 10 * 60_000 })).toContain('請檢查這台的時間設定');
   });
 
-  it('讀回後：手機不給快照路徑', () => {
+  it('讀回後：手機不給快照路徑，只說另外備份了一份', () => {
     expect(restoredText('backups/snapshot-1.json', 'phoneUser')).not.toContain('backups/');
-    expect(restoredText('backups/snapshot-1.json', 'phoneUser')).toContain('在手機上另外備份了一份');
+    expect(restoredText('backups/snapshot-1.json', 'phoneUser')).toContain('另外備份了一份');
     expect(restoredText(null, 'phoneUser')).not.toContain('備份了一份');
   });
 
@@ -263,33 +263,33 @@ describe('手機的「雲端同步」面板（NewSyncPanel variant phone）', ()
 });
 
 describe('手機的匯入 JSON', () => {
-  it('有同步控制器：確認文字說會先在手機上備份，並建議先建立存檔點', () => {
+  it('有同步控制器：確認文字說會先另外備份，並建議先建立存檔點', () => {
     const text = confirmJsonImportMessage('a.json', { canSnapshot: true, device: 'phone' });
-    expect(text).toContain('覆蓋前會先自動把目前的資料在手機上備份一份');
+    expect(text).toContain('覆蓋前會先自動把目前的資料另外備份一份');
     expect(text).toContain('建立存檔點');
     expect(text).not.toContain('backups');
     expect(text).not.toContain('電腦');
   });
 
   it('成功後不給快照路徑', () => {
-    expect(snapshotSavedNote({ ok: true, skipped: false, path: 'backups/snapshot-1.json' }, { device: 'phone' })).toBe('\n\n原本的資料已經在手機上另外備份了一份。');
+    expect(snapshotSavedNote({ ok: true, skipped: false, path: 'backups/snapshot-1.json' }, { device: 'phone' })).toBe('\n\n原本的資料已經另外備份了一份。');
     expect(snapshotSavedNote({ ok: true, skipped: true, path: null }, { device: 'phone' })).toBe('');
     expect(snapshotSavedNote({ ok: true, skipped: false, path: 'D:/b/x.json' })).toContain('D:/b/x.json');
   });
 });
 
 describe('手機的讀檔失敗畫面：資料檔在哪裡', () => {
-  it('相對路徑是手機 App 自己的資料夾；電腦的完整路徑照原樣', () => {
+  it('相對路徑是 App 自己的資料夾；完整路徑照原樣', () => {
     expect(isAppPrivatePath('lifesync-data.json')).toBe(true);
     expect(isAppPrivatePath('backups/lifesync-data-2026-11-25.json')).toBe(true);
     for (const p of ['C:\\d\\lifesync-data.json', 'D:/x/lifesync-data.json', '\\\\server\\share\\a.json', '/home/x/a.json', '', null]) {
       expect(isAppPrivatePath(p), String(p)).toBe(false);
     }
     expect(describeFileLocation('C:\\d\\lifesync-data.json')).toBe('C:\\d\\lifesync-data.json');
-    expect(describeFileLocation('lifesync-data.json')).toContain('手機上這個 App 自己的資料夾裡的 lifesync-data.json');
+    expect(describeFileLocation('lifesync-data.json')).toContain('這個 App 自己的資料夾裡的 lifesync-data.json');
   });
 
-  it('錯誤畫面寫出資料檔在手機 App 自己的資料夾裡', () => {
+  it('錯誤畫面寫出資料檔在 App 自己的資料夾裡', () => {
     const html = renderToStaticMarkup(
       <LoadErrorScreen
         loadError={{ code: 'PARSE_ERROR', error: 'Unexpected end of JSON input', dataFile: 'lifesync-data.json' }}
@@ -299,13 +299,13 @@ describe('手機的讀檔失敗畫面：資料檔在哪裡', () => {
       />,
     );
     expect(textOf(html)).toContain('資料檔位置：');
-    expect(html).toContain('手機上這個 App 自己的資料夾裡的 lifesync-data.json');
+    expect(html).toContain('這個 App 自己的資料夾裡的 lifesync-data.json');
     expect(html).toContain('載入最近一次自動備份');
   });
 
   it('從備份載入成功：壞檔保留在 App 自己的資料夾裡', () => {
     const lines = describeRestoreSuccess({ restoredFrom: 'backups/lifesync-data-2026-11-24.json', restoredFromTime: null, preservedAs: 'lifesync-data.corrupt-20261125-093000.json' });
-    expect(lines[1]).toContain('已改名為 lifesync-data.corrupt-20261125-093000.json，保留在手機上這個 App 自己的資料夾裡');
+    expect(lines[1]).toContain('已改名為 lifesync-data.corrupt-20261125-093000.json，保留在這個 App 自己的資料夾裡');
   });
 });
 
@@ -344,7 +344,7 @@ describe('雲端設定表單的檢查（checkPhoneCloudForm）', () => {
     expect(checkPhoneCloudForm({ ...base, masterPassword: 'a', masterConfirm: 'b' }, stored, 'save')).toEqual({ ok: false, error: '兩次輸入的主密碼不一樣，請再確認一次。' });
     expect(checkPhoneCloudForm({ ...base, masterPassword: 'a' }, stored, 'save')).toMatchObject({ ok: false, error: expect.stringContaining('再輸入一次主密碼') });
     expect(checkPhoneCloudForm({ ...base, masterConfirm: 'a' }, stored, 'save')).toMatchObject({ ok: false, error: expect.stringContaining('資料加密主密碼') });
-    expect(checkPhoneCloudForm(base, null, 'save')).toMatchObject({ ok: false, error: expect.stringContaining('要和電腦版用的一樣') });
+    expect(checkPhoneCloudForm(base, null, 'save')).toMatchObject({ ok: false, error: expect.stringContaining('要和你其他裝置用的一樣') });
     expect(checkPhoneCloudForm(base, null, 'test')).toEqual({ ok: true, input: { url: stored.url, username: stored.username, password: 'p' } });
     expect(checkPhoneCloudForm({ ...base, masterPassword: 'a', masterConfirm: 'a' }, stored, 'save')).toMatchObject({ ok: true, input: { masterPassword: 'a' } });
   });

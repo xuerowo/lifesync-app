@@ -46,16 +46,16 @@ describe('最後確認的視窗', () => {
   it('寫清楚：幾張、多大、本機進資源回收筒救得回來、雲端刪了就沒有、以前上傳的備份還原會缺圖', () => {
     const options = buildUnusedImagesDialogOptions(SUMMARY);
     expect(options.message).toBe('要刪掉 5 張沒用到的圖片（大約 3.0 MB）嗎？');
-    expect(options.detail).toContain('這台電腦的 3 張：放進資源回收筒，救得回來。');
+    expect(options.detail).toContain('這台的 3 張：放進資源回收筒，救得回來。');
     expect(options.detail).toContain('雲端的 4 張：刪了就沒有了，救不回來。');
     expect(options.detail).toContain('以前按「上傳到雲端」存在雲端的整份備份，可能還用到這些圖片');
     expect(options.detail).toContain('缺圖');
   });
 
-  it('雲端沒有設定時：寫明只清這台電腦，不提雲端的張數', () => {
+  it('雲端沒有設定時：寫明只清這台，不提雲端的張數', () => {
     const options = buildUnusedImagesDialogOptions({ ...SUMMARY, bothCount: 0, cloudOnlyCount: 0, localOnlyCount: 5, cloudChecked: false });
-    expect(options.detail).toContain('雲端沒有設定，這次只清這台電腦。');
-    expect(options.detail).toContain('這台電腦的 5 張');
+    expect(options.detail).toContain('雲端沒有設定，這次只清這台。');
+    expect(options.detail).toContain('這台的 5 張');
     expect(options.detail).not.toContain('刪了就沒有了');
   });
 });

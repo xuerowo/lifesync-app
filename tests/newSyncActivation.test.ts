@@ -891,7 +891,7 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
     expect(describeBlockReason('commitFailed', undefined, 'desktopUser')).toBe(describeBlockReason('commitFailed'));
     expect(describeBlockReason('differentDataSet', undefined, 'desktopUser')).toBe(describeBlockReason('differentDataSet'));
     expect(describeBlockReason('cloudEmpty', undefined, 'desktopUser')).toBe(CLOUD_EMPTY_TEXT);
-    expect(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never, 'desktopUser')).toBe(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never));
+    expect(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never)).toBe(describeNotice({ kind: 'clockSkew', offsetMs: 600_000 } as never));
     expect(restoredText('C:\\b.json', 'desktopUser')).toBe(restoredText('C:\\b.json'));
     // 整份還原的補充說明：電腦版（desktopUser）叫「自動同步」，沙盒照原本的說法
     expect(withWholeRestoreSyncNote('x', 'desktopUser')).toBe(`x\n\n${DESKTOP_USER_WHOLE_RESTORE_SYNC_NOTE}`);
@@ -914,7 +914,7 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
     expect(oldBackupWholeRestoreConfirm('phoneUser')).toBe(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
     expect(oldBackupWholeRestoreConfirm('phoneTest')).toBe(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM);
     expect(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).not.toContain('新同步');
-    expect(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).toContain('這支手機');
+    expect(PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM).toContain('這台加入雲端同步之前存的');
     expect(OLD_BACKUP_WHOLE_RESTORE_CONFIRM).toBe(
       '找到的備份是開始新同步之前存的，要怎麼用它？\n\n' +
         '按「確定」：兩台裝置都回到這份備份的內容。在那之後兩邊做的修改（包括另一台的）都會被復原。\n\n' +

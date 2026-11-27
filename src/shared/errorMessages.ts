@@ -71,7 +71,7 @@ function withDetail(reason: string | null, error: unknown): string {
 
 /** 下載雲端備份時 404（雲端上還沒有備份）的說明；「啟用自動同步…」的主密碼檢查用它認出「沒有雲端備份」 */
 export const CLOUD_DOWNLOAD_NOT_FOUND_REASON =
-  '雲端上還沒有備份，請先在另一台電腦按「上傳到雲端」。如果已經上傳過，請確認兩台電腦的「WebDAV 伺服器網址」一樣。';
+  '雲端上還沒有備份，請先在另一台按「上傳到雲端」。如果已經上傳過，請確認兩台的「WebDAV 伺服器網址」一樣。';
 
 /**
  * 雲端錯誤的白話說明（含下一步）；認不出來時回傳 null。
@@ -90,7 +90,7 @@ export function cloudErrorReason(error: unknown, { action }: { action?: CloudErr
   if (status === 404) {
     if (action === 'download') return CLOUD_DOWNLOAD_NOT_FOUND_REASON;
     if (action === 'gallery-download') {
-      return '雲端上還沒有圖庫，請先在另一台電腦按「上傳圖庫」。如果已經上傳過，請確認兩台電腦的「WebDAV 伺服器網址」一樣。';
+      return '雲端上還沒有圖庫，請先在另一台按「上傳圖庫」。如果已經上傳過，請確認兩台的「WebDAV 伺服器網址」一樣。';
     }
     return '雲端上找不到這個位置，請確認「WebDAV 伺服器網址」有沒有打錯。';
   }

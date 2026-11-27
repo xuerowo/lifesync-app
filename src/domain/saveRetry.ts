@@ -94,7 +94,7 @@ export type SaveErrorDevice = 'computer' | 'phone';
 /** 常見錯誤碼的白話原因 */
 function plainReason(code: string, device: SaveErrorDevice): string | null {
   if (device === 'phone') {
-    if (code === 'ENOSPC') return '手機儲存空間不足。';
+    if (code === 'ENOSPC') return '儲存空間不足。';
     if (code === 'EPERM' || code === 'EACCES') return 'App 沒有寫入資料檔的權限。';
     return null;
   }
@@ -126,7 +126,7 @@ export function describeSaveError(
       title: '存檔已暫停，最近的修改沒有存到',
       lines: phone
         ? [
-          '手機裡的資料是比較新版本的 LifeSync App 存的，這一版 App 看不懂其中一部分，為了不把它弄壞，暫停了存檔。',
+          '這台存的資料是比較新版本的 LifeSync App 存的，這一版 App 看不懂其中一部分，為了不把它弄壞，暫停了存檔。',
           '請先把 LifeSync App 更新到最新版，再重新打開。更新之前，在這裡做的修改都不會存下來。',
         ]
         : [
@@ -141,7 +141,7 @@ export function describeSaveError(
       title: '存檔已暫停，最近的修改沒有存到',
       lines: phone
         ? [
-          'App 沒有成功讀到手機儲存空間裡的資料檔，為了不蓋掉它，暫停了存檔。',
+          'App 沒有成功讀到這台儲存空間裡的資料檔，為了不蓋掉它，暫停了存檔。',
           '請把 App 關掉再打開；如果還是讀不出來，會出現讀檔失敗的畫面讓你處理。',
         ]
         : [
@@ -154,7 +154,7 @@ export function describeSaveError(
   const reason = plainReason(saveError.code, device);
   const retry = saveError.retryInMs ? `（約 ${formatSeconds(saveError.retryInMs)}後）` : '';
   return {
-    title: phone ? '最近的修改還沒有存到手機裡' : '最近的修改還沒有存到硬碟',
+    title: phone ? '最近的修改還沒有存好' : '最近的修改還沒有存到硬碟',
     lines: [
       reason ? `原因：${reason}` : '存檔時發生錯誤。',
       phone

@@ -14,9 +14,9 @@ import type { ActivationRecord, NewSyncPreflightResult } from '../shared/newSync
 /** 開關旁邊的名稱（也是開關的無障礙名稱） */
 export const AUTO_SYNC_SWITCH_LABEL = '自動同步';
 /** 開關打開時的一句說明 */
-export const AUTO_SYNC_HINT_ON = '這台電腦和手機會自動互相同步資料和圖庫。';
+export const AUTO_SYNC_HINT_ON = '資料和圖庫會自動和你的其他裝置同步。';
 /** 開關關著時的一句說明 */
-export const AUTO_SYNC_HINT_OFF = '打開後，這台電腦和手機會自動互相同步資料和圖庫。';
+export const AUTO_SYNC_HINT_OFF = '打開後，資料和圖庫會自動和你的其他裝置同步。';
 
 // ── 開關關著、要打開時 ─────────────────────────────────────────────────────
 
@@ -110,13 +110,13 @@ export function preflightFailedText(result: Extract<NewSyncPreflightResult, { ok
  * 主密碼解不開：和雲端上自動同步的資料用的不一樣（例如關閉自動同步期間改了主密碼）
  */
 export const ENABLE_NEW_SYNC_MASTER_WRONG =
-  '主密碼和雲端上自動同步的資料用的不一樣，所以現在不能啟用（雲端上的同步資料和手機，用的都是之前開自動同步時的主密碼）。\n' +
+  '主密碼和雲端上自動同步的資料用的不一樣，所以現在不能啟用（雲端上的同步資料和你的其他裝置，用的都是之前開自動同步時的主密碼）。\n' +
   '請在下面的「資料加密主密碼」改回之前開自動同步時用的那一個，再打開一次「自動同步」。' +
   '改回去之後，如果說主密碼和雲端備份不一樣，先在下面按一次「上傳到雲端」，再打開一次「自動同步」。';
 
 /** 雲端上自動同步的資料是比較新版本的 LifeSync 存的（資料格式或加密方式這一版看不懂） */
 export const ENABLE_NEW_SYNC_TOO_NEW =
-  '雲端上自動同步的資料是比較新版本的 LifeSync 存的，這一版看不懂，所以現在不能啟用。請先把電腦版的 LifeSync 更新到最新版，再打開自動同步。';
+  '雲端上自動同步的資料是比較新版本的 LifeSync 存的，這一版看不懂，所以現在不能啟用。請先把這台的 LifeSync 更新到最新版，再打開自動同步。';
 
 /** 雲端上的同步檔讀不懂（可能另一台正在上傳），沒辦法確認主密碼 */
 export const enableNewSyncUncheckedText = (code: string): string =>
@@ -176,7 +176,7 @@ export const ACTIVATION_GALLERY_COPY_STARTING = '準備複製舊圖庫……';
 
 /** 圖庫檢查說伺服器不給大小（noSize）時，讓用戶選擇不複製舊圖庫、繼續往下 */
 export const ACTIVATION_SKIP_COPY_HINT =
-  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進自動同步的圖庫，手機可能看不到其中一些圖片；資料的同步不受影響。';
+  '不複製的話，雲端上以前「上傳圖庫」的那些圖片不會放進自動同步的圖庫，其他裝置可能看不到其中一些圖片；資料的同步不受影響。';
 export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步';
 
 /**
@@ -184,7 +184,7 @@ export const ACTIVATION_SKIP_COPY_BUTTON = '不複製舊圖庫，繼續下一步
  * 兩邊都不刪、不蓋掉：選了之後不會少任何一張圖
  */
 export const ACTIVATION_KEEP_SEPARATELY_HINT =
-  '選「分開保留」的話，兩邊的圖都不會刪、也不會被蓋掉：自動同步圖庫裡的那張保持原樣（手機看到的是那一張），' +
+  '選「分開保留」的話，兩邊的圖都不會刪、也不會被蓋掉：自動同步圖庫裡的那張保持原樣（其他裝置看到的是那一張），' +
   '舊圖庫的這張留在雲端原本的 gallery 資料夾，想要的話還找得到。';
 export const ACTIVATION_KEEP_SEPARATELY_BUTTON = '分開保留，繼續下一步';
 /** 按了「分開保留」，但找不到上次複製的紀錄（很少見，例如紀錄被別的動作換掉了） */
@@ -233,8 +233,8 @@ export function galleryCopyRecordText(copy: NonNullable<ActivationRecord['galler
 /** 關閉自動同步前的確認（預設按取消＝不關） */
 export const CONFIRM_CLOSE_NEW_SYNC =
   '確定要關閉自動同步嗎？\n\n' +
-  '・關閉後，這台電腦不會再自動同步，要自己按「上傳到雲端」才會備份到雲端。\n' +
-  '・手機上的修改不會再同步過來，這台之後的修改手機也看不到（手機和其他開著自動同步的裝置之間照常同步）。\n' +
+  '・關閉後，這台不會再自動同步，要自己按「上傳到雲端」才會備份到雲端。\n' +
+  '・其他裝置上的修改不會再同步到這台，這台之後的修改其他裝置也看不到（其他裝置之間照常同步）。\n' +
   '・之後隨時可以再打開，會接著用原本那份同步資料。\n' +
   '・想把一切回到打開自動同步之前的樣子：關閉後到設定頁「本機完整備份」下面的「進階：只匯入資料檔（.json，不含圖片）」，' +
   '選 backups 資料夾裡檔名有「before-enable-new-sync」的那個檔。\n\n' +
@@ -252,5 +252,5 @@ export const DESKTOP_USER_CLOUD_SETTINGS_TITLE = '雲端設定';
 
 /** 自動同步開著時主密碼不能改（S5） */
 export const MASTER_LOCKED_NOTE =
-  '自動同步開著時不能改主密碼：雲端上的同步資料和手機都用這個主密碼，改了之後就解不開。' +
+  '自動同步開著時不能改主密碼：雲端上的同步資料和你的其他裝置都用這個主密碼，改了之後就解不開。' +
   '要改的話，請先把上面的「自動同步」關掉；關掉之後改主密碼也一樣：雲端上已經有同步資料時，要用原本的主密碼才能再打開。';

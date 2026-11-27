@@ -42,7 +42,7 @@ export function isAppPrivatePath(path: string | null | undefined): boolean {
  * （檔案管理員看不到，只有這個 App 讀得到）
  */
 export function describeFileLocation(path: string): string {
-  return isAppPrivatePath(path) ? `手機上這個 App 自己的資料夾裡的 ${path}（只有這個 App 讀得到，檔案管理員看不到）` : path;
+  return isAppPrivatePath(path) ? `這個 App 自己的資料夾裡的 ${path}（只有這個 App 讀得到，檔案管理員看不到）` : path;
 }
 
 /**
@@ -131,7 +131,7 @@ export function describeRestoreSuccess(info: Partial<RestoreInfo> | null | undef
   if (info?.preservedAs) {
     lines.push(
       isAppPrivatePath(info.preservedAs)
-        ? `原本讀不出來的資料檔沒有刪除，已改名為 ${info.preservedAs}，保留在手機上這個 App 自己的資料夾裡。`
+        ? `原本讀不出來的資料檔沒有刪除，已改名為 ${info.preservedAs}，保留在這個 App 自己的資料夾裡。`
         : `原本讀不出來的資料檔沒有刪除，已改名保留在：${info.preservedAs}`,
     );
   }
@@ -144,7 +144,7 @@ const SECRET_LABELS: Record<string, string> = {
 };
 
 /**
- * 有存起來的雲端密碼在這台電腦解不開時（例如資料是從另一台電腦搬過來的）的提示。
+ * 有存起來的雲端密碼在這台電腦解不開時（例如資料是從另一台裝置搬過來的）的提示。
  * @param fields 解不開的欄位名稱（password、masterPassword）
  * 沒有解不開的欄位時回傳 null
  */
@@ -155,7 +155,7 @@ export function describeSecretsUnavailable(fields: readonly string[] | null | un
   const list = labels.join('和').replace(/和(?=[A-Za-z0-9])/g, '和 ');
   const lead = /^[A-Za-z0-9]/.test(list) ? ' ' : '';
   return (
-    `這台電腦解不開之前存起來的${lead}${list}（例如資料是從另一台電腦搬過來的），所以設定頁的${labels.length > 1 ? '這兩個欄位' : '這個欄位'}會是空白。` +
+    `這台解不開之前存起來的${lead}${list}（例如資料是從另一台裝置搬過來的），所以設定頁的${labels.length > 1 ? '這兩個欄位' : '這個欄位'}會是空白。` +
     '請到「設定」頁重新輸入一次。原本加密的內容沒有被刪除，重新輸入之前也不會被清掉。'
   );
 }

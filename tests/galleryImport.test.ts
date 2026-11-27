@@ -1,9 +1,9 @@
 // src/domain/galleryImport.ts：手機從相簿加圖片進卡池的純函式（手機版第 5 階段 WP10）。
 import { describe, expect, it } from 'vitest';
 import {
-  GALLERY_IMPORT_FAILURE_TEXT, GALLERY_POOL_NAME_MAX_CHARS, GALLERY_POOL_NAME_TEXT, approxMegabytes, checkGalleryPoolName,
+  GALLERY_IMPORT_FAILURE_TEXT, GALLERY_POOL_NAME_MAX_CHARS, GALLERY_POOL_NAME_TEXT, checkGalleryPoolName,
   defaultGalleryPoolName, failureGroupLine, galleryImportFailureText, galleryImportSummaryText, galleryPickerFailureText,
-  missingPoolImages, planGalleryImport, poolDownloadButtonText, poolDownloadBytes, poolDownloadProgressText,
+  planGalleryImport,
 } from '../src/domain/galleryImport.ts';
 import type { GalleryPickOutcome } from '../src/domain/galleryImport.ts';
 import type { GalleryStoreErrorCode } from '../src/platform/galleryStorePlugin.ts';
@@ -49,7 +49,7 @@ describe('加不進來的原因', () => {
 
   it('簡報要求的幾種', () => {
     expect(galleryImportFailureText('TOO_LARGE')).toBe('太大了（一張最多 32 MB）');
-    expect(galleryImportFailureText('NO_SPACE')).toBe('手機空間不夠');
+    expect(galleryImportFailureText('NO_SPACE')).toBe('這台的空間不夠');
     expect(galleryImportFailureText('CONVERT_UNSUPPORTED')).toContain('Android 9');
   });
 
@@ -59,7 +59,7 @@ describe('加不進來的原因', () => {
 
   it('整個挑選器打不開', () => {
     expect(galleryPickerFailureText('BUSY')).toBe('選圖片的畫面已經開著，請先把它關掉。');
-    expect(galleryPickerFailureText('NOT_AVAILABLE')).toBe('這支手機打不開選圖片的畫面。');
+    expect(galleryPickerFailureText('NOT_AVAILABLE')).toBe('這台打不開選圖片的畫面。');
     expect(galleryPickerFailureText('UNKNOWN')).toBe('打不開選圖片的畫面，請再試一次。');
   });
 });
@@ -111,13 +111,13 @@ describe('挑選器結果 → 卡池', () => {
     expect(plan.failed).toBe(4);
     expect(plan.failures).toEqual([
       { reason: '太大了（一張最多 32 MB）', count: 3, names: ['big1.png', 'big2.png'] },
-      { reason: '手機空間不夠', count: 1, names: [] },
+      { reason: '這台的空間不夠', count: 1, names: [] },
     ]);
     expect(galleryImportSummaryText(plan)).toBe(
       [
         '加了 1 張到 SR 級卡池「相簿 2026-11-25」；4 張沒加進來：',
         '太大了（一張最多 32 MB）：big1.png、big2.png、另外 1 張',
-        '手機空間不夠：1 張',
+        '這台的空間不夠：1 張',
       ].join('\n'),
     );
   });
@@ -131,34 +131,6 @@ describe('挑選器結果 → 卡池', () => {
 
   it('名稱太多時只列前 5 個', () => {
     const names = Array.from({ length: 7 }, (_, i) => `p${i}.jpg`);
-    expect(failureGroupLine({ reason: '手機空間不夠', count: 7, names })).toBe('手機空間不夠：p0.jpg、p1.jpg、p2.jpg、p3.jpg、p4.jpg、另外 2 張');
-  });
-});
-
-describe('展開卡池時下載缺的圖', () => {
-  it('缺的圖：只算圖庫圖片、能同步的名字，不重複、照卡池的順序', () => {
-    const content = ['gallery\\b.png', 'gallery/a.png', 'C:\\old\\c.png', 'gallery\\b.png', 'gallery\\have.png', 'gallery\\bad.', 'x.png', 42];
-    expect(missingPoolImages(content, new Set(['have.png']))).toEqual(['b.png', 'a.png']);
-  });
-
-  it('大約大小：加密檔減 44 位元組再加總；有一張不知道就是 null', () => {
-    const sizes = new Map<string, number | null>([['a', 1044], ['b', 2044], ['c', null]]);
-    expect(poolDownloadBytes(['a', 'b'], sizes)).toBe(3000);
-    expect(poolDownloadBytes(['a', 'c'], sizes)).toBeNull();
-    expect(poolDownloadBytes(['a', 'zzz'], sizes)).toBeNull();
-    expect(poolDownloadBytes([], sizes)).toBe(0);
-  });
-
-  it('MB 的寫法', () => {
-    expect(approxMegabytes(1000)).toBe('0.1');
-    expect(approxMegabytes(4.5 * 1024 * 1024)).toBe('4.5');
-    expect(approxMegabytes(123.4 * 1024 * 1024)).toBe('123');
-  });
-
-  it('按鈕上的字', () => {
-    expect(poolDownloadButtonText(3, 4.5 * 1024 * 1024)).toBe('下載這個卡池的 3 張（約 4.5 MB）');
-    expect(poolDownloadButtonText(3, null)).toBe('下載這個卡池的 3 張');
-    expect(poolDownloadButtonText(3, 0)).toBe('下載這個卡池的 3 張');
-    expect(poolDownloadProgressText(1, 3)).toBe('下載中……（1/3）');
+    expect(failureGroupLine({ reason: '這台的空間不夠', count: 7, names })).toBe('這台的空間不夠：p0.jpg、p1.jpg、p2.jpg、p3.jpg、p4.jpg、另外 2 張');
   });
 });

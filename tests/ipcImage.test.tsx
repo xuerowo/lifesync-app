@@ -1,20 +1,20 @@
 // IpcImage（src/components/Shared/IpcImage.tsx）和 src/platform/galleryImages.ts：
 // - 電腦新同步沒打開：和原本一模一樣（同樣的 HTML、每個 src 只呼叫一次 readImageBase64、讀不到「載入失敗」）
 // - 電腦新同步打開：讀不到的圖庫圖片 → ensureLocal → 再讀一次
-// - 手機：uriFor 查本機檔 → convertFileSrc；沒有時下載、各種原因的提示文字、行動數據時「點一下下載」
+// - 手機：uriFor 查本機檔 → convertFileSrc；沒有時下載、各種原因的提示文字（缺的圖一律自動下載，不分 Wi-Fi 或行動數據）
 // 測試環境沒有瀏覽器，用 tests/fakeDom.ts 的假 DOM 讓 react-dom 真的掛上、更新。
 import { StrictMode, act } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import IpcImage from '../src/components/Shared/IpcImage.tsx';
 import {
-  downloadGalleryImage, setGalleryImageEnvForTests, setPhoneGallerySource,
+  setGalleryImageEnvForTests, setPhoneGallerySource,
 } from '../src/platform/galleryImages.ts';
 import type { PhoneGallerySource } from '../src/platform/galleryImages.ts';
 import type { GalleryEnsureResult, GallerySync, GallerySyncStatus } from '../src/platform/galleryTypes.ts';
 import {
   IMAGE_PLACEHOLDER_TEXT, imagePlaceholderText, imageProblemFromEnsure, imageProblemFromErrorCode,
 } from '../src/domain/imagePlaceholderText.ts';
-import { click, findElement, fire, installFakeDomGlobals, mountFake } from './fakeDom.ts';
+import { findElement, fire, installFakeDomGlobals, mountFake } from './fakeDom.ts';
 import type { Mounted } from './fakeDom.ts';
 
 // ── 今天（第 5 階段之前）的 HTML，一個字都不能變 ───────────────────────────────
@@ -45,11 +45,10 @@ const baseStatus = (): GallerySyncStatus => ({
 });
 
 /** 假的圖庫同步：ensureLocal 的結果由測試決定；pass() 模擬「做完一輪」 */
-function fakeSync(ensure: (name: string, mode: string) => Promise<GalleryEnsureResult> | GalleryEnsureResult) {
+function fakeSync(ensure: (name: string) => Promise<GalleryEnsureResult> | GalleryEnsureResult) {
   const listeners = new Set<() => void>();
   let status = baseStatus();
-  const ensureLocal = vi.fn(async (name: string, options?: { autoDownload?: 'always' | 'unmetered' }) =>
-    ensure(name, options?.autoDownload ?? 'always'));
+  const ensureLocal = vi.fn(async (name: string) => ensure(name));
   const sync: GallerySync & { pass(missingLocal?: number): void; poke(): void; ensureLocal: typeof ensureLocal } = {
     getStatus: () => status,
     subscribe(l) {
@@ -168,13 +167,6 @@ describe('電腦版、新同步沒打開（和原本完全一樣）', () => {
     expect(api.readImageBase64.mock.calls.map((c) => c[0])).toEqual([REF, 'C:\\pics\\a.png']);
   });
 
-  it('autoDownload 在新同步沒打開時沒有作用（HTML 不多任何屬性）', async () => {
-    offEnv();
-    win().electronAPI = { readImageBase64: vi.fn(async () => 'data:a') };
-    const m = mount(<IpcImage src={REF} className={CLS} autoDownload="unmetered" />);
-    await flush();
-    expect(m.html()).toBe(`<img class="${CLS}" alt="" src="data:a"/>`);
-  });
 });
 
 // ── 電腦：新同步打開 ───────────────────────────────────────────────────────────
@@ -192,7 +184,7 @@ describe('電腦版、新同步打開', () => {
     // 不閃「載入失敗」，直接顯示下載中
     expect(m.html()).toBe(LOADING_HTML(CLS));
     expect(sync.ensureLocal).toHaveBeenCalledTimes(1);
-    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png', { autoDownload: 'always' });
+    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png');
     present = true;
     await act(async () => d.resolve({ ok: true, name: 'cat.png' }));
     await flush();
@@ -313,7 +305,7 @@ describe('手機版', () => {
     const m = mount(<IpcImage src={REF} className={CLS} />);
     await flush();
     expect(m.html()).toBe(LOADING_HTML(CLS));
-    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png', { autoDownload: 'always' });
+    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png');
     files.add('cat.png');
     await act(async () => d.resolve({ ok: true, name: 'cat.png' }));
     await flush();
@@ -365,7 +357,7 @@ describe('手機版', () => {
   it('另一台還沒上傳、太大、解不開：D12 的字', async () => {
     for (const [reason, text] of [
       ['notInCloud', '雲端上還沒有這張圖片（等另一台同步）'],
-      ['tooLarge', '這張圖片太大，手機開不了'],
+      ['tooLarge', '這張圖片太大，這台開不了'],
       ['decryptFailed', '解不開（主密碼不同或檔案壞了）'],
       ['unsafe', '載入失敗'],
       ['error', '載入失敗'],
@@ -402,26 +394,21 @@ describe('手機版', () => {
     expect(html.replace(/<[^>]*>/g, '')).toBe('');
   });
 
-  it("tinyPlaceholder 'narrow'（卡池預覽）：窄畫面顯示圖示、寬畫面照舊整句；「點一下下載」照樣按得下去", async () => {
-    const files = new Set<string>();
-    const sync = fakeSync((name, mode) => {
-      if (mode === 'unmetered') return fail('metered');
-      files.add(name);
-      return { ok: true, name };
-    });
-    phone(files, sync);
-    const m = mount(<><IpcImage src={'C:\\a.png'} className="x" tinyPlaceholder="narrow" /><IpcImage src={REF} className="grid" autoDownload="unmetered" tinyPlaceholder="narrow" /></>);
+  it("tinyPlaceholder 'narrow'（卡池預覽）：窄畫面顯示圖示、寬畫面照舊整句", async () => {
+    const sync = fakeSync((name) => (name === 'cat.png' ? fail('offline') : { ok: true, name }));
+    phone(new Set(), sync);
+    const m = mount(<><IpcImage src={'C:\\a.png'} className="x" tinyPlaceholder="narrow" /><IpcImage src={REF} className="grid" tinyPlaceholder="narrow" /></>);
     await flush();
     const html = m.html();
     expect(html).toContain('<div role="img" title="這張圖片只在電腦上" aria-label="這張圖片只在電腦上"');
     expect(html).toMatch(/lucide-monitor w-5 h-5 shrink-0 md:hidden/);
     expect(html).toContain('<span class="max-md:hidden">這張圖片只在電腦上</span>');
-    expect(html).toContain('<button type="button" title="點一下下載" aria-label="點一下下載"');
-    expect(html).toMatch(/lucide-download w-5 h-5 shrink-0 md:hidden/);
-    expect(html).toContain('<span class="max-md:hidden">點一下下載</span>');
-    click(findElement(m.container, (el) => el.localName === 'button')!);
-    await flush();
-    expect(sync.ensureLocal).toHaveBeenLastCalledWith('cat.png', { autoDownload: 'always' });
+    expect(html).toContain('<div role="img" title="連上網路後會自動下載" aria-label="連上網路後會自動下載"');
+    expect(html).toMatch(/lucide-wifi-off w-5 h-5 shrink-0 md:hidden/);
+    expect(html).toContain('<span class="max-md:hidden">連上網路後會自動下載</span>');
+    // 不再有「點一下下載」這條路
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('點一下下載');
   });
 
   it('沒有 tinyPlaceholder：和原本一樣是整句話；「載入失敗」在小格子也照舊', async () => {
@@ -434,55 +421,34 @@ describe('手機版', () => {
     );
   });
 
-  it("autoDownload 'unmetered'：用行動數據時「點一下下載」，點了才下載", async () => {
+  it('卡池預覽的整片小圖（tinyPlaceholder narrow）：本機缺的圖自動下載，不管用 Wi-Fi 還是行動數據，不需要點', async () => {
     const files = new Set<string>();
-    const sync = fakeSync((name, mode) => {
-      if (mode === 'unmetered') return fail('metered');
+    const sync = fakeSync((name) => {
       files.add(name);
       return { ok: true, name };
     });
     phone(files, sync);
-    const m = mount(<IpcImage src={REF} className={CLS} autoDownload="unmetered" />);
+    const m = mount(<IpcImage src={REF} className="grid" tinyPlaceholder="narrow" />);
     await flush();
-    expect(m.html()).toContain('點一下下載');
-    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png', { autoDownload: 'unmetered' });
-    const button = findElement(m.container, (el) => el.localName === 'button');
-    expect(button).not.toBeNull();
-    click(button!);
-    await flush();
-    expect(sync.ensureLocal).toHaveBeenLastCalledWith('cat.png', { autoDownload: 'always' });
-    expect(m.html()).toBe(`<img class="${CLS}" alt="" src="${urlOf('cat.png')}?v=1"/>`);
+    expect(sync.ensureLocal).toHaveBeenCalledTimes(1);
+    expect(sync.ensureLocal).toHaveBeenCalledWith('cat.png');
+    expect(m.html()).toBe(`<img class="grid" alt="" src="${urlOf('cat.png')}?v=1"/>`);
   });
 
-  it("同一張圖一個地方 'unmetered'、另一個地方 'always'（例如放大圖）：一律下載", async () => {
+  it('同一張圖同時有兩個地方在顯示（例如卡池格子和放大圖）：只下載一次，兩處都跟著更新', async () => {
     const files = new Set<string>();
-    const sync = fakeSync((name, mode) => {
-      if (mode === 'unmetered') return fail('metered');
+    const d = deferred<GalleryEnsureResult>();
+    const sync = fakeSync((name) => {
       files.add(name);
-      return { ok: true, name };
+      return d.promise;
     });
     phone(files, sync);
-    const m = mount(<IpcImage src={REF} className="grid" autoDownload="unmetered" />);
+    const m = mount(<><IpcImage src={REF} className="grid" /><IpcImage src={REF} className="big" /></>);
     await flush();
-    expect(m.html()).toContain('點一下下載');
-    m.render(<><IpcImage src={REF} className="grid" autoDownload="unmetered" /><IpcImage src={REF} className="big" /></>);
+    await act(async () => d.resolve({ ok: true, name: 'cat.png' }));
     await flush();
+    expect(sync.ensureLocal).toHaveBeenCalledTimes(1);
     expect(m.html()).toBe(`<img class="grid" alt="" src="${urlOf('cat.png')}?v=1"/><img class="big" alt="" src="${urlOf('cat.png')}?v=1"/>`);
-  });
-
-  it('downloadGalleryImage（給卡池的「下載這個卡池」用）：畫面上的格子跟著更新', async () => {
-    const files = new Set<string>();
-    const sync = fakeSync((name, mode) => {
-      if (mode === 'unmetered') return fail('metered');
-      files.add(name);
-      return { ok: true, name };
-    });
-    phone(files, sync);
-    const m = mount(<IpcImage src={REF} className={CLS} autoDownload="unmetered" />);
-    await flush();
-    await act(async () => downloadGalleryImage('cat.png'));
-    await flush();
-    expect(m.html()).toContain(`src="${urlOf('cat.png')}?v=1"`);
   });
 
   it('還沒接上本機圖庫（WP9 之前）→「載入失敗」；接上後自動重查', async () => {
@@ -532,20 +498,18 @@ describe('瀏覽器模式（開發用）', () => {
 });
 
 describe('提示文字（imagePlaceholderText）', () => {
-  it('D12 的五句和「點一下下載」一字不差', () => {
+  it('D12 的五句和「載入失敗」一字不差', () => {
     expect(IMAGE_PLACEHOLDER_TEXT).toEqual({
       desktopOnly: '這張圖片只在電腦上',
       offline: '連上網路後會自動下載',
       notInCloud: '雲端上還沒有這張圖片（等另一台同步）',
-      tooLarge: '這張圖片太大，手機開不了',
+      tooLarge: '這張圖片太大，這台開不了',
       decryptFailed: '解不開（主密碼不同或檔案壞了）',
-      tapToDownload: '點一下下載',
       failed: '載入失敗',
     });
   });
 
   it('ensureLocal 的原因、錯誤代號 → 字', () => {
-    expect(imageProblemFromEnsure('metered')).toBe('tapToDownload');
     expect(imageProblemFromEnsure('disabled')).toBe('failed');
     expect(imageProblemFromErrorCode('NETWORK')).toBe('offline');
     expect(imageProblemFromErrorCode('TIMEOUT')).toBe('offline');
@@ -555,7 +519,7 @@ describe('提示文字（imagePlaceholderText）', () => {
     expect(imageProblemFromErrorCode('AUTH_FAILED')).toBe('failed');
   });
 
-  it('電腦上沒有「只在電腦上」「手機開不了」的說法', () => {
+  it('電腦上沒有「只在電腦上」「這台開不了」的說法', () => {
     expect(imagePlaceholderText('tooLarge', 'desktop')).toBe('載入失敗');
     expect(imagePlaceholderText('desktopOnly', 'desktop')).toBe('載入失敗');
     expect(imagePlaceholderText('offline', 'desktop')).toBe('連上網路後會自動下載');

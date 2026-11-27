@@ -16,7 +16,7 @@ import { computeLotteryStats } from '../../domain/lotteryStats.ts';
 import { clampPage, formatPageRange, getTotalPages } from '../../domain/pagination.ts';
 import { toNonNegativeInt, toNonNegativeNumber } from '../../domain/inputs.ts';
 import AchievementConditionInput from './AchievementConditionInput.tsx';
-import { PhoneGalleryImportCard, PoolDownloadButton } from './PhoneGalleryImport.tsx';
+import { PhoneGalleryImportCard } from './PhoneGalleryImport.tsx';
 import { detectPlatform } from '../../platform/detect.ts';
 import { lastPathSegment } from '../../shared/galleryNames.ts';
 import { focusCardTextField } from '../../utils/cardFocus.ts';
@@ -115,7 +115,7 @@ const RewardsView = ({
   // 新同步打開（沙盒限定）時券可能是負數（兩台同時用了券等）：顯示「欠 N 張」，不顯示可以改的數字。平常是 null
   const owedTickets = newSync ? owedTicketsText(data.lotteryTickets) : null;
   const { performLottery } = useLottery();
-  // Android App：「從資料夾加入圖片」換成「從相簿加入圖片」，展開的卡池用行動數據時可以一次下載（第 5 階段計畫 D8、D13）
+  // Android App：「從資料夾加入圖片」換成「從相簿加入圖片」，展開的卡池缺的圖自動下載（第 5 階段計畫 D8、D13）
   const onPhone = detectPlatform() === 'capacitor';
   
   const [expandedImagePools, setExpandedImagePools] = useState<Record<string, boolean>>({});
@@ -525,13 +525,11 @@ const RewardsView = ({
                                   <span className="text-xs font-black text-gray-400 uppercase">預覽</span>
                                   <button onClick={() => setBlurImages(!blurImages)} className="text-xs font-bold text-sky-500">{blurImages ? '顯示' : '隱藏'}</button>
                                 </div>
-                                {onPhone && <PoolDownloadButton content={prize.content} />}
                                 <div className="grid grid-cols-5 gap-2 max-h-60 overflow-y-auto pr-2 custom-scrollbar">
                                   {prize.content.map((imgPath, imgIdx) => (
                                     <div key={imgIdx} className="aspect-square rounded-xl overflow-hidden bg-white border border-gray-200 relative group/img">
                                       <IpcImage
                                         src={imgPath}
-                                        autoDownload="unmetered"
                                         tinyPlaceholder="narrow"
                                         className={`w-full h-full object-cover transition-all duration-500 ${blurImages ? 'blur-md scale-110' : 'blur-0 scale-100'}`}
                                       />

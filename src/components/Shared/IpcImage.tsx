@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { ImgHTMLAttributes, MouseEvent, SyntheticEvent } from 'react';
-import { CloudOff, Download, ImageOff, Lock, Monitor, WifiOff } from 'lucide-react';
+import type { ImgHTMLAttributes, SyntheticEvent } from 'react';
+import { CloudOff, ImageOff, Lock, Monitor, WifiOff } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ElectronAPI } from '../../types/electronApi.ts';
 import { galleryNameOf, isSafeGalleryName } from '../../shared/galleryNames.ts';
 import {
   ensureGalleryImage, galleryImageEnv, useGalleryImage, watchGalleryPasses,
 } from '../../platform/galleryImages.ts';
-import type { AutoDownload } from '../../platform/galleryImages.ts';
 import type { GallerySync } from '../../platform/galleryTypes.ts';
 import {
   IMAGE_PLACEHOLDER_TEXT, imagePlaceholderText, imageProblemFromEnsure, isRetryableImageProblem,
@@ -17,12 +16,6 @@ import type { ImageProblem } from '../../domain/imagePlaceholderText.ts';
 type IpcImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & {
   /** 圖片路徑（圖庫圖片是相對於資料資料夾的 'gallery\檔名'）；沒有時顯示「載入失敗」 */
   src?: string | null;
-  /**
-   * 本機沒有這張圖庫圖片時（新同步打開、手機）要不要自動下載：
-   * 'always'（預設）一律下載；'unmetered' 只在 Wi-Fi 等不計流量的網路才自動下載，用行動數據時顯示「點一下下載」
-   * （卡池預覽的整片小圖用這個）。電腦新同步沒打開時沒有作用。
-   */
-  autoDownload?: AutoDownload;
   /**
    * 放在很小的格子裡（例如 48 px 的縮圖）：圖片顯示不出來的原因改成一個圖示，整句話放在 title 和 aria-label
    * （手機字體放大時，「這張圖片只在電腦上」在小格子裡會擠成一行兩個字）。
@@ -60,7 +53,6 @@ const PLACEHOLDER_ICONS: Partial<Record<string, LucideIcon>> = {
   [IMAGE_PLACEHOLDER_TEXT.notInCloud]: CloudOff,
   [IMAGE_PLACEHOLDER_TEXT.tooLarge]: ImageOff,
   [IMAGE_PLACEHOLDER_TEXT.decryptFailed]: Lock,
-  [IMAGE_PLACEHOLDER_TEXT.tapToDownload]: Download,
 };
 
 /** 原因的內容：一般是整句話；小格子是圖示（'narrow' 時畫面寬就照舊顯示整句） */
@@ -77,26 +69,10 @@ const ProblemContent = ({ text, tiny }: { text: string; tiny?: 'always' | 'narro
 };
 
 /** 圖片顯示不出來的原因（新同步打開、手機才會用到；字比較長，置中、可以換行） */
-const ProblemBox = ({ className, text, onDownload, tiny }: { className?: string; text: string; onDownload?: () => void; tiny?: 'always' | 'narrow' }) => {
-  if (text === IMAGE_PLACEHOLDER_TEXT.failed && !onDownload) return <FailedBox className={className} />;
+const ProblemBox = ({ className, text, tiny }: { className?: string; text: string; tiny?: 'always' | 'narrow' }) => {
+  if (text === IMAGE_PLACEHOLDER_TEXT.failed) return <FailedBox className={className} />;
   // 小格子只看得到圖示：整句話給長按、滑鼠移上去（title）和讀螢幕軟體（aria-label）
   const label = tiny ? { title: text, 'aria-label': text } : {};
-  if (onDownload) {
-    return (
-      <button
-        type="button"
-        {...label}
-        className={`bg-slate-100 flex items-center justify-center text-center p-1 leading-tight text-sky-600 text-[10px] font-bold ${className}`}
-        onClick={(e: MouseEvent) => {
-          // 卡片本身點了會放大圖片，這裡只下載
-          e.stopPropagation();
-          onDownload();
-        }}
-      >
-        <ProblemContent text={text} tiny={tiny} />
-      </button>
-    );
-  }
   return (
     <div
       {...(tiny ? { role: 'img', ...label } : {})}
@@ -110,13 +86,12 @@ const ProblemBox = ({ className, text, onDownload, tiny }: { className?: string;
 /** 新同步打開時，讀不到的圖庫圖片請圖庫同步下載的進度（哪一個 src、第幾次試） */
 interface Recovery {
   src: string;
-  /** 第幾次試（重試、點一下下載時加一） */
+  /** 第幾次試（重試時加一） */
   attempt: number;
   /** pending 等著開始；downloading 下載中；failed 下載不了；done 下載好、已經再讀過一次 */
   phase: 'pending' | 'downloading' | 'failed' | 'done';
   /** 下載不了的原因（pending 的背景重試時保留上一次的，畫面照舊顯示） */
   problem: ImageProblem | null;
-  mode: AutoDownload;
   /** 背景重試：不顯示載入中，維持原本的字 */
   quiet: boolean;
 }
@@ -127,7 +102,7 @@ interface Recovery {
  * 新同步打開時，讀不到的圖庫圖片先請圖庫同步下載（ensureLocal），下載好再讀一次；
  * 下載不了時顯示原因，圖庫同步每做完一輪再試一次。
  */
-const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always', tinyPlaceholder, ...props }: IpcImageProps & { api: ElectronAPI }) => {
+const ElectronImage = ({ src, api, className, alt = "", tinyPlaceholder, ...props }: IpcImageProps & { api: ElectronAPI }) => {
   // 只記住「哪一個 src 載入的結果」；其他狀態都在畫面重繪時直接算出來，
   // 不在 effect 裡同步改狀態（React 規則不建議這樣做，會多重畫一次）
   const [loaded, setLoaded] = useState<LoadedImage>({ src: null, imageSrc: null, error: false });
@@ -175,7 +150,6 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
   const current = recovery?.src === src ? recovery : null;
   const shouldStart = failedNow && recoverable && (!current || current.phase === 'pending');
   const attempt = current?.attempt ?? 0;
-  const mode: AutoDownload = current?.phase === 'pending' ? current.mode : autoDownload;
   const quiet = current?.phase === 'pending' ? current.quiet : false;
 
   useEffect(() => {
@@ -188,11 +162,11 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
       const env = galleryImageEnv();
       const sync: GallerySync | null = env.currentSync() ?? (await env.getSync());
       if (!sync || !stillHere()) return;
-      if (!quiet) setRecovery({ src, attempt, phase: 'downloading', problem: null, mode, quiet });
-      const result = await ensureGalleryImage(sync, name, mode);
+      if (!quiet) setRecovery({ src, attempt, phase: 'downloading', problem: null, quiet });
+      const result = await ensureGalleryImage(sync, name);
       if (!stillHere()) return;
       if (!result.ok) {
-        setRecovery({ src, attempt, phase: 'failed', problem: imageProblemFromEnsure(result.reason), mode, quiet: false });
+        setRecovery({ src, attempt, phase: 'failed', problem: imageProblemFromEnsure(result.reason), quiet: false });
         return;
       }
       let base64: string | null = null;
@@ -203,9 +177,9 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
       }
       if (!stillHere()) return;
       setLoaded({ src, imageSrc: base64 || null, error: !base64 });
-      setRecovery({ src, attempt, phase: 'done', problem: null, mode, quiet: false });
+      setRecovery({ src, attempt, phase: 'done', problem: null, quiet: false });
     })();
-  }, [shouldStart, src, name, api, attempt, mode, quiet]);
+  }, [shouldStart, src, name, api, attempt, quiet]);
 
   // 下載不了、過一陣子可能自己好的（沒網路、雲端還沒有）：圖庫同步每做完一輪再試（不閃載入中）
   const waiting = current?.phase === 'failed' && current.problem !== null && isRetryableImageProblem(current.problem);
@@ -215,10 +189,10 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
     if (!sync) return;
     return watchGalleryPasses(sync, () => {
       setRecovery((r) => (r && r.src === src && r.phase === 'failed'
-        ? { ...r, attempt: r.attempt + 1, phase: 'pending', mode: autoDownload, quiet: true }
+        ? { ...r, attempt: r.attempt + 1, phase: 'pending', quiet: true }
         : r));
     });
-  }, [waiting, src, autoDownload]);
+  }, [waiting, src]);
 
   let imageSrc: string | null = null;
   let loading = false;
@@ -240,11 +214,7 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
     } else if (current.phase === 'downloading' || (current.phase === 'pending' && !(current.quiet && current.problem))) {
       loading = true;
     } else if ((current.phase === 'failed' || current.phase === 'pending') && current.problem) {
-      const problem = current.problem;
-      const tap = problem === 'tapToDownload' && current.phase === 'failed'
-        ? () => setRecovery({ src, attempt: current.attempt + 1, phase: 'pending', problem: null, mode: 'always', quiet: false })
-        : undefined;
-      return <ProblemBox className={className} text={imagePlaceholderText(problem, 'desktop')} onDownload={tap} tiny={tinyPlaceholder} />;
+      return <ProblemBox className={className} text={imagePlaceholderText(current.problem, 'desktop')} tiny={tinyPlaceholder} />;
     }
   }
 
@@ -270,13 +240,13 @@ const ElectronImage = ({ src, api, className, alt = "", autoDownload = 'always',
  * 手機版：圖庫圖片直接讀 App 資料夾裡的檔（src/platform/galleryImages.ts），本機沒有時請圖庫同步下載。
  * 顯示不出來時寫原因（「這張圖片只在電腦上」「連上網路後會自動下載」等，D12）。
  */
-const PhoneImage = ({ src, className, alt = "", autoDownload = 'always', tinyPlaceholder, onError, ...props }: IpcImageProps) => {
-  const view = useGalleryImage(src, { autoDownload });
+const PhoneImage = ({ src, className, alt = "", tinyPlaceholder, onError, ...props }: IpcImageProps) => {
+  const view = useGalleryImage(src);
   // <img> 讀檔失敗（檔案壞了）的網址
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
 
   if (view.kind === 'loading') return <LoadingBox className={className} />;
-  if (view.kind === 'problem') return <ProblemBox className={className} text={view.text} onDownload={view.download} tiny={tinyPlaceholder} />;
+  if (view.kind === 'problem') return <ProblemBox className={className} text={view.text} tiny={tinyPlaceholder} />;
   if (view.url === brokenUrl) return <FailedBox className={className} />;
   return (
     <img
@@ -293,8 +263,7 @@ const PhoneImage = ({ src, className, alt = "", autoDownload = 'always', tinyPla
 };
 
 /** 瀏覽器模式（開發用）：改向開發伺服器要圖片 */
-const BrowserImage = ({ src, className, alt = "", autoDownload, tinyPlaceholder, ...props }: IpcImageProps) => {
-  void autoDownload; // 瀏覽器模式沒有圖庫同步
+const BrowserImage = ({ src, className, alt = "", tinyPlaceholder, ...props }: IpcImageProps) => {
   void tinyPlaceholder; // 瀏覽器模式只會有「載入失敗」
   if (!src) return <FailedBox className={className} />;
   return (

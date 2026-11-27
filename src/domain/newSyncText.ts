@@ -74,7 +74,7 @@ export function describeSyncMode(
 
 /** 手機還沒加入雲端上的資料時（狀態那一行下面的說明）：同步成功時會發生什麼事 */
 export const PHONE_UNCONVERTED_HINT =
-  '第一次同步成功時，這支手機會加入雲端上的資料：手機上目前的資料會換成雲端上的（換之前會先在手機上另外備份一份）。';
+  '第一次同步成功時，這台會加入雲端上的資料：這台目前的資料會換成雲端上的（換之前會先另外備份一份）。';
 
 /**
  * 雲端還沒有資料、這台只能加入（手機，引擎的 allowConvert: false）時的說明：手機測試版的說法。
@@ -87,8 +87,8 @@ export const CLOUD_EMPTY_TEXT =
 
 /** 同上，手機正式版的說法：電腦版要先在「雲端」卡片打開「自動同步」（階段 6 的電腦版才有這個開關） */
 export const PHONE_USER_CLOUD_EMPTY_TEXT =
-  '雲端上還沒有 LifeSync 的同步資料，這次先不同步（手機上的資料不會傳上去）。手機不會自己開一份新的資料，只會加入電腦版已經放上雲端的那一份。\n' +
-  '請先在電腦版設定頁的「雲端」卡片打開「自動同步」，等它同步完成，再回到手機按「立即同步」。如果電腦版已經在同步了，請確認手機填的雲端網址和帳號跟電腦版一樣。';
+  '雲端上還沒有 LifeSync 的同步資料，這次先不同步（這台的資料不會傳上去）。這裡不能自己開一份新的資料，只能加入電腦版已經放上雲端的那一份。\n' +
+  '請先在電腦版設定頁的「雲端」卡片打開「自動同步」，等它同步完成，再回來按「立即同步」。如果電腦版已經在同步了，請確認這裡填的雲端網址和帳號跟電腦版一樣。';
 
 /** 擋下同步的原因 */
 export function describeBlockReason(reason: BlockReason, conversionCode?: string, device: SyncTextDevice = 'sandbox'): string {
@@ -106,7 +106,7 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
         return '雲端上的資料用這個測試版內建的主密碼解不開，可能是電腦上的測試用雲端設定換過了。請在電腦上用 npm run android:apk 重新建置，再重新安裝這個 App。';
       }
       if (device === 'phoneUser') {
-        return '雲端上的資料用這支手機存的主密碼解不開。請在下面的「雲端設定」重新輸入主密碼（要和電腦版用的一樣），再按「儲存並同步」。';
+        return '雲端上的資料用這台存的主密碼解不開。請在下面的「雲端設定」重新輸入主密碼（要和你其他裝置用的一樣），再按「儲存並同步」。';
       }
       if (device === 'desktopUser') return DESKTOP_USER_WRONG_PASSWORD_TEXT;
       return '雲端上的資料用這台的主密碼解不開。請確認這台的主密碼和另一台一樣。';
@@ -121,7 +121,7 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
     case 'busy':
       return '你一直在修改資料，同步先等一下，稍後會再試。';
     case 'commitFailed':
-      return `同步後的資料沒能存進這${isPhone(device) ? '支手機' : '台電腦'}，所以這次沒有上傳。請看畫面上方的存檔錯誤。`;
+      return `同步後的資料沒能存進這台，所以這次沒有上傳。請看畫面上方的存檔錯誤。`;
     case 'cloudBusy':
       return '另一台裝置正在上傳它的第一份資料，等一下再試。';
     case 'cloudEmpty':
@@ -153,10 +153,10 @@ export function joinedText(backupPath: string | null | undefined): string {
  * （要等階段 5 的匯出），所以不提路徑、也不叫用戶去匯入檔案（plan 風險 6）
  */
 export const PHONE_JOINED_TEXT =
-  '已經加入雲端上的資料，這支手機現在和另一台用同一份資料。\n' +
-  '這支手機原本的資料先在手機上另外備份了一份（存在 App 裡面；目前還不能在手機上打開它，之後的版本會加上匯出的方法）。';
+  '已經加入雲端上的資料，這台現在和另一台用同一份資料。\n' +
+  '這台原本的資料先另外備份了一份（存在 App 裡面；目前還不能在 App 裡打開它，之後的版本會加上匯出的方法）。';
 
-const PHONE_OFFLINE_TEXT = '連不上雲端，等連得上時會再同步。這支手機的修改都有存在手機裡。';
+const PHONE_OFFLINE_TEXT = '連不上雲端，等連得上時會再同步。這台的修改都有存起來。';
 
 /** 手機測試版連不上時補一句：模擬雲端在電腦上，電腦沒開著它就連不上（手機版計畫） */
 export const PHONE_TEST_CLOUD_NOTE = '\n測試版只會連到電腦上的模擬雲端，電腦沒開著模擬雲端時連不上是正常的。';
@@ -192,7 +192,7 @@ export function describeSyncOutcome(
     case 'offline':
       if (device === 'phoneTest') return { tone: 'warning', text: `${PHONE_OFFLINE_TEXT}${PHONE_TEST_CLOUD_NOTE}` };
       if (device === 'phoneUser') return { tone: 'warning', text: PHONE_OFFLINE_TEXT };
-      return { tone: 'warning', text: '連不上雲端，等連得上時會再同步。這台的修改都有存在電腦裡。' };
+      return { tone: 'warning', text: '連不上雲端，等連得上時會再同步。這台的修改都有存起來。' };
     default: {
       // 第 6 階段：第一次同步前的檢查雲端沒通過（S6）
       if (device === 'desktopUser' && outcome.step === 'probe') return { tone: 'error', text: probeFailureText(outcome.code, outcome.message) };
@@ -213,7 +213,7 @@ export function describeSyncOutcome(
 const megabytes = (bytes: number) => String(Math.round((bytes / (1024 * 1024)) * 10) / 10);
 
 /** 一則同步提醒的白話說明 */
-export function describeNotice(notice: SyncNotice, device: SyncTextDevice = 'sandbox'): string {
+export function describeNotice(notice: SyncNotice): string {
   switch (notice.kind) {
     case 'keptAfterRemoteDelete':
       return `另一台裝置刪掉了${notice.title ? `「${notice.title}」` : '一筆資料'}，但這台在那之後還改過它，所以先保留下來。不需要的話可以再刪一次。`;
@@ -223,9 +223,7 @@ export function describeNotice(notice: SyncNotice, device: SyncTextDevice = 'san
       return `有一個維度的目標太多了（共 ${notice.count} 個），請刪掉一些。`;
     case 'clockSkew': {
       const minutes = Math.round(Math.abs(notice.offsetMs) / 60000);
-      return isPhone(device)
-        ? `這支手機的時間和雲端差了大約 ${minutes} 分鐘，請檢查手機的時間設定。同步還是會照常進行。`
-        : `這台電腦的時間和雲端差了大約 ${minutes} 分鐘，請檢查電腦的時間設定。同步還是會照常進行。`;
+      return `這台的時間和雲端差了大約 ${minutes} 分鐘，請檢查這台的時間設定。同步還是會照常進行。`;
     }
     case 'absurdClockFile':
       return '雲端上有一台裝置的檔案時間不合理（在很遠的未來），這次先不採用它。請檢查那台裝置的時間設定。';
@@ -249,8 +247,8 @@ export function describeNotice(notice: SyncNotice, device: SyncTextDevice = 'san
 }
 
 /** 同一種提醒只留一則（例如好幾個檔案都是另一組資料） */
-export function noticeLines(notices: readonly SyncNotice[], device: SyncTextDevice = 'sandbox'): string[] {
-  return [...new Set(notices.map((n) => describeNotice(n, device)))];
+export function noticeLines(notices: readonly SyncNotice[]): string[] {
+  return [...new Set(notices.map((n) => describeNotice(n)))];
 }
 
 // ── 重複完成（撤銷其中一筆）──────────────────────────────────────────────────
@@ -408,7 +406,7 @@ export function confirmRestorePointMessage(point: RestorePoint): string {
  * 手機上那份快照存在 App 裡面、用戶找不到，不寫路徑
  */
 export function restoredText(snapshotPath: string | null, device: SyncTextDevice = 'sandbox'): string {
-  const snapshotNote = !snapshotPath ? '' : isPhone(device) ? '\n讀回前的資料也在手機上另外備份了一份。' : `\n讀回前的資料也另外備份到：\n${snapshotPath}`;
+  const snapshotNote = !snapshotPath ? '' : isPhone(device) ? '\n讀回前的資料也另外備份了一份。' : `\n讀回前的資料也另外備份到：\n${snapshotPath}`;
   return (
     '已經讀回。另一台裝置下次同步時也會回到這份資料。\n' +
     `萬一讀錯了：在下面清單的「${RESTORE_GROUP_TEXT.auto.heading}」讀回最新的那一個，就會回到讀回前的樣子。` +
@@ -441,7 +439,7 @@ export const CONFIRM_USE_CLOUD_SET =
 /** 手機版的「用雲端的」確認（手機只能選這個；備份存在 App 裡面） */
 export const PHONE_CONFIRM_USE_CLOUD_SET =
   '確定要改用雲端上的那組資料嗎？\n\n' +
-  '這支手機目前的資料會先在手機上備份一份，然後整個換成雲端那組。\n' +
+  '這台目前的資料會先備份一份，然後整個換成雲端那組。\n' +
   '這台原本那組在雲端上的檔案會移到舊版區保留，不會直接刪掉。';
 
 /** 選了「用這台的」之後 */
@@ -468,10 +466,10 @@ export const DESKTOP_USER_OLD_BACKUP_WHOLE_RESTORE_CONFIRM = OLD_BACKUP_WHOLE_RE
  * 手機不會自己開始一份新的同步資料，雲端是空的時要等電腦版先放一份上去
  */
 export const PHONE_OLD_BACKUP_WHOLE_RESTORE_CONFIRM =
-  '找到的備份是這支手機加入雲端同步之前存的，要怎麼用它？\n\n' +
-  '按「確定」：所有裝置（包括電腦）都回到這份備份的內容。在那之後各裝置做的修改都會被復原。\n\n' +
-  '按「取消」：其他裝置不受影響，這支手機改用雲端上目前的資料。這份備份的內容會先在手機上另外存一份。\n\n' +
-  '雲端上還沒有資料時，要等電腦版開始同步之後，這支手機才會照你的選擇處理。';
+  '找到的備份是這台加入雲端同步之前存的，要怎麼用它？\n\n' +
+  '按「確定」：所有裝置都回到這份備份的內容。在那之後各裝置做的修改都會被復原。\n\n' +
+  '按「取消」：其他裝置不受影響，這台改用雲端上目前的資料。這份備份的內容會先另外存一份。\n\n' +
+  '雲端上還沒有資料時，要等電腦版開始同步之後，這台才會照你的選擇處理。';
 
 /** 「載入最近備份」找到沒有同步資訊的備份時的確認（手機、電腦說法不同） */
 export const oldBackupWholeRestoreConfirm = (device: SyncTextDevice = 'sandbox'): string =>
@@ -503,7 +501,7 @@ export const PHONE_TEST_CONFIG_MISSING_TEXT =
 export const PHONE_USER_CONFIG_MISSING_TEXT = '還沒設定雲端。請在下面填好雲端網址、帳號、應用程式密碼和主密碼。';
 
 /** 正式版存的雲端設定讀不出來（CLOUD_CONFIG_UNREADABLE） */
-export const PHONE_USER_CONFIG_UNREADABLE_TEXT = '這台存的雲端設定讀不出來了（可能是手機的安全金鑰換掉了）。請重新輸入一次雲端設定。';
+export const PHONE_USER_CONFIG_UNREADABLE_TEXT = '這台存的雲端設定讀不出來了（可能是這台的安全金鑰換掉了）。請重新輸入一次雲端設定。';
 
 // ── 手機的「雲端同步」區塊（設定頁；NewSyncPanel 的 variant 'phone'、PhoneCloudSettings.tsx）──────────
 
@@ -517,7 +515,7 @@ export const PHONE_AUTO_SYNC_HINT = '打開 App、切回 App、改完資料過 3
 
 /** 雲端上有另一組資料：手機只能改用雲端那組（沒有「用這台的」，plan D11） */
 export const PHONE_CONFLICT_TEXT =
-  '雲端上有另一組資料，和這支手機的不是同一組。手機只能改用雲端上的那組：按「用雲端的」之後，這支手機目前的資料會先在手機上備份一份，再整個換成雲端那組。';
+  '雲端上有另一組資料，和這台的不是同一組。這裡只能改用雲端上的那組：按「用雲端的」之後，這台目前的資料會先備份一份，再整個換成雲端那組。';
 
 /** 還沒加入雲端上的資料時按「建立存檔點」 */
 export const PHONE_SAVEPOINT_UNAVAILABLE_TEXT = '現在還不能建立存檔點：要先和雲端同步成功一次（先按「立即同步」）。';
@@ -544,11 +542,11 @@ export const PHONE_TEST_CLOUD_SECRETS = '已內建（測試用，不顯示）';
 
 /** 正式版：密碼存在哪裡、主密碼為什麼重要（一句話） */
 export const PHONE_SECRETS_NOTE =
-  '網址、帳號和兩組密碼只加密存在這支手機的安全儲存區，不會放進備份；主密碼是用來把資料加密後才放上雲端的，忘記的話雲端上的資料就再也打不開，請另外記好。';
+  '網址、帳號和兩組密碼只加密存在這台的安全儲存區，不會放進備份；主密碼是用來把資料加密後才放上雲端的，忘記的話雲端上的資料就再也打不開，請另外記好。';
 
-export const PHONE_URL_HINT = '和電腦版填的一樣，例如 Koofr 是 https://app.koofr.net/dav/Koofr。';
+export const PHONE_URL_HINT = '和你其他裝置填的一樣，例如 Koofr 是 https://app.koofr.net/dav/Koofr。';
 export const PHONE_PASSWORD_HINT = '到雲端服務網站的設定裡，建立一組給 LifeSync 用的「應用程式密碼」（不是你的登入密碼）。';
-export const PHONE_MASTER_HINT = '要和電腦版用的主密碼一樣。';
+export const PHONE_MASTER_HINT = '要和你其他裝置用的主密碼一樣。';
 /** 已經存了密碼時，密碼欄的提示文字（不會把存的密碼顯示出來） */
 export const PHONE_SAVED_SECRET_PLACEHOLDER = '已經存好了，不改的話留空';
 
@@ -558,7 +556,7 @@ export function phoneConnectionOkText(folderExists: boolean, device: SyncTextDev
   if (device === 'phoneTest') {
     return '連線成功，但模擬雲端上還沒有 LifeSync 的資料。要先在電腦上測試用的電腦版按一次「立即同步」，手機才能加入。';
   }
-  return '連線成功，但雲端上還沒有 LifeSync 的資料夾。要等電腦版打開「自動同步」、放一份資料上去，手機才能加入；如果電腦版已經在同步了，請確認網址和使用者名稱跟電腦版一樣。';
+  return '連線成功，但雲端上還沒有 LifeSync 的資料夾。要等電腦版打開「自動同步」、放一份資料上去，這裡才能加入；如果電腦版已經在同步了，請確認網址和使用者名稱跟電腦版一樣。';
 }
 
 /** 雲端連線、存設定失敗的白話說明（代號來自 phoneSync.ts 的 phoneCloud：WebDav 外掛、雲端設定外掛） */
@@ -569,15 +567,15 @@ const PHONE_CLOUD_ERROR_REASONS: Record<string, string> = {
   TIMEOUT: '伺服器太久沒有回應，請檢查網路，或等一下再試。',
   TLS_ERROR: '伺服器的安全憑證有問題，連線被擋下來了。請確認網址有沒有打錯。',
   HOST_NOT_ALLOWED: '這個版本是測試用的，只准連到電腦上的測試伺服器，不能連這個網址。',
-  CLEARTEXT_NOT_ALLOWED: '這個網址是 http:// 開頭、連線沒有加密，手機不准用。請改用 https:// 開頭的網址。',
+  CLEARTEXT_NOT_ALLOWED: '這個網址是 http:// 開頭、連線沒有加密，不能用。請改用 https:// 開頭的網址。',
   REDIRECT: '伺服器要求轉到別的網址，請確認網址有沒有打完整（例如 Koofr 是 https://app.koofr.net/dav/Koofr）。',
   HTTP_ERROR: '雲端伺服器回了錯誤，請確認這是 WebDAV 的網址，或等一下再試。',
   SERVER_ERROR: '雲端伺服器回了錯誤，請確認這是 WebDAV 的網址，或等一下再試。',
   BAD_RESPONSE: '雲端伺服器的回應看不懂，請確認這是 WebDAV 的網址。',
   RATE_LIMITED: '雲端暫時拒絕太頻繁的連線，請等幾分鐘再試。',
   INVALID_ARGUMENT: '填的內容格式不對：網址要是 https:// 或 http:// 開頭、前後不能有空白，也不能把帳號密碼寫在網址裡。',
-  KEYSTORE_ERROR: '手機的安全儲存區出了問題，這次沒存成。請再試一次；一直不行的話，把手機重新開機後再試。',
-  NO_SPACE: '手機空間不夠，這次沒存成（原本的設定不受影響）。',
+  KEYSTORE_ERROR: '這台的安全儲存區出了問題，這次沒存成。請再試一次；一直不行的話，把這台重新開機後再試。',
+  NO_SPACE: '這台的空間不夠，這次沒存成（原本的設定不受影響）。',
   IO_ERROR: '存設定時出了問題，這次沒存成（原本的設定不受影響）。請再試一次。',
 };
 
@@ -614,7 +612,7 @@ export function phoneCloudSavedText(
 
 /** 主密碼解不開雲端上的同步資料（新同步開著時不能改主密碼，S5） */
 export const DESKTOP_USER_WRONG_PASSWORD_TEXT =
-  '雲端上的同步資料用這台電腦的主密碼解不開，這次先不同步（這台的資料沒有動）。每台裝置的主密碼要一樣。' +
+  '雲端上的同步資料用這台的主密碼解不開，這次先不同步（這台的資料沒有動）。每台裝置的主密碼要一樣。' +
   '自動同步開著時不能改主密碼：要改的話，請先把「自動同步」關掉，在「雲端設定」改好主密碼，再重新打開。';
 
 /** 雲端設定的欄位（缺哪些時說給用戶聽） */
@@ -730,7 +728,7 @@ export function legacyCopyResultText(run: LegacyCopyRun): { tone: 'ok' | 'warnin
     case 'passwordMismatch':
       return {
         tone: 'error',
-        text: '舊圖庫的圖片用這台的主密碼解不開，所以一張都沒有複製（新舊圖庫要用同一個主密碼，手機才看得到）。請確認以前上傳圖庫時用的主密碼。',
+        text: '舊圖庫的圖片用這台的主密碼解不開，所以一張都沒有複製（新舊圖庫要用同一個主密碼，其他裝置才看得到）。請確認以前上傳圖庫時用的主密碼。',
       };
     case 'cancelled':
       return { tone: 'warning', text: `已經取消。這次複製了 ${r.copied} 張；已經複製好的會留著，之後按「再試一次」會從還沒複製的接著做。` };
@@ -774,7 +772,7 @@ export const galleryNameList = (names: readonly string[]): string =>
 export const legacyExistingDiffersText = (names: readonly string[]): string =>
   `有 ${names.length} 張沒有複製：${galleryNameList(names)}。\n` +
   '原因：自動同步的圖庫裡本來就有同名的圖片，但檔案大小和舊圖庫的不一樣。' +
-  '可能是手機或另一台電腦放了一張不同的圖片剛好同名，也可能是以前複製到一半留下的。' +
+  '可能是另一台裝置放了一張不同的圖片剛好同名，也可能是以前複製到一半留下的。' +
   '為了不蓋掉任何一張圖，LifeSync 不會自己覆蓋，所以按幾次「再試一次」結果都一樣，要請你決定。';
 
 /** 用戶已經選了「分開保留」的那幾張（看結果、看紀錄時） */

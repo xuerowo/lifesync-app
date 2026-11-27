@@ -31,19 +31,19 @@ export const UNUSED_EXECUTE_RUNNING = '正在刪除圖片……請不要關掉 A
 export const UNUSED_NOTHING_TEXT = '沒有沒用到的圖片。';
 export const UNUSED_CANCELLED_TEXT = '你在最後確認的視窗按了取消，什麼都沒有刪。';
 export const UNUSED_NOT_AVAILABLE_TEXT = '這個版本沒辦法清掉沒用到的圖片。';
-export const UNUSED_CLOUD_NOT_CONFIGURED_TEXT = '雲端沒有設定，這次只清這台電腦。';
+export const UNUSED_CLOUD_NOT_CONFIGURED_TEXT = '雲端沒有設定，這次只清這台。';
 export const UNUSED_LIST_SHOW_BUTTON = '看完整檔名清單';
 export const UNUSED_LIST_HIDE_BUTTON = '收起檔名清單';
 
 export const unusedSummaryText = (plan: Pick<UnusedImagesPlan, 'items' | 'totalBytes'>): string =>
   `有 ${plan.items.length} 張圖片沒有被任何卡池或抽卡紀錄用到，${approxSizeText(plan.totalBytes)}。`;
 
-/** 兩邊各有幾張（雲端沒設定時只列這台電腦） */
+/** 兩邊各有幾張（雲端沒設定時只列這台） */
 export function unusedWhereLines(plan: Pick<UnusedImagesPlan, 'cloud' | 'bothCount' | 'localOnlyCount' | 'cloudOnlyCount'>): string[] {
-  if (plan.cloud !== 'checked') return [`這台電腦有：${plan.localOnlyCount} 張`];
+  if (plan.cloud !== 'checked') return [`這台有：${plan.localOnlyCount} 張`];
   return [
-    `這台電腦和雲端都有：${plan.bothCount} 張`,
-    `只在這台電腦：${plan.localOnlyCount} 張`,
+    `這台和雲端都有：${plan.bothCount} 張`,
+    `只在這台：${plan.localOnlyCount} 張`,
     `只在雲端：${plan.cloudOnlyCount} 張`,
   ];
 }
@@ -65,18 +65,18 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   [UNUSED_IMAGES_SKIP_REASONS.recentlyChanged]: `剛剛才有變動（${RECENT_MINUTES} 分鐘內），這次不刪`,
   [UNUSED_IMAGES_SKIP_REASONS.changedSincePlan]: '檢查之後檔案變了（大小不一樣），這次不刪',
   [UNUSED_IMAGES_SKIP_REASONS.notAFile]: '它不是一般的圖片檔，不刪',
-  [UNUSED_IMAGES_SKIP_REASONS.trashFailed]: '這台電腦的這張沒辦法放進資源回收筒，所以這張兩邊（這台電腦和雲端）都先留著（為了安全，不會改成直接永久刪除）',
+  [UNUSED_IMAGES_SKIP_REASONS.trashFailed]: '這台的這張沒辦法放進資源回收筒，所以這張兩邊（這台和雲端）都先留著（為了安全，不會改成直接永久刪除）',
 };
 
 export const unusedSkipReasonText = (reason: string): string => SKIP_REASON_TEXT[reason] ?? `這次不刪（${reason}）`;
 export const unusedSkippedLine = (name: string, reason: string): string => `${name}：${unusedSkipReasonText(reason)}`;
 export const unusedFailedLine = (name: string, code: string, error: string, localTrashed = false): string =>
-  `${name}：雲端刪除失敗（${code}：${error}）${localTrashed ? '。這台電腦的這張已經先放進資源回收筒了，雲端的那份還在' : ''}`;
+  `${name}：雲端刪除失敗（${code}：${error}）${localTrashed ? '。這台的這張已經先放進資源回收筒了，雲端的那份還在' : ''}`;
 
 /** 結果的第一行 */
 export function unusedResultHeadline(status: 'done' | 'partial', result: { deleted: number; local: number; cloud: number }, stoppedOnFailure: boolean): string {
   const where: string[] = [];
-  if (result.local > 0) where.push(`這台電腦 ${result.local} 張（放進資源回收筒，想救回來可以到資源回收筒還原）`);
+  if (result.local > 0) where.push(`這台 ${result.local} 張（放進資源回收筒，想救回來可以到資源回收筒還原）`);
   if (result.cloud > 0) where.push(`雲端 ${result.cloud} 張`);
   const detail = where.length > 0 ? `：${where.join('、')}` : '';
   if (status === 'done') return `清好了：刪掉了 ${result.deleted} 張沒用到的圖片${detail}。`;
@@ -96,10 +96,10 @@ const ERROR_CODE_HINTS: Record<string, string> = {
   TOKEN_EXPIRED: '這份清理計畫已經過期（超過 10 分鐘）。',
   DATA_UNREADABLE: '讀不到 LifeSync 的資料檔，沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
   DATA_LOAD_ERROR: 'LifeSync 剛才讀資料檔就出了問題，沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
-  DATA_NEW: '這台電腦的資料還是空的（第一次使用），沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
+  DATA_NEW: '這台的資料還是空的（第一次使用），沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
   NO_REFERENCES: '卡池和抽卡紀錄裡一張圖片都沒有，但圖庫裡有很多張。這看起來像是資料沒讀對，為了不把全部圖片都當成沒用到，這次不清。',
-  GALLERY_UNREADABLE: '讀不到這台電腦的圖庫資料夾。',
-  CLOUD_CONFIG_INVALID: '雲端設定沒有填完整，或這台電腦解不開存好的雲端密碼。請到上面的雲端設定確認、按一次「測試連線」，再來清。',
+  GALLERY_UNREADABLE: '讀不到這台的圖庫資料夾。',
+  CLOUD_CONFIG_INVALID: '雲端設定沒有填完整，或這台解不開存好的雲端密碼。請到上面的雲端設定確認、按一次「測試連線」，再來清。',
   AUTH_FAILED: '雲端不讓這個帳號登入：請確認「雲端設定」的使用者名稱和應用程式密碼。',
   NETWORK: '連不上雲端，請確認網路。',
   TIMEOUT: '雲端太久沒有回應，可能是網路不穩。',
@@ -121,7 +121,7 @@ export function unusedImagesDialogText(summary: UnusedImagesConfirmSummary): { t
   const local = summary.bothCount + summary.localOnlyCount;
   const cloud = summary.bothCount + summary.cloudOnlyCount;
   const lines: string[] = [];
-  if (local > 0) lines.push(`・這台電腦的 ${local} 張：放進資源回收筒，救得回來。`);
+  if (local > 0) lines.push(`・這台的 ${local} 張：放進資源回收筒，救得回來。`);
   if (summary.cloudChecked) {
     if (cloud > 0) lines.push(`・雲端的 ${cloud} 張：刪了就沒有了，救不回來。`);
   } else {

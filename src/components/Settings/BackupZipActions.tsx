@@ -69,7 +69,7 @@ const promptButton =
   'px-4 py-2.5 rounded-2xl bg-white border-2 border-sky-300 text-sky-700 text-[13px] md:text-sm font-black hover:bg-sky-50 transition-colors text-left';
 
 export interface MissingImagesPromptProps {
-  /** 資料用到、這支手機沒有的圖片張數 */
+  /** 資料用到、這台沒有的圖片張數 */
   missing: number;
   /** 其中雲端有、可以先下載的張數 */
   downloadable: number;
@@ -81,7 +81,7 @@ export interface MissingImagesPromptProps {
 
 /** 手機匯出前缺圖片時的詢問（D18）：先下載缺的、照樣匯出，或取消 */
 export const MissingImagesPrompt = ({ missing, downloadable, downloadableBytes, afterDownload, onChoose }: MissingImagesPromptProps) => (
-  <div role="dialog" aria-label="有圖片這支手機還沒有" className="p-4 md:p-5 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-3 text-left">
+  <div role="dialog" aria-label="有圖片這台還沒有" className="p-4 md:p-5 rounded-2xl bg-amber-50 border-2 border-amber-200 space-y-3 text-left">
     <p className="text-[13px] md:text-sm font-bold text-amber-800 whitespace-pre-line break-words">
       {afterDownload ? STILL_MISSING_AFTER_DOWNLOAD_TEXT : missingImagesPromptText(missing, downloadable)}
     </p>

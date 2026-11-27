@@ -108,7 +108,7 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
   const latest = status.lastOutcome ? describeSyncOutcome(status.lastOutcome, { joinBackupPath: status.joinBackupPath, device }) : null;
   // 重複完成另外列出那幾筆、各有「撤銷這一筆」（DuplicateCompletionList）；其他提醒只顯示一句話
   const duplicates = status.notices.filter((n): n is DuplicateCompletionNotice => n.kind === 'duplicateCompletion');
-  const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'), device);
+  const notices = noticeLines(status.notices.filter((n) => n.kind !== 'duplicateCompletion'));
 
   const run = async (fn: () => Promise<void>) => {
     if (busy || lockedFromOutside) return;

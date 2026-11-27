@@ -44,7 +44,7 @@ const errMessage = (err: unknown): string | undefined => (err as { message?: str
 
 // 舊的雲端圖庫備份（上傳圖庫／下載圖庫，只在電腦版新同步沒打開時）的說明
 const COMPUTER_GALLERY_NOTE =
-  '上傳只補傳雲端還沒有的圖片，下載只補這台電腦還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
+  '上傳只補傳雲端還沒有的圖片，下載只補這台還沒有的圖片，都不會刪除或蓋掉已有的圖片。圖片會一張一張加密後傳輸，圖片很多時會花比較久。';
 
 // 「鬧鐘紀錄與小測試」只有 Android 測試版用得到，要打開時才載入。
 // 正式版、電腦版建置時 ALARM_TEST_PANEL_IN_BUILD 是固定的 false：這裡是 null，打包時不會產生那個畫面的檔案（S12）
@@ -165,7 +165,7 @@ const SettingsView = () => {
             if (result.aborted) {
                 alert(`匯出已中斷，這份備份不完整，可以刪掉。\n路徑：${result.path}`);
             } else {
-                alert(`完整備份匯出成功！\n路徑：${result.path}\n\n備份裡不含雲端密碼和主密碼；在別台電腦還原後，需要重新輸入雲端設定。`);
+                alert(`完整備份匯出成功！\n路徑：${result.path}\n\n備份裡不含雲端密碼和主密碼；在其他裝置還原後，需要重新輸入雲端設定。`);
             }
         } else {
             alert(`匯出失敗：${result.error}`);
@@ -203,7 +203,7 @@ const SettingsView = () => {
                 // 主程序已經擋過；這裡再擋一次，避免把不是 LifeSync 的內容蓋進資料
                 alert('還原失敗：這個資料夾裡的資料檔不是 LifeSync 的資料。\n\n目前的資料沒有變動。');
             } else {
-                // 雲端設定保留這台電腦目前的，不用備份裡的
+                // 雲端設定保留這台目前的，不用備份裡的
                 await applyIncoming(result.data);
                 // 有幾張圖片複製失敗時資料照樣還原，訊息會寫出哪些圖片沒有複製
                 alert(`${backupRestoreSuccessMessage(result.gallery)}${snapshotSavedNote(snapshot)}`);
@@ -252,7 +252,7 @@ const SettingsView = () => {
         alert(restoreBlockedMessage(snapshot));
         return;
       }
-      // 雲端設定保留這台電腦目前的，不用檔案裡的（檔案裡的密碼可能是加密過、這台解不開的字串）
+      // 雲端設定保留這台目前的，不用檔案裡的（檔案裡的密碼可能是加密過、這台解不開的字串）
       try {
         await applyIncoming(imported);
       } catch (err) {
@@ -268,7 +268,7 @@ const SettingsView = () => {
 
   const handleCloudConfigChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
-    // 重新輸入了這台電腦解不開的密碼：上方「解不開」的提示就不再適用
+    // 重新輸入了這台解不開的密碼：上方「解不開」的提示就不再適用
     if (name === 'password' && value !== '') markSecretReentered('password');
     updateData(prev => ({
       ...prev,
@@ -304,7 +304,7 @@ const SettingsView = () => {
     setSyncProgress({ message: '正在加密並上傳……' });
     try {
       // 上傳的內容不放密碼：下載時一律保留本機的雲端設定，用不到；也少一份可能外流的密碼。
-      // 也不放這台電腦自己的同步資訊 _sync
+      // 也不放這台自己的同步資訊 _sync
       const encrypted = await encryptData(JSON.stringify(toOutgoingData(data)), data.cloudConfig.masterPassword);
       const result = await window.electronAPI.cloudUpload({
         config: data.cloudConfig,
@@ -350,11 +350,11 @@ const SettingsView = () => {
           alert(restoreBlockedMessage(snapshot));
           return;
         }
-        // 雲端設定保留這台電腦目前的，不用雲端那份的
+        // 雲端設定保留這台目前的，不用雲端那份的
         await applyIncoming(imported);
         alert(`已從雲端還原資料！${snapshotSavedNote(snapshot)}`);
       } else {
-        alert(`下載失敗：${result.error}\n\n這台電腦上的資料沒有變動。`);
+        alert(`下載失敗：${result.error}\n\n這台上的資料沒有變動。`);
       }
     } catch (err) {
       alert(cloudRestoreFailureMessage(err));
@@ -485,7 +485,7 @@ const SettingsView = () => {
                                 <Link2 className="w-4 h-4 md:w-5 md:h-5" /> WebDAV 服務
                             </h4>
                             <p className="text-[11px] md:text-xs font-bold text-sky-800 leading-relaxed relative z-10 text-sky-950">
-                                WebDAV 是很多雲端硬碟都支援的連線方式。LifeSync 會先在這台電腦把資料加密，再存到你的雲端硬碟。
+                                WebDAV 是很多雲端硬碟都支援的連線方式。LifeSync 會先在這台把資料加密，再存到你的雲端硬碟。
                             </p>
                             <div className="space-y-2 mt-3 md:mt-4 text-sky-950 relative z-10">
                                 <div className="text-[9px] md:text-[10px] font-black text-sky-400 uppercase tracking-tighter">推薦服務商：</div>
@@ -532,7 +532,7 @@ const SettingsView = () => {
                             <div className="p-3 md:p-4 bg-amber-50 rounded-xl md:rounded-2xl border border-amber-100 space-y-2 relative z-10 shadow-sm text-sky-950">
                                 <p className="text-[9px] md:text-[10px] font-bold text-amber-700 leading-tight flex items-start gap-1.5 md:gap-2 text-sky-950">
                                     <AlertTriangle className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-sky-950" />
-                                    這組密碼只存在這台電腦，忘記的話雲端上的備份就永遠打不開，請另外記下來。
+                                    這組密碼只存在這台，忘記的話雲端上的備份就永遠打不開，請另外記下來。
                                 </p>
                             </div>
                         </div>
@@ -790,7 +790,7 @@ const SettingsView = () => {
 
   const renderCloudNote = () => (
 <p className="text-[10px] md:text-xs text-sky-400 font-medium px-2 md:px-4 text-sky-950">
-            * 提醒：上傳到雲端的資料和圖片，都會先在這台電腦加密，雲端服務商看不到內容（圖片的檔名不會加密）。
+            * 提醒：上傳到雲端的資料和圖片，都會先在這台加密，雲端服務商看不到內容（圖片的檔名不會加密）。
           </p>
   );
 

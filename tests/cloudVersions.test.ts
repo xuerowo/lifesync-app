@@ -344,7 +344,7 @@ describe('上傳前的確認文字', () => {
   });
 
   it('說明會整份取代雲端的備份，新電腦要改按「從雲端還原」', () => {
-    expect(CONFIRM_CLOUD_UPLOAD).toContain('整份換成這台電腦目前的資料');
+    expect(CONFIRM_CLOUD_UPLOAD).toContain('整份換成這台目前的資料');
     expect(CONFIRM_CLOUD_UPLOAD).toContain('「從雲端還原」');
   });
 });

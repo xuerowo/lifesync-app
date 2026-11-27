@@ -378,13 +378,13 @@ describe('清單、大小、雜湊、網路和空間', () => {
   it('environment：照外掛的值；沒連上就不算不計流量；空間讀不到是 null；外掛失敗回 ok false', async () => {
     const t = phone();
     t.gallery.env = { connected: true, unmetered: true, transport: 'wifi', freeBytes: 123 };
-    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, unmetered: true, freeBytes: 123 });
+    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, freeBytes: 123 });
     t.gallery.env = { connected: true, unmetered: false, transport: 'cellular', freeBytes: 5 };
-    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, unmetered: false, freeBytes: 5 });
+    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, freeBytes: 5 });
     t.gallery.env = { connected: false, unmetered: true, transport: 'none', freeBytes: -1 };
-    expect(await t.port.environment!()).toEqual({ ok: true, connected: false, unmetered: false, freeBytes: null });
+    expect(await t.port.environment!()).toEqual({ ok: true, connected: false, freeBytes: null });
     t.gallery.env = { connected: true, unmetered: true, transport: 'wifi', freeBytes: Number.NaN };
-    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, unmetered: true, freeBytes: null });
+    expect(await t.port.environment!()).toEqual({ ok: true, connected: true, freeBytes: null });
     t.gallery.env = pluginReject('FILE_ERROR', 'StatFs failed');
     expect(await t.port.environment!()).toMatchObject({ ok: false, code: 'FILE_ERROR' });
   });
@@ -504,5 +504,60 @@ describe('真的協調者（gallerySync.ts）＋手機 port：一台上傳、另
     expect(sha(b.files.data.get('gallery/貓 #1.jpg')!)).toBe(sha(imgs['貓 #1.jpg']));
     expect(b.files.cache.size).toBe(0);
     syncB.dispose();
+  });
+
+  // 用戶要求：圖片下載不分 Wi-Fi 或行動數據。這裡把手機的網路設成行動數據（外掛回報 unmetered: false、transport: cellular）
+  async function seedCloudFrom(imgs: Record<string, Uint8Array>) {
+    fs.mkdirSync(path.join(server.davDir, 'LifeSync'), { recursive: true });
+    const a = phone();
+    for (const [n, b] of Object.entries(imgs)) a.files.data.set(`gallery/${n}`, b);
+    const syncA = createGallerySync({ controller: controller(dataWith(...Object.keys(imgs))), port: a.port });
+    await syncA.runPass();
+    syncA.dispose();
+  }
+  const onMobileData = (t: ReturnType<typeof phone>) => {
+    t.gallery.env = { connected: true, unmetered: false, transport: 'cellular', freeBytes: 10 * 1024 ** 3 };
+  };
+
+  it('用行動數據：ensureLocal 照樣下載', async () => {
+    const imgs = { 'x.png': randomBytes(120) };
+    await seedCloudFrom(imgs);
+    const b = phone();
+    onMobileData(b);
+    const sync = createGallerySync({ controller: controller(dataWith('x.png')), port: b.port });
+    await sync.runPass();
+    expect(await sync.ensureLocal('x.png')).toEqual({ ok: true, name: 'x.png' });
+    expect(sha(b.files.data.get('gallery/x.png')!)).toBe(sha(imgs['x.png']));
+    sync.dispose();
+  });
+
+  it('用行動數據：「下載全部圖片」能開始、跑完，不會因為是行動數據就拒絕或暫停', async () => {
+    const imgs = { 'p1.png': randomBytes(100), 'p2.png': randomBytes(110), 'p3.png': randomBytes(120) };
+    await seedCloudFrom(imgs);
+    const b = phone();
+    onMobileData(b);
+    const sync = createGallerySync({ controller: controller(dataWith(...Object.keys(imgs))), port: b.port });
+    await sync.runPass();
+    expect(sync.getStatus().downloadAll).toMatchObject({ state: 'idle', remaining: 3 });
+    expect(await sync.downloadAll()).toMatchObject({ state: 'done', reason: null, remaining: 0 });
+    for (const [n, bytes] of Object.entries(imgs)) expect(sha(b.files.data.get(`gallery/${n}`)!)).toBe(sha(bytes));
+    sync.dispose();
+  });
+
+  it('用行動數據：「自動下載全部圖片」開著時，同步完一輪就自己下載全部', async () => {
+    const imgs = { 'q1.png': randomBytes(100), 'q2.png': randomBytes(100) };
+    await seedCloudFrom(imgs);
+    const b = phone();
+    onMobileData(b);
+    const sync = createGallerySync({
+      controller: controller(dataWith(...Object.keys(imgs))),
+      port: b.port,
+      autoDownloadAll: () => true,
+    });
+    await sync.runPass();
+    await sync.settled();
+    expect(sync.getStatus().missingLocal).toBe(0);
+    for (const [n, bytes] of Object.entries(imgs)) expect(sha(b.files.data.get(`gallery/${n}`)!)).toBe(sha(bytes));
+    sync.dispose();
   });
 });

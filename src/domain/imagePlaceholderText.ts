@@ -4,7 +4,7 @@
 
 import type { GalleryEnsureResult, GalleryErrorCode } from '../platform/galleryTypes.ts';
 
-/** 圖片位置上會出現的字（D12 的五句、D8 的「點一下下載」，加上原本的「載入失敗」） */
+/** 圖片位置上會出現的字（D12 的五句，加上原本的「載入失敗」） */
 export const IMAGE_PLACEHOLDER_TEXT = {
   /** 資料裡是電腦上的絕對路徑（C:\…、\\server\…、/…），這種圖片不同步 */
   desktopOnly: '這張圖片只在電腦上',
@@ -12,12 +12,10 @@ export const IMAGE_PLACEHOLDER_TEXT = {
   offline: '連上網路後會自動下載',
   /** 這台和雲端都沒有（另一台還沒上傳） */
   notInCloud: '雲端上還沒有這張圖片（等另一台同步）',
-  /** 太大，手機記憶體處理不了 */
-  tooLarge: '這張圖片太大，手機開不了',
+  /** 太大，這台的記憶體處理不了 */
+  tooLarge: '這張圖片太大，這台開不了',
   /** 解密失敗 */
   decryptFailed: '解不開（主密碼不同或檔案壞了）',
-  /** 用行動數據時，卡池預覽不自動下載，要點一下才下載 */
-  tapToDownload: '點一下下載',
   /** 其他原因（原本就有的字） */
   failed: '載入失敗',
 } as const;
@@ -36,8 +34,6 @@ export function imageProblemFromEnsure(reason: Extract<GalleryEnsureResult, { ok
       return 'tooLarge';
     case 'decryptFailed':
       return 'decryptFailed';
-    case 'metered':
-      return 'tapToDownload';
     // 名稱不安全、圖庫同步沒開、其他錯誤：沒有更清楚的說法，照原本顯示「載入失敗」
     case 'unsafe':
     case 'disabled':
@@ -80,5 +76,5 @@ export function imagePlaceholderText(problem: ImageProblem, platform: 'desktop' 
 
 /** 這種原因過一陣子可能自己好（網路恢復、另一台上傳了），圖庫同步每做完一輪要再試一次 */
 export function isRetryableImageProblem(problem: ImageProblem): boolean {
-  return problem === 'offline' || problem === 'notInCloud' || problem === 'tapToDownload' || problem === 'failed';
+  return problem === 'offline' || problem === 'notInCloud' || problem === 'failed';
 }

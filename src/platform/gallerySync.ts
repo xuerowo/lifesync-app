@@ -60,7 +60,7 @@ export const GALLERY_DOWNLOAD_CONCURRENCY = 2;
 const BACKGROUND_DOWNLOAD_CONCURRENCY = 1;
 /** 「下載全部圖片」要多留的空間（D9） */
 export const DOWNLOAD_ALL_SPACE_MARGIN_BYTES = 200 * 1024 * 1024;
-/** 「連上 Wi-Fi 時自動下載全部圖片」存在 localStorage 的位置（設定頁 WP11 寫；預設關，D9） */
+/** 「自動下載全部圖片」存在 localStorage 的位置（設定頁 WP11 寫；預設關，D9）。名稱沒有變，原本開著的人照樣開著 */
 export const AUTO_DOWNLOAD_ALL_STORAGE_KEY = 'lifesync.gallery.autoDownloadAll';
 
 // ── 介面 ─────────────────────────────────────────────────────────────────────
@@ -87,7 +87,7 @@ export interface GallerySyncDeps {
   backgroundDownloads?: boolean;
   /** 雲端檔超過這個大小就不下載（TOO_LARGE；手機給記憶體上限） */
   maxDownloadBytes?: number;
-  /** 手機：「連上 Wi-Fi 時自動下載全部圖片」有沒有打開（預設讀 localStorage，讀不到算關） */
+  /** 手機：「自動下載全部圖片」有沒有打開（預設讀 localStorage，讀不到算關） */
   autoDownloadAll?: () => boolean;
 }
 
@@ -148,10 +148,9 @@ const stopKindOf = (f: Failure): PassStop['kind'] | null => {
 const ENSURE_MESSAGES: Record<Exclude<GalleryEnsureResult, { ok: true }>['reason'], string> = {
   offline: '連上網路後會自動下載',
   notInCloud: '雲端上還沒有這張圖片（等另一台同步）',
-  tooLarge: '這張圖片太大，手機開不了',
+  tooLarge: '這張圖片太大，這台開不了',
   decryptFailed: '解不開（主密碼不同或檔案壞了）',
   unsafe: '這張圖片的名稱有問題，不能同步',
-  metered: '用行動數據時不自動下載，點一下下載',
   disabled: '圖庫同步沒有打開',
   error: '下載失敗',
 };
@@ -175,8 +174,8 @@ const readAutoDownloadAll = (): boolean => {
   }
 };
 
-/** 沒有 environment() 的平台（電腦）：當成連得上、不計流量、空間不限 */
-const UNLIMITED_ENVIRONMENT: GalleryEnvironment = { connected: true, unmetered: true, freeBytes: null };
+/** 沒有 environment() 的平台（電腦）：當成連得上、空間不限 */
+const UNLIMITED_ENVIRONMENT: GalleryEnvironment = { connected: true, freeBytes: null };
 
 /** 雲端檔大概是幾個位元組的圖（加密大小減 44；不知道時 0） */
 const approxImageBytes = (cloudSize: number | null): number => (cloudSize === null ? 0 : Math.max(0, cloudSize - ENCRYPTED_OVERHEAD_BYTES));
@@ -768,10 +767,10 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     if (!port.environment) return UNLIMITED_ENVIRONMENT;
     try {
       const r = await port.environment();
-      // 讀不到時保守一點：當成用行動數據（不自動下載）
-      return r.ok ? { connected: r.connected, unmetered: r.unmetered, freeBytes: r.freeBytes } : { connected: true, unmetered: false, freeBytes: null };
+      // 讀不到時當成連得上、空間不限（真的沒網路時，下載會自己失敗）
+      return r.ok ? { connected: r.connected, freeBytes: r.freeBytes } : UNLIMITED_ENVIRONMENT;
     } catch {
-      return { connected: true, unmetered: false, freeBytes: null };
+      return UNLIMITED_ENVIRONMENT;
     }
   };
 
@@ -789,7 +788,7 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     return lookup(cache);
   };
 
-  const ensureLocal = async (name: string, options: { autoDownload?: 'always' | 'unmetered' } = {}): Promise<GalleryEnsureResult> => {
+  const ensureLocal = async (name: string): Promise<GalleryEnsureResult> => {
     if (!isSyncableGalleryName(name)) return notOk('unsafe');
     try {
       const st = await port.stat(name);
@@ -805,11 +804,6 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     if (stoppedAuth) return notOk('error', '雲端的帳號密碼不對，圖庫同步停了');
     const ctx = await getContext();
     if (!ctx) return notOk('disabled');
-    if (options.autoDownload === 'unmetered') {
-      const env = await environment();
-      if (!env.connected) return notOk('offline');
-      if (!env.unmetered) return notOk('metered');
-    }
     let found;
     try {
       found = await findInCloud(ctx, name);
@@ -854,10 +848,6 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
       refuse('offline');
       return downloadAllStatus;
     }
-    if (!env.unmetered) {
-      refuse('metered');
-      return downloadAllStatus;
-    }
     // 重新列清單和本機（續傳：已經有的不算）
     try {
       await makePlan(ctx);
@@ -892,10 +882,6 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
         setDownloadAll({ state: 'paused', reason: 'offline' });
         return downloadAllStatus;
       }
-      if (!env.unmetered) {
-        setDownloadAll({ state: 'paused', reason: 'metered' });
-        return downloadAllStatus;
-      }
       if (env.freeBytes !== null && bytes + DOWNLOAD_ALL_SPACE_MARGIN_BYTES > env.freeBytes) {
         setDownloadAll({ state: 'paused', reason: 'noSpace' });
         return downloadAllStatus;
@@ -928,7 +914,7 @@ export function createGallerySync(deps: GallerySyncDeps): GallerySyncCoordinator
     return run;
   };
 
-  /** 一輪做完之後：電腦在背景下載缺的；手機打開了自動下載時，連上 Wi-Fi 就下載全部 */
+  /** 一輪做完之後：電腦在背景下載缺的；手機打開了自動下載時，就下載全部 */
   const afterPass = (p: GalleryPlan) => {
     if (paused || disposed) return;
     if (backgroundDownloads) queueBackgroundDownloads(p);

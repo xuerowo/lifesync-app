@@ -41,7 +41,7 @@ describe('galleryResultMessage', () => {
       downloaded: 0, skipped: 2, failed: 1, errors: [{ name: 'a.png', reason: '解密失敗（主密碼錯誤或檔案損壞）' }],
     });
     expect(msg).toContain('新下載：0 張');
-    expect(msg).toContain('這台電腦已經有、略過：2 張');
+    expect(msg).toContain('這台已經有、略過：2 張');
     expect(msg).toContain('「下載圖庫」');
     expect(msg).toContain('請確認主密碼');
   });
