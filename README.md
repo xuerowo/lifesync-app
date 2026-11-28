@@ -322,7 +322,7 @@ node scripts/clean-data.ts --file <資料檔路徑> --apply   # 真的寫入
 ### 使用的技術
 
 - **畫面**：React 19、Tailwind CSS、Framer Motion（動畫）、Lucide（圖示）
-- **桌面程式**：Electron 39，把網頁做的畫面包成 Windows 程式，並負責讀寫硬碟。39 系列已經停止更新，之後要另外安排升級，見打包說明。
+- **桌面程式**：Electron 45，把網頁做的畫面包成 Windows 程式，並負責讀寫硬碟。Electron 官方只維護最新的三個大版本，所以大約每半年要升級一次，見打包說明。
 - **手機程式**：Capacitor 8，把同一套畫面包成 Android App；存檔、雲端連線、專注計時的鬧鐘是另外用 Kotlin 和 Java 寫的原生程式（`android/`）
 - **建置與測試**：Vite、electron-builder、Vitest、ESLint
 - **瀏覽器模式的資料伺服器**：Express，只在開發時用

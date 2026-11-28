@@ -402,6 +402,11 @@ setupSyncGalleryHandlers(ipcMain, {
 // 沙盒加 --new-sync 時，另外設了 LIFESYNC_SANDBOX_ZIP_DIALOG_DIR（沙盒裡的資料夾）才不跳視窗、照答案檔回答（只給自動測試用，
 // electron/sandboxZipDialogs.ts）
 const SANDBOX_ZIP_DIALOG_DIR = sandboxZipDialogDir(process.env, SANDBOX_DATA_DIR, NEW_SYNC_ENABLED && NEW_SYNC_CONFIG_SOURCE === 'test');
+// 選檔案、選資料夾的視窗從哪裡開始：Electron 43 起沒給 defaultPath 時一律從「下載」開始，
+// Windows 也不再記得上次的位置。所以自己記住上次選的資料夾（只記在這次開著的期間），第一次從「文件」開始。
+let lastPickedDir: string | null = null;
+const pickerStartDir = () => lastPickedDir ?? app.getPath('documents');
+
 setupBackupZipHandlers(
   ipcMain,
   createBackupZipMain({
@@ -421,11 +426,14 @@ setupBackupZipHandlers(
       async chooseOpenPath() {
         const options = {
           title: '還原完整備份',
+          defaultPath: pickerStartDir(),
           properties: ['openFile' as const],
           filters: [{ name: 'LifeSync 完整備份（zip）', extensions: ['zip'] }],
         };
         const { canceled, filePaths } = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
-        return canceled || !filePaths[0] ? null : filePaths[0];
+        if (canceled || !filePaths[0]) return null;
+        lastPickedDir = path.dirname(filePaths[0]);
+        return filePaths[0];
       },
     },
   }),
@@ -725,9 +733,11 @@ ipcMain.handle('read-image-base64', async (event, filePath: string): Promise<str
 ipcMain.handle('select-directory', async (): Promise<string | null> => {
   // 畫面呼叫得到這裡時主視窗一定已經建立（! 只是讓型別檢查知道，執行時傳的值和原本相同）
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+    defaultPath: pickerStartDir(),
     properties: ['openDirectory']
   });
   if (canceled) return null;
+  if (filePaths[0]) lastPickedDir = filePaths[0];
   return filePaths[0];
 });
 

@@ -49,7 +49,7 @@
     "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.23",
     "concurrently": "^9.2.1",
-    "electron": "39.8.10",
+    "electron": "45.5.0",
     "electron-builder": "^26.0.12",
     "eslint": "^9.39.1",
     "eslint-plugin-react": "^7.37.5",
@@ -100,7 +100,6 @@
   },
   "allowScripts": {
     "electron-winstaller": false,
-    "esbuild": false,
-    "electron@39.8.10": true
+    "esbuild": false
   }
 }
