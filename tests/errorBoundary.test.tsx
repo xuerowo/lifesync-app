@@ -8,7 +8,7 @@ import { forgetSavedTabs, SAVED_TAB_KEYS } from '../src/utils/savedTabs.ts';
 const renderWithState = (
   state: { hasError?: boolean; error?: unknown },
   children: ReactNode = '正常內容',
-  extra: { onLeave?: () => void; resetKey?: string } = {},
+  extra: { onLeave?: () => void; resetKey?: string; hideLeave?: boolean } = {},
 ) => {
   const boundary = new ErrorBoundary({ children, ...extra });
   boundary.state = { ...boundary.state, ...state };
@@ -84,11 +84,19 @@ describe('ErrorBoundary', () => {
   it('分頁內容出錯（有 onLeave）時只在原地顯示說明，提示可以切到其他分頁', () => {
     const html = renderWithState({ hasError: true, error: new Error('boom') }, '正常內容', { onLeave: () => {} });
     expect(html).toContain('這個畫面發生錯誤，你的資料不受影響');
-    expect(html).toContain('到「設定」還原備份');
+    expect(html).toContain('可以切到其他分頁繼續使用，例如到「設定」還原備份');
+    // 手機的分頁列在底部，不能寫「上方」
+    expect(html).not.toContain('上方');
     expect(html).toContain('回到第一個分頁');
     expect(html).toContain('boom');
     expect(html).not.toContain('重新載入');
     expect(html).not.toContain('正常內容');
+  });
+
+  it('已經在第一個分頁時不顯示「回到第一個分頁」（按了也不會變）', () => {
+    const html = renderWithState({ hasError: true, error: new Error('boom') }, '正常內容', { onLeave: () => {}, hideLeave: true });
+    expect(html).toContain('這個畫面發生錯誤，你的資料不受影響');
+    expect(html).not.toContain('回到第一個分頁');
   });
 
   it('出錯後 resetKey 變了（換了分頁）就清掉錯誤；沒變或沒出錯時不動', () => {

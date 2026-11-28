@@ -494,10 +494,11 @@ const App = () => {
         {/* 手機：最下面留出底部分頁列（60px）的高度再多一點，最後一張卡片不會被它蓋住。
             手勢列不用另外算：#root 已經讓開了（src/index.css），捲動區本來就停在手勢列上方 */}
         <main className="animate-in fade-in duration-700 pb-20 max-md:pb-[calc(60px+1.5rem)]">
-          {/* 分頁內容出錯時只換掉這一塊，上方分頁列照常能用（可以去「設定」還原備份）；出錯後換了分頁就重新試一次 */}
+          {/* 分頁內容出錯時只換掉這一塊，分頁列照常能用（可以去「設定」還原備份）；出錯後換了分頁就重新試一次 */}
           <ErrorBoundary
             resetKey={`${activeTab}/${taskSubTab}/${rewardSubTab}`}
             onLeave={() => { setActiveTab(DEFAULT_TAB); setTaskSubTab(DEFAULT_TASK_SUB_TAB); setRewardSubTab(DEFAULT_REWARD_SUB_TAB); }}
+            hideLeave={activeTab === DEFAULT_TAB}
           >
           {activeTab === 'indicators' && <IndicatorsView />}
           {activeTab === 'tasks' && (
