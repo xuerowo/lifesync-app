@@ -10,6 +10,7 @@ import type { ActivationStep, GalleryProbeRun, LegacyCopyRun, NotReadyReason } f
 import type { LegacyCopyProgress } from '../platform/legacyGalleryCopy.ts';
 import type { BlockReason, SyncOutcome } from '../sync/engine.ts';
 import type { SyncNotice } from '../sync/notices.ts';
+import { ABSURD_FUTURE_MS, parseHlc } from '../sync/hlc.ts';
 import { PRE_RESTORE_SAVEPOINT_NAME as PRE_RESTORE_NAME } from '../sync/savepoints.ts';
 import type { RestorePoint } from '../sync/savepoints.ts';
 
@@ -225,8 +226,16 @@ export function describeNotice(notice: SyncNotice): string {
       const minutes = Math.round(Math.abs(notice.offsetMs) / 60000);
       return `這台的時間和雲端差了大約 ${minutes} 分鐘，請檢查這台的時間設定。同步還是會照常進行。`;
     }
-    case 'absurdClockFile':
-      return '雲端上有一台裝置的檔案時間不合理（在很遠的未來），這次先不採用它。請檢查那台裝置的時間設定。';
+    case 'absurdClockFile': {
+      // 那台的同步時鐘只會往前走：時間被調到未來存過一次檔，之後就算改回正確時間，它的檔案仍標著未來的時間，
+      // 要等這台的時間追到「那個時間減一年」（ABSURD_FUTURE_MS）才會被採用。只叫用戶檢查時間設定會讓人以為改好就沒事
+      const parts = parseHlc(notice.clock);
+      const acceptedFrom = parts ? formatSyncTime(parts.ms - ABSURD_FUTURE_MS).slice(0, 10) : null;
+      return '雲端上有一台裝置的檔案時間不合理（在很遠的未來），這次先不採用它。請檢查那台裝置的時間設定。'
+        + (acceptedFrom
+          ? `如果那台的時間曾經被調到未來、後來才改回來，改回來也不會馬上恢復：那台的修改大約要到 ${acceptedFrom} 以後才會同步到這台（在那之前兩邊的資料都各自留著，不會不見）。`
+          : '');
+    }
     case 'undecryptableFile':
       return notice.code === 'LSYNC_WRONG_PASSWORD'
         ? '雲端上有一份檔案用這台的主密碼解不開，這次先略過。請確認每台裝置的主密碼都一樣。'

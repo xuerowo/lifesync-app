@@ -13,6 +13,7 @@ import {
   describeBlockReason,
   describeNotice,
   describeSyncOutcome,
+  formatSyncTime,
   groupRestorePoints,
   joinedText,
   owedTicketsText,
@@ -25,6 +26,8 @@ import { countIndicatorProgress } from '../src/domain/plans.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import type { SyncOutcome, SyncStats } from '../src/sync/engine.ts';
+import { ABSURD_FUTURE_MS, formatHlc } from '../src/sync/hlc.ts';
+import type { Hlc } from '../src/sync/hlc.ts';
 import type { RestorePoint, SavepointRestorePoint } from '../src/sync/savepoints.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 
@@ -230,6 +233,21 @@ describe('白話文字', () => {
     expect(describeNotice({ kind: 'clockSkew', offsetMs: 10 * 60_000 })).toContain('10 分鐘');
     expect(describeNotice({ kind: 'undecryptableFile', file: '/x', code: 'LSYNC_WRONG_PASSWORD' })).toContain('主密碼');
     expect(describeNotice({ kind: 'keptAfterRemoteDelete', record: 'notes:n1', title: '購物清單', deletedBy: [], children: [] })).toContain('購物清單');
+  });
+
+  it('時間在很遠未來的檔案：說明改回時間也不會馬上恢復，以及大約哪天以後才會採用', () => {
+    // 那台的時鐘停在 2028/06/15 中午（本地時間）：要等這台到 2027/06/16 左右（減一年，2028 是閏年）才會採用
+    const futureMs = new Date(2028, 5, 15, 12, 0).getTime();
+    const clock = formatHlc({ ms: futureMs, counter: 3, deviceId: 'aaaaaaaaaaaa' });
+    const text = describeNotice({ kind: 'absurdClockFile', file: '/LifeSync/sync/aaaaaaaaaaaa.lsync', deviceId: 'aaaaaaaaaaaa', clock });
+    expect(text).toContain('請檢查那台裝置的時間設定');
+    expect(text).toContain('改回來也不會馬上恢復');
+    expect(text).toContain(`${formatSyncTime(futureMs - ABSURD_FUTURE_MS).slice(0, 10)} 以後`);
+    expect(text).toContain('2027/06/16');
+    expect(text).toContain('不會不見');
+    // 時鐘格式壞掉時只留原本那一句，不寫奇怪的日期
+    const broken = describeNotice({ kind: 'absurdClockFile', file: '/x', deviceId: 'aaaaaaaaaaaa', clock: 'not-a-clock' as Hlc });
+    expect(broken).toBe('雲端上有一台裝置的檔案時間不合理（在很遠的未來），這次先不採用它。請檢查那台裝置的時間設定。');
   });
 
   it('讀回的確認文字說明兩台都會回去', () => {
