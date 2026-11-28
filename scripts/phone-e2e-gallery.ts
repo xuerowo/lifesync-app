@@ -1230,7 +1230,7 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     check(pid !== null && pid === pid2, `App 的程序換了（當掉過？）${pid} → ${pid2}`);
     const tiles = await waitFor('手機卡池：40 MB 顯示、60 MB 寫太大', async () => {
       const t = await poolTiles(ctx.phone, 'G11 大圖');
-      return tileOk(t[0]) && t[1]?.kind === 'text' && t[1].text === '這張圖片太大，手機開不了' ? t : null;
+      return tileOk(t[0]) && t[1]?.kind === 'text' && t[1].text === '這張圖片太大，這台開不了' ? t : null;
     }, { timeoutMs: 120_000, intervalMs: 2_000 });
     ev.push(`手機卡池：${tiles.map(tileText).join('、')}；App 沒當掉（pid ${pid2}）`);
     await leaveRewards(ctx.phone);
@@ -1522,20 +1522,20 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     check(await ctx.phone.clickMainTab(3), '點不到設定分頁');
     await sleep(800);
     check(await ctx.phone.eval<boolean>(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.textContent.includes('匯出完整備份')); if (!b) return false; b.scrollIntoView(); b.click(); return true; })()`), '點不到「匯出完整備份」');
-    const prompt = await waitFor('D18 的詢問「有圖片這支手機還沒有」', () =>
-      ctx.phone.eval<string | null>(`(() => { const d = document.querySelector('[role="dialog"][aria-label="有圖片這支手機還沒有"]'); return d ? d.innerText : null; })()`), { timeoutMs: 30_000 });
+    const prompt = await waitFor('D18 的詢問「有圖片這台還沒有」', () =>
+      ctx.phone.eval<string | null>(`(() => { const d = document.querySelector('[role="dialog"][aria-label="有圖片這台還沒有"]'); return d ? d.innerText : null; })()`), { timeoutMs: 30_000 });
     ev.push(`D18 詢問：${prompt.replace(/\n+/g, ' / ').slice(0, 300)}`);
     check(/\d+ 張/.test(prompt), '詢問裡應該寫缺幾張');
     // 取消 → 不匯出
     check(await ctx.phone.eval<boolean>(`(() => { const b = [...document.querySelectorAll('[role="dialog"] button')].find((e) => e.textContent.includes('取消，不匯出')); if (!b) return false; b.click(); return true; })()`), '點不到「取消，不匯出」');
-    await waitFor('詢問關掉', async () => !(await ctx.phone.eval<boolean>(`!!document.querySelector('[role="dialog"][aria-label="有圖片這支手機還沒有"]')`)), { timeoutMs: 10_000 });
+    await waitFor('詢問關掉', async () => !(await ctx.phone.eval<boolean>(`!!document.querySelector('[role="dialog"][aria-label="有圖片這台還沒有"]')`)), { timeoutMs: 10_000 });
     ev.push('按「取消，不匯出」：詢問關掉、沒有開存檔畫面');
     // 照樣匯出 → manifest 記下缺幾張
     // 建議檔名由畫面決定（LifeSync_Backup_<時間>.zip）；看「下載」裡多了哪個 zip
     const beforeList = (await ctx.adb.shell('ls /sdcard/Download/', { allowFail: true })).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
     await ctx.phone.eval<void>('(() => { window.__e2eAlerts = []; window.alert = (m) => { window.__e2eAlerts.push(String(m)); }; })()');
     await ctx.phone.eval<boolean>(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.textContent.includes('匯出完整備份')); b.click(); return true; })()`);
-    await waitFor('D18 的詢問再出現', () => ctx.phone.eval<boolean>(`!!document.querySelector('[role="dialog"][aria-label="有圖片這支手機還沒有"]')`), { timeoutMs: 30_000 });
+    await waitFor('D18 的詢問再出現', () => ctx.phone.eval<boolean>(`!!document.querySelector('[role="dialog"][aria-label="有圖片這台還沒有"]')`), { timeoutMs: 30_000 });
     check(await ctx.phone.eval<boolean>(`(() => { const btns = [...document.querySelectorAll('[role="dialog"] button')]; const b = btns.find((e) => e.textContent.includes('匯出') && !e.textContent.includes('取消') && !e.textContent.includes('下載')); if (!b) return false; b.click(); return true; })()`), '點不到「照樣匯出」');
     await safSave(ctx);
     const newZip = await waitFor('「下載」裡多了匯出的 zip', async () => {

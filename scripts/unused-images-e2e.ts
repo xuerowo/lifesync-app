@@ -375,7 +375,7 @@ async function main() {
     requests.length = 0;
     const planText = await openPlan(app.p);
     log(`[e2e] 計畫畫面：${planText.replace(/\s+/g, ' ').slice(0, 400)}`);
-    add('計畫：3 張沒用到（兩邊都有 1、只在本機 1、只在雲端 1）', /有 3 張圖片/.test(planText) && /都有：1 張/.test(planText) && /只在這台電腦：1 張/.test(planText) && /只在雲端：1 張/.test(planText), planText.replace(/\s+/g, ' ').slice(0, 160));
+    add('計畫：3 張沒用到（兩邊都有 1、只在本機 1、只在雲端 1）', /有 3 張圖片/.test(planText) && /都有：1 張/.test(planText) && /只在這台：1 張/.test(planText) && /只在雲端：1 張/.test(planText), planText.replace(/\s+/g, ' ').slice(0, 160));
     add('計畫裡沒有有在用的圖', !planText.includes(SCENE.usedInPool) && !planText.includes(SCENE.pendingReward));
     const cancelText = await pressDelete(app.p, UNUSED_CANCELLED_TEXT);
     add('確認視窗取消：畫面說什麼都沒刪', cancelText.includes(UNUSED_CANCELLED_TEXT));
@@ -396,7 +396,7 @@ async function main() {
     await openPlan(app.p);
     const doneText = await pressDelete(app.p, '清好了');
     log(`[e2e] 結果：${doneText.replace(/\s+/g, ' ').slice(0, 400)}`);
-    add('畫面說清好了：刪掉 3 張（這台電腦 2 張、雲端 2 張）', /刪掉了 3 張/.test(doneText) && /這台電腦 2 張/.test(doneText) && /雲端 2 張/.test(doneText), doneText.replace(/\s+/g, ' ').slice(0, 160));
+    add('畫面說清好了：刪掉 3 張（這台 2 張、雲端 2 張）', /刪掉了 3 張/.test(doneText) && /這台 2 張/.test(doneText) && /雲端 2 張/.test(doneText), doneText.replace(/\s+/g, ' ').slice(0, 160));
     const problems = checkUnusedImagesRequests(requests, [`/gallery/${SCENE.unusedBoth}.e2ee`, `/gallery/${SCENE.unusedCloud}.e2ee`]);
     add('雲端的 DELETE 只出現在 /gallery/*.e2ee，而且只有沒用到的那兩個；沒碰資料夾、.dat、/LifeSync/', problems.length === 0, problems.join('；'));
     const localAfter = hashTree(gallery);
