@@ -102,7 +102,7 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 - **本機完整備份**：把資料和圖庫一起匯出，之後可以整份還原。為了安全，備份裡**不含**雲端密碼和主密碼，換電腦還原後要重新輸入雲端設定。電腦版打開「自動同步」後（和手機版）匯出的是一個 zip 檔，手機和電腦可以互相還原；zip **沒有加密**，請存在安全的地方。
 - **自動同步**：電腦和手機自動互相同步資料和圖庫，兩邊各自做的事都會留下，不會互相蓋掉。
-  - 電腦版要在設定頁最上面「雲端」卡片的「自動同步」開關打開它，App 會先自動做檢查才真的打開；沒打開時要自己按「上傳到雲端」備份（下一項）。隨時可以把開關關掉。第一次啟用的完整步驟在正式啟用指南（開發筆記，GitHub 上沒有）。
+  - 電腦版要在設定頁最上面「雲端」卡片的「自動同步」開關打開它，App 會先自動做檢查才真的打開；沒打開時要自己按「上傳到雲端」備份（下一項）。隨時可以把開關關掉。
   - 同步的時機：打開 App、切回視窗、改完資料 30 秒後、關掉 App 時；也可以按「立即同步」。
   - 上傳前一律用「資料加密主密碼」加密，雲端服務商看不到內容（圖片的檔名不會加密）。檔案放在雲端的 `LifeSync` 資料夾裡；以前的舊備份不改不刪。
   - 可以建立「存檔點」（像遊戲存檔，存在雲端），之後兩台一起讀回。
@@ -140,7 +140,7 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
   | 其他 | — | 設定頁最下面有「鬧鐘紀錄與小測試」 |
 
 - **簽名金鑰一定要備份**：正式版是用一把只存在打包那台電腦上的簽名金鑰簽名的（`npm run android:keystore` 建立，預設在 `%USERPROFILE%\.lifesync-signing\`），手機只肯讓同一把金鑰簽的新版蓋過去安裝。弄丟了就再也做不出能直接更新的版本，只能解除安裝再裝（手機上的資料會被刪掉）。請把整個資料夾備份到這台電腦以外的兩個地方；**不要**放進專案資料夾或上傳到 GitHub，裡面有密碼。
-- Google 預計 2027 年起要求所有 Android App 的開發者登記身分，沒登記的 App 安裝、更新時要多做一次手機上的設定（或用 USB 線由電腦安裝）。現況見手機版計畫決定 B。
+- Google 預計 2027 年起要求所有 Android App 的開發者登記身分，沒登記的 App 安裝、更新時要多做一次手機上的設定（或用 USB 線由電腦安裝）。
 
 ### 你的資料放在哪裡
 
@@ -169,11 +169,10 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 以下給想修改程式的人。
 
-
 ### 準備
 
 1. 安裝 [Node.js](https://nodejs.org/) 22.18 以上的版本，這是執行這個專案需要的工具（專案用 TypeScript 寫，開發時會直接用 Node 執行 `.ts` 檔，舊版 Node 不支援）。
-2. 在專案資料夾執行 `npm install`，下載需要的套件。npm 12 以後的安全設定比較嚴格，專案已經設定好，直接執行即可；原因見打包說明。
+2. 在專案資料夾執行 `npm install`，下載需要的套件。npm 12 以後的安全設定比較嚴格，專案已經設定好，直接執行即可（設定在 `.npmrc` 和 `package.json` 的 `allowScripts`）。
 
 ### 啟動
 
@@ -272,8 +271,6 @@ npm run activation:e2e # 電腦版「自動同步」開關從頭到尾的自動�
 - 模擬器的測試只操作測試版（`com.lifesync.app.test`），正式版一律拒絕；只用模擬器，實體手機要另外明確允許。
 - `activation:e2e` 自己開一個假雲端（`127.0.0.1:8766`）和沙盒，像用戶一樣按檢查清單啟用，App 自己重新開啟後接著測；全部放在系統暫存資料夾，不碰真實資料和真正的雲端。用法寫在 `scripts/activation-e2e.ts` 開頭。
 
-手動檢查清單在開發筆記裡，每一項都寫了怎麼操作、應該看到什麼。
-
 ### 打包安裝檔
 
 ```bash
@@ -284,7 +281,7 @@ npm run build
 
 - `LifeSync Setup ＜版本＞.exe`：安裝程式（版本號碼是 `package.json` 裡的 `version`）。
 - `LifeSync ＜版本＞.exe`：免安裝的可攜版。
-- `win-unpacked\`：解開後的程式資料夾。直接開裡面的 `LifeSync.exe` 會讀寫真正的資料；要測試的話，先設定 `LIFESYNC_DATA_DIR`，指令見打包說明第 4 節。
+- `win-unpacked\`：解開後的程式資料夾。直接開裡面的 `LifeSync.exe` 會讀寫真正的資料；要測試的話，先把 `LIFESYNC_DATA_DIR` 設成一個測試用的資料夾再開（PowerShell：`$env:LIFESYNC_DATA_DIR = "測試資料夾"; & "dist_electron\win-unpacked\LifeSync.exe"`）。
 
 其他注意事項：
 
@@ -305,7 +302,6 @@ npm run android:release    # 正式版：release\android\LifeSync-＜版本＞.a
 - 版本號跟著 `package.json` 的 `version`（電腦版和手機版一樣）。
 - `android:keystore`：在 `%USERPROFILE%\.lifesync-signing\` 建立 `lifesync-release.jks`（金鑰）、`keystore.properties`（隨機產生的密碼）和 `fingerprint.txt`（金鑰的指紋）。已經有就不會覆蓋，也拒絕放在專案資料夾裡。**建好後馬上把整個資料夾備份到這台電腦以外的地方**，原因見上面「Android 手機版」。
 - `android:release`：建置正式版的畫面（不含測試版才有的「鬧鐘紀錄與小測試」）、用那把金鑰簽名，再檢查簽名有效、指紋和 `fingerprint.txt` 一樣、App 代號和版本號正確，最後印出 APK 的 SHA-256（檔案的檢查碼）。沒有金鑰時會直接停下，不會做出沒簽名的正式版。
-- 細節和為什麼這樣做，見打包說明第 6 節。
 
 ### 清理資料裡的舊欄位（小心使用）
 
@@ -322,7 +318,7 @@ node scripts/clean-data.ts --file <資料檔路徑> --apply   # 真的寫入
 ### 使用的技術
 
 - **畫面**：React 19、Tailwind CSS、Framer Motion（動畫）、Lucide（圖示）
-- **桌面程式**：Electron 45，把網頁做的畫面包成 Windows 程式，並負責讀寫硬碟。Electron 官方只維護最新的三個大版本，所以大約每半年要升級一次，見打包說明。
+- **桌面程式**：Electron 45，把網頁做的畫面包成 Windows 程式，並負責讀寫硬碟。Electron 官方只維護最新的三個大版本，所以大約每半年要升級一次。
 - **手機程式**：Capacitor 8，把同一套畫面包成 Android App；存檔、雲端連線、專注計時的鬧鐘是另外用 Kotlin 和 Java 寫的原生程式（`android/`）
 - **建置與測試**：Vite、electron-builder、Vitest、ESLint
 - **瀏覽器模式的資料伺服器**：Express，只在開發時用

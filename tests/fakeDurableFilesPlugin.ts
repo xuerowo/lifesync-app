@@ -1,4 +1,4 @@
-// 測試用：放在記憶體裡的檔案外掛（src/platform/filesPlugin.ts 的 LifeSyncFiles），照 Kotlin 外掛的規則（plan.md WP2）：
+// 測試用：放在記憶體裡的檔案外掛（src/platform/filesPlugin.ts 的 LifeSyncFiles），照 Kotlin 外掛的規則（第 2 階段計畫 WP2）：
 // - root 'data'、'identity' 各自分開；路徑最多 3 層，每層 ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$，不准 . 和 ..，否則 INVALID_PATH
 // - 寫入是完整的（要嘛整個換上去，要嘛完全沒變）；上層資料夾自動建立；list 只列那一層的檔案，資料夾不存在時是空的
 // - rename 的目的地已經存在時 ALREADY_EXISTS；readText 保留 BOM
