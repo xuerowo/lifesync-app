@@ -2,10 +2,15 @@ import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import ErrorBoundary from '../src/components/Shared/ErrorBoundary.tsx';
+import { forgetSavedTabs, SAVED_TAB_KEYS } from '../src/utils/savedTabs.ts';
 
 // 測試環境沒有瀏覽器 DOM，所以直接呼叫元件的 render 檢查輸出內容
-const renderWithState = (state: { hasError?: boolean; error?: unknown }, children: ReactNode = '正常內容') => {
-  const boundary = new ErrorBoundary({ children });
+const renderWithState = (
+  state: { hasError?: boolean; error?: unknown },
+  children: ReactNode = '正常內容',
+  extra: { onLeave?: () => void; resetKey?: string } = {},
+) => {
+  const boundary = new ErrorBoundary({ children, ...extra });
   boundary.state = { ...boundary.state, ...state };
   const output = boundary.render();
   return typeof output === 'string' ? output : renderToStaticMarkup(output);
@@ -62,5 +67,43 @@ describe('ErrorBoundary', () => {
     new ErrorBoundary({}).componentDidCatch(new Error('boom'), { componentStack: 'at App' });
     expect(spy).toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it('重新載入前忘掉記住的分頁（不然會一直回到出錯的那一頁）', () => {
+    const removed: string[] = [];
+    forgetSavedTabs({ removeItem: (key: string) => { removed.push(key); } });
+    expect(removed).toEqual([...SAVED_TAB_KEYS]);
+    expect(removed).toEqual(['activeTab', 'taskSubTab', 'rewardSubTab']);
+  });
+
+  it('localStorage 不能用時也不會丟錯', () => {
+    expect(() => forgetSavedTabs({ removeItem: () => { throw new Error('denied'); } })).not.toThrow();
+    expect(() => forgetSavedTabs(null)).not.toThrow();
+  });
+
+  it('分頁內容出錯（有 onLeave）時只在原地顯示說明，提示可以切到其他分頁', () => {
+    const html = renderWithState({ hasError: true, error: new Error('boom') }, '正常內容', { onLeave: () => {} });
+    expect(html).toContain('這個畫面發生錯誤，你的資料不受影響');
+    expect(html).toContain('到「設定」還原備份');
+    expect(html).toContain('回到第一個分頁');
+    expect(html).toContain('boom');
+    expect(html).not.toContain('重新載入');
+    expect(html).not.toContain('正常內容');
+  });
+
+  it('出錯後 resetKey 變了（換了分頁）就清掉錯誤；沒變或沒出錯時不動', () => {
+    const boundary = new ErrorBoundary({ children: 'x', resetKey: 'tasks/history/lottery' });
+    const setState = vi.fn();
+    boundary.setState = setState;
+    boundary.state = { hasError: true, error: new Error('boom') };
+    boundary.componentDidUpdate({ resetKey: 'tasks/history/lottery' });
+    expect(setState).not.toHaveBeenCalled();
+    boundary.componentDidUpdate({ resetKey: 'tasks/list/lottery' });
+    expect(setState).toHaveBeenCalledWith({ hasError: false, error: null });
+
+    const healthy = new ErrorBoundary({ children: 'x', resetKey: 'b' });
+    healthy.setState = vi.fn();
+    healthy.componentDidUpdate({ resetKey: 'a' });
+    expect(healthy.setState).not.toHaveBeenCalled();
   });
 });
