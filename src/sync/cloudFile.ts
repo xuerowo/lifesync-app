@@ -55,7 +55,7 @@ export const LSYNC_MAX_PLAIN_BYTES = 256 * 1024 * 1024;
  * 讀雲端檔失敗的原因（固定的代碼，畫面和同步流程照它決定怎麼處理）：
  * - LSYNC_NOT_LSYNC：開頭不是 'LSYNC'，不是這種檔案
  * - LSYNC_TRUNCATED：檔案比檔頭說的短（上傳或下載到一半）
- * - LSYNC_CORRUPT：檔頭格式不對、檢查碼不對、檔案比檔頭說的長、解密後的內容不是正確的資料
+ * - LSYNC_CORRUPT：檔頭格式不對、檢查碼不對、檔案比檔頭說的長、解密後解壓縮失敗或解開後太大、內容不是正確的資料
  * - LSYNC_HEADER_TOO_NEW：檔頭版本比這個程式新
  * - LSYNC_FORMAT_TOO_NEW：資料格式版本比這個程式新（要更新程式）
  * - LSYNC_UNSUPPORTED_KDF：PBKDF2 次數不是這個程式支援的
@@ -225,7 +225,10 @@ async function readAll(stream: ReadableStream<Uint8Array>, limit: number): Promi
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > limit) throw new RangeError('too large');
+      if (total > limit) {
+        await reader.cancel();
+        throw new RangeError('too large');
+      }
       chunks.push(value);
     }
   } finally {
@@ -299,7 +302,7 @@ export interface DecodeLsyncOptions {
 }
 
 /**
- * 解開雲端檔。依序檢查：檔頭格式與長度 → 檢查碼 → 格式版本 → PBKDF2 次數 → 資料組 → 主密碼 → 內容與檔頭一致。
+ * 解開雲端檔。依序檢查：檔頭格式與長度 → 檢查碼 → 格式版本 → PBKDF2 次數 → 資料組 → 主密碼 → 解壓縮（壓縮過的檔）→ 內容與檔頭一致。
  * 失敗時丟 LsyncError，代碼見 LsyncErrorCode。
  */
 export async function decodeLsync(

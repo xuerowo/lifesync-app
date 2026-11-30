@@ -12,7 +12,7 @@ import {
 } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
 import type { CloudDoc, SyncMetaShared } from '../src/sync/model.ts';
-import { decryptBytes, encryptData } from '../src/utils/crypto.ts';
+import { clearKeyCacheForTest, decryptBytes, encryptData } from '../src/utils/crypto.ts';
 
 const PASSWORD = '測試用主密碼 correct horse';
 const DATA_SET = '0123456789abcdef';
@@ -154,9 +154,18 @@ describe('encodeLsync / decodeLsync（雲端同步檔）', () => {
     expect((await decodeLsync(big, PASSWORD)).doc).toEqual(doc);
   });
 
+  it('同一個 salt 先用錯的主密碼、再用對的：記住的金鑰不會拿錯，照樣解得開', async () => {
+    clearKeyCacheForTest();
+    expect(await codeOf(decodeLsync(file, 'wrong password'))).toBe('LSYNC_WRONG_PASSWORD');
+    expect((await decodeLsync(file, PASSWORD)).doc).toEqual(sampleDoc());
+    expect(await codeOf(decodeLsync(file, 'wrong password'))).toBe('LSYNC_WRONG_PASSWORD');
+    expect((await decodeLsync(file, PASSWORD)).doc).toEqual(sampleDoc());
+  });
+
   it('同一個主密碼連續加密：沿用同一個 salt（金鑰只算一次），IV 每次都不同', async () => {
+    const first = await encodeLsync(sampleDoc(), PASSWORD);
     const again = await encodeLsync(sampleDoc(), PASSWORD);
-    const a = file.subarray(peekHeader(file).payloadOffset);
+    const a = first.subarray(peekHeader(first).payloadOffset);
     const b = again.subarray(peekHeader(again).payloadOffset);
     expect(Array.from(a.subarray(0, 16))).toEqual(Array.from(b.subarray(0, 16)));
     expect(Array.from(a.subarray(16, 28))).not.toEqual(Array.from(b.subarray(16, 28)));

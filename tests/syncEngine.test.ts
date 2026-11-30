@@ -626,6 +626,15 @@ describe('versions, clocks and download cost', () => {
     expect(outcome.stats.uploaded).toBe(true);
     expect(reopened.transport.counts.mkcol).toBe(0);
 
+    // 只有 versions/ 不見了（sync/ 和這台的檔都在）：要存舊版時才建，照樣存舊版、上傳
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync', 'versions'), { recursive: true, force: true });
+    const noVersions = reopened.cloneTo(server.url, { now: () => Date.now() + 11 * 60_000 });
+    noVersions.edit(addTickets(1));
+    const kept = expectSynced(await noVersions.engine.sync());
+    expect(kept.stats.uploaded).toBe(true);
+    expect(kept.stats.versionsCreated).toBe(1);
+    expect(cloudFiles('LifeSync/sync/versions')).toHaveLength(1);
+
     // 雲端的同步資料夾被整個刪掉：列清單時發現不見了才建，照樣上傳
     fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync'), { recursive: true, force: true });
     const again = a.cloneTo(server.url);

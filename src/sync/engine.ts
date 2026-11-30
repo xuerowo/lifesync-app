@@ -793,7 +793,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         }
         docs.push(doc);
       }
-      // 確定要加入了：加入後會上傳這台的檔，資料夾要在（預設的流程開頭已經建好，這裡不會再做一次）
+      // 確定要加入了：加入後會上傳這台的檔，資料夾要在（加入只有一次，多跑這幾趟無妨；建過了就不再做）
       await ensureSyncDirs();
       let deviceId = (await identity.get()).deviceId;
       const taken = new Set(docs.flatMap((d) => [d[SYNC_META_KEY].deviceId, ...(d[SYNC_META_KEY].retired ?? [])]));

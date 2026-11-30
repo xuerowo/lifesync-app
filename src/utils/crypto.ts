@@ -6,7 +6,7 @@
 const ITERATIONS = 100000;
 const ALGO = 'AES-GCM';
 
-/** decryptData 解不開時，丟出的錯誤所帶的 code */
+/** decryptData、decryptBytes 解不開時，丟出的錯誤所帶的 code */
 export const DECRYPT_FAILED = 'DECRYPT_FAILED';
 
 /**
@@ -41,10 +41,11 @@ type DerivedKey = Awaited<ReturnType<typeof deriveKeyUncached>>;
 /**
  * 算過的金鑰（同一個密碼＋鹽值算出來的一定一樣，記住就不必再算十萬次）。
  * 同步每次都要解開雲端檔、再加密自己的檔，手機上每算一次要零點幾秒。
- * 用鹽值當索引、另外記密碼：密碼不同時重算並換掉。最多記 KEY_CACHE_LIMIT 把，最舊的先丟。
+ * 用鹽值當索引、另外記密碼：密碼不同時重算並換掉。最多記 KEY_CACHE_LIMIT 把，最久沒用的先丟
+ * （列存檔點時一次會解二十幾個各有 salt 的檔，上限要比這多，才不會把這台正在用的那把擠掉）。
  * 金鑰不可匯出（extractable: false），只存在這個程式的記憶體裡。
  */
-const KEY_CACHE_LIMIT = 16;
+const KEY_CACHE_LIMIT = 64;
 const keyCache = new Map<string, { password: string; key: Promise<DerivedKey> }>();
 
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
