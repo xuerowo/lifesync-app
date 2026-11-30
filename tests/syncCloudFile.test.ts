@@ -12,7 +12,7 @@ import {
 } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
 import type { CloudDoc, SyncMetaShared } from '../src/sync/model.ts';
-import { decryptData, encryptData } from '../src/utils/crypto.ts';
+import { decryptBytes, encryptData } from '../src/utils/crypto.ts';
 
 const PASSWORD = '測試用主密碼 correct horse';
 const DATA_SET = '0123456789abcdef';
@@ -65,6 +65,26 @@ async function withFixedDigest(bytes: Uint8Array): Promise<Uint8Array> {
   return out;
 }
 
+/** gzip 解壓縮（測試自己解，不經過 decodeLsync） */
+async function gunzipBytes(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+
+/**
+ * 用新檔的檔頭、換上別的加密內容做出一個檔（檔案格式欄位、內容長度、檢查碼都跟著改）。
+ * fileFormat 1 + 沒壓縮的 JSON ＝ 改版前（還沒壓縮）的舊檔
+ */
+async function withPayload(base: Uint8Array, fileFormat: number, payload: Uint8Array): Promise<Uint8Array> {
+  const { payloadOffset } = peekHeader(base);
+  const out = new Uint8Array(payloadOffset + payload.length);
+  out.set(base.subarray(0, payloadOffset));
+  const view = new DataView(out.buffer);
+  view.setUint16(8, fileFormat);
+  view.setUint32(22, payload.length);
+  out.set(payload, payloadOffset);
+  return withFixedDigest(out);
+}
+
 let file: Uint8Array;
 
 beforeAll(async () => {
@@ -98,11 +118,50 @@ describe('encodeLsync / decodeLsync（雲端同步檔）', () => {
     expect(new TextDecoder().decode(file.subarray(0, 5))).toBe('LSYNC');
   });
 
-  it('檔頭後面就是 src/utils/crypto.ts 的格式（salt16|iv12|密文+驗證碼），可以直接用 decryptData 解開', async () => {
+  it('檔頭後面就是 src/utils/crypto.ts 的格式（salt16|iv12|密文+驗證碼），解開後是 gzip 壓縮過的 JSON', async () => {
     const h = peekHeader(file);
     expect(h.payloadLength).toBeGreaterThanOrEqual(LSYNC_MIN_PAYLOAD);
-    const text = await decryptData(file.subarray(h.payloadOffset), PASSWORD);
+    expect(h.compressed).toBe(true);
+    const packed = await decryptBytes(file.subarray(h.payloadOffset), PASSWORD);
+    const text = new TextDecoder().decode(await gunzipBytes(packed));
     expect(JSON.parse(text)).toEqual(sampleDoc());
+  });
+
+  it('壓縮過的檔，檔頭的檔案格式欄位是 資料格式版本 + 1（舊版程式只認得 1，會當成「格式太新」跳過、提示更新）', () => {
+    expect(new DataView(file.buffer, file.byteOffset).getUint16(8)).toBe(2);
+    expect(peekHeader(file)).toMatchObject({ formatVersion: 1, compressed: true });
+  });
+
+  it('改版前沒壓縮的舊檔（檔案格式 1）照樣讀得懂', async () => {
+    const plain = new Uint8Array(await encryptData(JSON.stringify(sampleDoc()), PASSWORD));
+    const legacy = await withPayload(file, 1, plain);
+    expect(peekHeader(legacy)).toMatchObject({ formatVersion: 1, compressed: false });
+    const { doc, header } = await decodeLsync(legacy, PASSWORD);
+    expect(doc).toEqual(sampleDoc());
+    expect(header.compressed).toBe(false);
+  });
+
+  it('標成壓縮、內容卻不是 gzip：LSYNC_CORRUPT（不是主密碼不對）', async () => {
+    const notGzip = new Uint8Array(await encryptData(JSON.stringify(sampleDoc()), PASSWORD));
+    expect(await codeOf(decodeLsync(await withPayload(file, 2, notGzip), PASSWORD))).toBe('LSYNC_CORRUPT');
+  });
+
+  it('重複多的內容壓縮後小很多', async () => {
+    const notes = Array.from({ length: 2000 }, (_, i) => ({ id: `n${i}`, title: `第 ${i} 篇筆記`, content: '今天讀了第三章，重點整理如下。' }));
+    const doc = sampleDoc({}, { notes });
+    const big = await encodeLsync(doc, PASSWORD);
+    expect(big.length).toBeLessThan(JSON.stringify(doc).length / 4);
+    expect((await decodeLsync(big, PASSWORD)).doc).toEqual(doc);
+  });
+
+  it('同一個主密碼連續加密：沿用同一個 salt（金鑰只算一次），IV 每次都不同', async () => {
+    const again = await encodeLsync(sampleDoc(), PASSWORD);
+    const a = file.subarray(peekHeader(file).payloadOffset);
+    const b = again.subarray(peekHeader(again).payloadOffset);
+    expect(Array.from(a.subarray(0, 16))).toEqual(Array.from(b.subarray(0, 16)));
+    expect(Array.from(a.subarray(16, 28))).not.toEqual(Array.from(b.subarray(16, 28)));
+    const other = await encodeLsync(sampleDoc(), 'another password');
+    expect(Array.from(other.subarray(peekHeader(other).payloadOffset).subarray(0, 16))).not.toEqual(Array.from(a.subarray(0, 16)));
   });
 
   it('存檔序號最大可以到 2^53-1', async () => {

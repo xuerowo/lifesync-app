@@ -7,11 +7,13 @@
 //
 // 一次同步（sync()）的步驟，每一步都可以安全重試（失敗就停，下次從頭來；合併重做幾次結果都一樣）：
 //  1. host.flushSave()：還沒寫的存檔先寫
-//  2. MKCOL /LifeSync/、/LifeSync/sync/、/LifeSync/sync/versions/（成功一次後這個引擎就不再做，路徑不見了再做）
-//  3. PROPFIND /LifeSync/sync/：回應的 Date 標頭和本機時間差超過 5 分鐘只提醒（A3）
+//  2. （不先建資料夾：雲端很遠，每多一趟就多等零點幾秒）
+//  3. PROPFIND /LifeSync/sync/：回應的 Date 標頭和本機時間差超過 5 分鐘只提醒（A3）；
+//     資料夾不存在時才 MKCOL /LifeSync/、/LifeSync/sync/、/LifeSync/sync/versions/ 再列一次
+//     （這台還沒轉換、又不准轉換時不建，plan D5）
 //  4. 依「清單」決定（S1-5）：
 //     - 這台還沒轉換、雲端沒有任何裝置檔 → 轉換（convertLegacy），整組資料只有這一次
-//       （allowConvert: false 的這台〔手機〕不轉換：擋下 cloudEmpty；這時第 2 步也不做，雲端什麼都不寫，plan D5）
+//       （allowConvert: false 的這台〔手機〕不轉換：擋下 cloudEmpty；這時也不建資料夾，雲端什麼都不寫，plan D5）
 //     - 這台還沒轉換、雲端有裝置檔 → 每個檔都要讀得懂、同一組、主密碼對，才加入（bootstrapFromCloud）；
 //       任何一個讀不懂（主密碼不對、格式太新、壞掉、清單讀不到）都擋下，絕不另建一組資料
 //     - 這台已經轉換：雲端有另一組資料（dataSetId 不同，看明文檔頭就知道，不必主密碼）→ 整次同步擋下，等用戶選
@@ -24,6 +26,7 @@
 //  8. host.waitForCommit()：等裝進去的結果寫進資料檔；上傳的一律是已經寫進資料檔的狀態（S1-3b）
 //  9. 寫進資料檔的狀態和雲端上這台的檔不同才上傳：
 //     這台最新的舊版超過 10 分鐘 → 先 COPY 目前的檔到 versions/（不支援時下載再上傳）；
+//     這次開著程式時已經知道最新的舊版還不到 10 分鐘，就連 versions/ 都不列（少跑一趟，也不清理）；
 //     PUT <id>.lsync.tmp → MOVE 蓋掉正式檔（不支援時直接 PUT 正式檔）；記下上傳的雜湊（A4）；
 //     依時間清理這台（含換掉的舊代號）的舊版（selectVersionsToPrune）
 // 10. 沒網路時建立的存檔點補傳，自動存檔點超過 5 個的刪掉
@@ -432,6 +435,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
   /** 存檔點檔名 → 說明（解密過的） */
   const savepointInfo = new Map<string, SavepointInfo | { error: string }>();
   let dirsReady = false;
+  /** 裝置代號 → 這個引擎知道的、這台最新一份舊版的時間（列過 versions/ 或剛存了舊版時記下） */
+  const latestVersionAt = new Map<DeviceId, number>();
   /** 最後一次列 /LifeSync/sync/ 時伺服器的時間（沒有 Date 標頭時用本機時間） */
   let lastListingTime = 0;
   let current: Promise<SyncOutcome> | null = null;
@@ -667,15 +672,20 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     if (bytes.byteLength > LARGE_UPLOAD_WARN_BYTES) notices.push({ kind: 'uploadLarge', size: bytes.byteLength, limit: MAX_DEVICE_FILE_BYTES });
     const hash = await sha256Hex(bytes);
     let versionNames: string[] | null = null;
-    if (existing) {
+    const nowMs = now();
+    const knownLatest = latestVersionAt.get(deviceId);
+    const versionMaybeDue = knownLatest === undefined || nowMs < knownLatest || nowMs - knownLatest >= VERSION_MIN_INTERVAL_MS;
+    if (existing && versionMaybeDue) {
       versionNames = await step('listVersions', async () => (await listOrCreate(VERSIONS_DIR)).filter((e) => !e.isDir).map((e) => e.name));
       const latest = latestVersionOf(versionNames, deviceId);
-      const nowMs = now();
       if (!latest || nowMs - latest.time >= VERSION_MIN_INTERVAL_MS) {
         const name = nextVersionFileName(deviceId, new Date(nowMs), versionNames);
         await step('copyVersion', () => copyFile(deviceFilePath(deviceId), versionFilePath(name), existing.bytes));
         versionNames.push(name);
         stats.versionsCreated += 1;
+        latestVersionAt.set(deviceId, nowMs);
+      } else {
+        latestVersionAt.set(deviceId, latest.time);
       }
     }
     // 先記下：MOVE 回錯誤、但伺服器其實換好了的時候，下次同步才認得出這是自己的檔（不必換代號）
@@ -715,8 +725,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       } catch (error) {
         throw new StepError('flush', error);
       }
-      // 不准轉換、還沒開始新同步的這台：先只看雲端（雲端是空的時什麼都不寫）；加入時才建資料夾
-      if (mayCreateDirs()) await ensureSyncDirs();
+      // 不先建資料夾（每多一趟就多等）：列清單時發現不存在才建；不准轉換、還沒開始新同步的這台不建
+      //（雲端是空的時什麼都不寫），加入時才建
       const items = await listSyncDir(notices);
       const local = host.getLocal();
       if (local.kind === 'unavailable') return { status: 'blocked', reason: 'localUnavailable', notices, stats };

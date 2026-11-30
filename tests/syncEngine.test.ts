@@ -342,7 +342,10 @@ describe('file size limits', () => {
   it('warns before this device uploads a file past the warning size', async () => {
     const a = device(smallData(1));
     expectSynced(await a.engine.sync());
-    a.edit((d) => ({ ...d, notes: [...d.notes, { id: 'huge', title: '很大的筆記', content: 'x'.repeat(LARGE_UPLOAD_WARN_BYTES), createdAt: '2026-11-20T00:00:00.000Z' }] }));
+    // 上傳前會壓縮：用壓不小的亂數內容（base64，壓縮後約剩 3/4），才會真的超過提醒的大小
+    const random = Buffer.alloc(Math.ceil(LARGE_UPLOAD_WARN_BYTES * 1.5));
+    for (let at = 0; at < random.length; at += 65536) crypto.getRandomValues(random.subarray(at, at + 65536));
+    a.edit((d) => ({ ...d, notes: [...d.notes, { id: 'huge', title: '很大的筆記', content: random.toString('base64'), createdAt: '2026-11-20T00:00:00.000Z' }] }));
     const outcome = expectSynced(await a.engine.sync());
     expect(outcome.stats.uploaded).toBe(true);
     expect(outcome.notices).toContainEqual(expect.objectContaining({ kind: 'uploadLarge', limit: MAX_DEVICE_FILE_BYTES }));
@@ -588,6 +591,48 @@ describe('versions, clocks and download cost', () => {
     const oldest = Math.min(...versions.map((n) => parseVersionFileName(n)!.time));
     expect(t - oldest).toBeLessThan(14 * 86_400_000);
   }, 180_000);
+
+  it('within 10 minutes of the last version, an upload does not even list versions/ (one round trip less)', async () => {
+    let t = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const a = device(smallData(1), { now: () => t });
+    expectSynced(await a.engine.sync());
+    a.edit(addTickets(1));
+    t += 60_000;
+    expect(expectSynced(await a.engine.sync()).stats.versionsCreated).toBe(1);
+
+    a.edit(addTickets(1));
+    t += 3 * 60_000;
+    a.transport.resetCounts();
+    const quick = expectSynced(await a.engine.sync());
+    expect(quick.stats.uploaded).toBe(true);
+    expect(quick.stats.versionsCreated).toBe(0);
+    expect(a.transport.log.filter((e) => e.op === 'list').map((e) => e.path)).toEqual(['/LifeSync/sync/']);
+
+    // 過了 10 分鐘：再列一次、存新的舊版
+    a.edit(addTickets(1));
+    t += 10 * 60_000;
+    a.transport.resetCounts();
+    expect(expectSynced(await a.engine.sync()).stats.versionsCreated).toBe(1);
+    expect(a.transport.counts.list).toBe(2);
+    expect(cloudFiles('LifeSync/sync/versions')).toHaveLength(2);
+  }, T);
+
+  it('a reopened app does not MKCOL folders that already exist, and recreates them when they are gone', async () => {
+    const a = device(smallData(1));
+    expectSynced(await a.engine.sync());
+    const reopened = a.cloneTo(server.url);
+    reopened.edit(addTickets(1));
+    const outcome = expectSynced(await reopened.engine.sync());
+    expect(outcome.stats.uploaded).toBe(true);
+    expect(reopened.transport.counts.mkcol).toBe(0);
+
+    // 雲端的同步資料夾被整個刪掉：列清單時發現不見了才建，照樣上傳
+    fs.rmSync(path.join(server.davDir, 'LifeSync', 'sync'), { recursive: true, force: true });
+    const again = a.cloneTo(server.url);
+    expectSynced(await again.engine.sync());
+    expect(again.transport.counts.mkcol).toBeGreaterThan(0);
+    expect(cloudFiles('LifeSync/sync')).toContain(`${again.deviceId}.lsync`);
+  }, T);
 
   it('warns about clock skew from the Date header but still syncs', async () => {
     const a = device(smallData(1), { now: () => Date.now() + 10 * 60_000 });

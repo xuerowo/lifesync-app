@@ -2,6 +2,8 @@
 //
 // 檔案 = 明文檔頭 + 加密內容。加密內容沿用 src/utils/crypto.ts 的格式（PBKDF2-SHA256 十萬次、AES-256-GCM）：
 //   salt(16) | iv(12) | 密文 + 驗證碼(16)
+// 加密前的內容是 JSON；新寫的檔先用 gzip 壓縮再加密（約小 6 倍，同步時上傳、下載都快很多）。
+// 同一台在程式開著的期間沿用同一個 salt（每次 IV 都是新的），金鑰只要算一次（src/utils/crypto.ts 的 reuseSalt）。
 // 明文檔頭不用主密碼就能讀：列出雲端檔時就能知道是哪組資料、哪台裝置、第幾次存檔、格式版本，
 // 也才分得出「主密碼不對」「另一組資料」「檔案壞了或上傳到一半」（第 1 階段計畫草稿 S1-5、第 1 階段計畫修訂 A4）。
 //
@@ -9,7 +11,9 @@
 //   0   5  'LSYNC'（ASCII）
 //   5   1  檔頭版本（目前 1；比這個新的讀不懂，回 LSYNC_HEADER_TOO_NEW）
 //   6   2  檔頭其餘部分的長度 N（從第 8 個位元組算到檢查碼結束）
-//   8   2  資料格式版本（_sync.formatVersion）
+//   8   2  檔案格式：1 = 資料格式版本 1、內容沒壓縮（舊檔，仍然讀得懂）；
+//          2 以上 = 內容先 gzip 壓縮再加密，資料格式版本（_sync.formatVersion）是這個值減 1。
+//          舊版程式只認得 1，讀到 2 會照「資料格式比這個程式新」處理：跳過那個檔、提示要更新，不會讀錯
 //   10  4  PBKDF2 次數（目前固定 100000）
 //   14  8  存檔序號（_sync.saveNo，不超過 2^53-1）
 //   22  4  加密內容的長度（位元組）
@@ -22,7 +26,7 @@
 // - 解密後再核對內容裡的 _sync 和檔頭一致（檔頭沒有加密，被改過時這裡會發現）
 // 純 TypeScript（加密用 WebCrypto，電腦版畫面和 Android WebView 都有），手機和電腦共用。
 
-import { DECRYPT_FAILED, decryptData, encryptData } from '../utils/crypto.ts';
+import { DECRYPT_FAILED, decryptBytes, encryptData } from '../utils/crypto.ts';
 import { isHlc } from './hlc.ts';
 import type { Hlc } from './hlc.ts';
 import { isDataSetId, isDeviceId } from './model.ts';
@@ -42,6 +46,10 @@ const DIGEST_LENGTH = 32;
 /** 加密內容最短的長度：salt 16 + iv 12 + 驗證碼 16（內容是空的時候） */
 export const LSYNC_MIN_PAYLOAD = 16 + 12 + 16;
 const MAX_U32 = 0xffffffff;
+/** 檔頭「檔案格式」欄位是 1 時：沒壓縮的舊檔 */
+const PLAIN_FILE_FORMAT = 1;
+/** 解壓縮後最多多大（防止壞掉或惡意的檔解開後大到吃光記憶體）；正常的資料遠小於這個 */
+export const LSYNC_MAX_PLAIN_BYTES = 256 * 1024 * 1024;
 
 /**
  * 讀雲端檔失敗的原因（固定的代碼，畫面和同步流程照它決定怎麼處理）：
@@ -83,7 +91,10 @@ export function isLsyncError(err: unknown, code?: LsyncErrorCode): err is LsyncE
 /** 明文檔頭 */
 export interface LsyncHeader {
   headerVersion: number;
+  /** 資料格式版本（_sync.formatVersion；不是檔頭裡原本的欄位值，見檔案開頭的說明） */
   formatVersion: number;
+  /** 內容有沒有先 gzip 壓縮再加密 */
+  compressed: boolean;
   iterations: number;
   dataSetId: DataSetId;
   deviceId: DeviceId;
@@ -124,7 +135,7 @@ function parseHeader(b: Uint8Array): ParsedHeader {
   const digestOffset = payloadOffset - DIGEST_LENGTH;
 
   let at = PREFIX_LENGTH;
-  const formatVersion = view.getUint16(at);
+  const fileFormat = view.getUint16(at);
   const iterations = view.getUint32(at + 2);
   const saveHi = view.getUint32(at + 6);
   const saveLo = view.getUint32(at + 10);
@@ -148,7 +159,9 @@ function parseHeader(b: Uint8Array): ParsedHeader {
 
   if (saveHi > 0x1fffff) fail('LSYNC_CORRUPT', '同步檔的存檔序號不正確');
   const saveNo = saveHi * 2 ** 32 + saveLo;
-  if (formatVersion === 0 || iterations === 0) fail('LSYNC_CORRUPT', '同步檔的檔頭欄位不正確');
+  if (fileFormat === 0 || iterations === 0) fail('LSYNC_CORRUPT', '同步檔的檔頭欄位不正確');
+  const compressed = fileFormat !== PLAIN_FILE_FORMAT;
+  const formatVersion = compressed ? fileFormat - 1 : fileFormat;
   if (!isDataSetId(dataSetId) || !isDeviceId(deviceId) || !isHlc(clock)) fail('LSYNC_CORRUPT', '同步檔的檔頭欄位不正確');
   if (payloadLength < LSYNC_MIN_PAYLOAD) fail('LSYNC_CORRUPT', '同步檔的加密內容長度不正確');
 
@@ -157,7 +170,7 @@ function parseHeader(b: Uint8Array): ParsedHeader {
   if (b.length > expected) fail('LSYNC_CORRUPT', '同步檔比檔頭說的長');
 
   return {
-    header: { headerVersion, formatVersion, iterations, dataSetId, deviceId, saveNo, clock, payloadOffset, payloadLength },
+    header: { headerVersion, formatVersion, compressed, iterations, dataSetId, deviceId, saveNo, clock, payloadOffset, payloadLength },
     digestOffset,
   };
 }
@@ -193,7 +206,7 @@ function checkDocForUpload(doc: CloudDoc): void {
   if (!isPlainObject(meta)) throw new TypeError('encodeLsync: 缺少 _sync');
   if (Object.prototype.hasOwnProperty.call(meta, 'base')) throw new TypeError('encodeLsync: _sync.base 只在本機，不能上傳');
   const { formatVersion, dataSetId, deviceId, saveNo, clock } = meta;
-  if (!Number.isInteger(formatVersion) || (formatVersion as number) < 1 || (formatVersion as number) > 0xffff) {
+  if (!Number.isInteger(formatVersion) || (formatVersion as number) < 1 || (formatVersion as number) > 0xfffe) {
     throw new TypeError(`encodeLsync: formatVersion 不正確：${String(formatVersion)}`);
   }
   if (!isDataSetId(dataSetId)) throw new TypeError(`encodeLsync: dataSetId 不正確：${String(dataSetId)}`);
@@ -202,14 +215,57 @@ function checkDocForUpload(doc: CloudDoc): void {
   if (!isHlc(clock)) throw new TypeError(`encodeLsync: clock 不是 HLC：${String(clock)}`);
 }
 
+/** 整段資料流讀成一個 Uint8Array；超過 limit 時丟 RangeError */
+async function readAll(stream: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) throw new RangeError('too large');
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/** gzip 壓縮（CompressionStream：電腦版畫面、主程序、Android WebView 都有） */
+async function gzip(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  return readAll(stream, Number.MAX_SAFE_INTEGER);
+}
+
+/** gzip 解壓縮；不是 gzip、或解開後超過 LSYNC_MAX_PLAIN_BYTES 時丟 LSYNC_CORRUPT */
+async function gunzip(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await readAll(stream, LSYNC_MAX_PLAIN_BYTES);
+  } catch (e) {
+    if (e instanceof RangeError) fail('LSYNC_CORRUPT', '同步檔解壓縮後太大', e);
+    fail('LSYNC_CORRUPT', '同步檔的內容解壓縮失敗', e);
+  }
+}
+
 /**
- * 把要上傳的內容（資料 + _sync，不含 base 和只屬於這台的欄位）加密成雲端檔。
+ * 把要上傳的內容（資料 + _sync，不含 base 和只屬於這台的欄位）壓縮、加密成雲端檔。
  * 檔頭的值取自 doc._sync。內容不合規則時丟 TypeError（程式寫錯，不是使用者的問題）。
  */
 export async function encodeLsync(doc: CloudDoc, password: string): Promise<Uint8Array<ArrayBuffer>> {
   checkDocForUpload(doc);
   const meta = doc[SYNC_META_KEY];
-  const payload = new Uint8Array(await encryptData(JSON.stringify(doc), password));
+  const packed = await gzip(new TextEncoder().encode(JSON.stringify(doc)));
+  const payload = new Uint8Array(await encryptData(packed, password, { reuseSalt: true }));
   if (payload.length > MAX_U32) throw new RangeError('encodeLsync: 內容太大');
 
   const strings = [meta.dataSetId, meta.deviceId, meta.clock];
@@ -221,7 +277,7 @@ export async function encodeLsync(doc: CloudDoc, password: string): Promise<Uint
   out[5] = LSYNC_HEADER_VERSION;
   view.setUint16(6, bodyLength);
   let at = PREFIX_LENGTH;
-  view.setUint16(at, meta.formatVersion);
+  view.setUint16(at, meta.formatVersion + 1); // 壓縮過的檔：檔案格式 = 資料格式版本 + 1
   view.setUint32(at + 2, LSYNC_PBKDF2_ITERATIONS);
   view.setUint32(at + 6, Math.floor(meta.saveNo / 2 ** 32));
   view.setUint32(at + 10, meta.saveNo % 2 ** 32);
@@ -265,17 +321,18 @@ export async function decodeLsync(
     fail('LSYNC_DIFFERENT_DATA_SET', '同步檔屬於另一組資料');
   }
 
-  let text: string;
+  let plain: Uint8Array<ArrayBuffer>;
   try {
-    text = await decryptData(b.subarray(header.payloadOffset), password);
+    plain = await decryptBytes(b.subarray(header.payloadOffset), password);
   } catch (e) {
     if ((e as { code?: unknown } | null)?.code === DECRYPT_FAILED) fail('LSYNC_WRONG_PASSWORD', '主密碼不正確', e);
     throw e;
   }
+  if (header.compressed) plain = await gunzip(plain);
 
   let doc: unknown;
   try {
-    doc = JSON.parse(text);
+    doc = JSON.parse(new TextDecoder().decode(plain));
   } catch (e) {
     fail('LSYNC_CORRUPT', '同步檔的內容不是正確的資料', e);
   }
