@@ -46,6 +46,8 @@ describe('結算（修過：期間撤銷或刪掉的紀錄照樣給券；不領�
     ),
     // 結算時還在的紀錄（其他的在期間被撤銷或刪掉）
     kept: fc.subarray(recordIds),
+    // 紀錄現在記的券數：一般是 0（還沒給），舊版或異常資料可能不是 0
+    keptTickets: fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 4, maxLength: 4 }),
     others: fc.array(fc.record({ id: fc.constantFrom('o1', 'o2'), rewardTickets: fc.integer({ min: 0, max: 5 }) }), { maxLength: 2 }),
     workSeconds: fc.integer({ min: 0, max: 400 * 60 }),
     tickets: fc.integer({ min: -5, max: 30 }),
@@ -54,10 +56,10 @@ describe('結算（修過：期間撤銷或刪掉的紀錄照樣給券；不領�
 
   it('只給還在的紀錄、每筆最多一次；領取時券和紀錄都照實記，不領取時紀錄記 0、券不變', () => {
     fc.assert(
-      fc.property(scenarioArb, ({ events, kept, others, workSeconds, tickets, claim }) => {
+      fc.property(scenarioArb, ({ events, kept, keptTickets, others, workSeconds, tickets, claim }) => {
         const at = (id: string) => `2026-12-01T00:00:0${recordIds.indexOf(id)}.000Z`;
         const taskHistory: TaskHistoryRecord[] = [
-          ...kept.map((id) => ({ id, taskId: `task-${id}`, completedAt: at(id), rewardTickets: 0 })),
+          ...kept.map((id) => ({ id, taskId: `task-${id}`, completedAt: at(id), rewardTickets: keptTickets[recordIds.indexOf(id)] })),
           ...others.map((o, i) => ({ ...o, id: `${o.id}-${i}`, taskId: 'other', completedAt: '2026-11-01T00:00:00.000Z' })),
         ];
         const timeline: PomodoroEvent[] = events.map((e) =>
@@ -77,10 +79,11 @@ describe('結算（修過：期間撤銷或刪掉的紀錄照樣給券；不領�
         if (claim) {
           expect(after.lotteryTickets).toBe(tickets + total);
           // 之後撤銷或刪除這些紀錄扣回的券，剛好是這次給的任務券
-          expect(recorded(after.taskHistory) - recorded(taskHistory)).toBe(taskTickets);
+          const before = taskHistory.filter((h) => granted.includes(h.id)).reduce((sum, h) => sum + completionRewardTickets(h), 0);
+          expect(recorded(after.taskHistory) - recorded(taskHistory)).toBe(taskTickets - before);
+          for (const g of grants) expect(after.taskHistory.find((h) => h.id === g.recordId)?.rewardTickets).toBe(g.tickets);
         } else {
           expect(after.lotteryTickets).toBe(tickets);
-          expect(recorded(after.taskHistory)).toBe(recorded(taskHistory));
           for (const h of after.taskHistory) if (granted.includes(h.id)) expect(h.rewardTickets).toBe(0);
         }
         // 不是這次番茄鐘的紀錄不動

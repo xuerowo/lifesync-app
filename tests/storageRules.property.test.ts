@@ -130,7 +130,7 @@ describe('backupsToPrune（只留最新 keep 份；最新兩份啟用前快照�
 describe('isStaleSave（修過：晚到的舊存檔讓資料檔的存檔號碼倒退）', () => {
   const syncOf = (deviceId: string, saveNo: number) => ({ deviceId, saveNo, formatVersion: 1 });
 
-  it('任意到達順序：同一台裝置寫進資料檔的存檔號碼從不倒退，最後一定是那台送出過的最大號碼', () => {
+  it('任意到達順序：資料檔上是同一台時，新寫入的號碼不比它小；只有一台時，最後一定是送出過的最大號碼（不同裝置代號之間的先後由主程序的寫入世代號碼擋下，見 electron/storage.ts，不在這條規則裡）', () => {
     fc.assert(
       fc.property(
         fc.array(fc.record({ device: fc.constantFrom('aaaaaaaaaaaa', 'bbbbbbbbbbbb'), saveNo: fc.integer({ min: 1, max: 50 }) }), { minLength: 1, maxLength: 30 }),
