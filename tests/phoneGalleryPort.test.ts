@@ -28,7 +28,6 @@ import { createFakePhone, pluginReject } from './fakePhoneGalleryPlugins.ts';
 import { createNodeSyncTransport } from './syncNodeTransport.ts';
 
 const MASTER = 'test-master-password-for-phone-gallery';
-const GALLERY = '/LifeSync/gallery/';
 
 let tmpRoot: string;
 let server: MockWebDavServer;

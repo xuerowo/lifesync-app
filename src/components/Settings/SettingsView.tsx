@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Settings2, Download, Upload, Cloud, ShieldCheck, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ChevronDown, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Zap, Server, Shield, Eye, EyeOff, AlarmClock } from 'lucide-react';
+import { Settings2, Download, Upload, Cloud, RefreshCw, Image as ImageIcon, FolderOpen, HelpCircle, ChevronUp, ChevronDown, ExternalLink, Lock, User, Link2, Info, AlertTriangle, Server, Eye, EyeOff, AlarmClock } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { ALARM_TEST_PANEL_IN_BUILD, isTestBuild } from '../../platform/buildInfo.ts';
 import { detectPlatform } from '../../platform/detect.ts';

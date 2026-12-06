@@ -19,7 +19,6 @@ import { PhoneGalleryImportCard } from '../src/components/Rewards/PhoneGalleryIm
 import type { PhoneGalleryImportDeps } from '../src/components/Rewards/PhoneGalleryImport.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue, DataUpdater } from '../src/contexts/useAppData.ts';
-import type { GallerySync, GallerySyncStatus } from '../src/platform/galleryTypes.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import { click, findElement, fire, installFakeDomGlobals, mountFake, toHtml } from './fakeDom.ts';

@@ -11,8 +11,7 @@
 // COPY/MOVE 進去不准覆蓋（不准時丟 PATH_NOT_ALLOWED）。
 import type { LegacyGalleryEntry, SyncDavEntry, SyncDavErrorCode, SyncDavErrorInfo, SyncDavMeta } from '../shared/syncDav.ts';
 
-export type { LegacyGalleryEntry, SyncDavEntry as SyncEntry, SyncDavErrorCode as SyncTransportErrorCode, SyncDavMeta as SyncMeta };
-export { SYNC_DAV_ROOT as SYNC_ROOT } from '../shared/syncDav.ts';
+export type { LegacyGalleryEntry, SyncDavEntry as SyncEntry };
 
 /**
  * 讀舊圖庫（/gallery/，舊版「上傳圖庫」放的）：只有電腦版有，只給搬舊圖庫（第 5 階段計畫 D19）用。

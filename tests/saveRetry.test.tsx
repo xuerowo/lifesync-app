@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   saveRetryDelay, saveResultError, toSaveFailure, describeSaveError, SAVE_RETRY_DELAYS_MS,

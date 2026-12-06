@@ -193,7 +193,7 @@ export interface PhoneCloudInput {
   masterPassword?: string;
 }
 
-/** 失敗時的代號：外掛的 CloudConfigErrorCode、連線的 SyncTransportErrorCode，或下面這幾個 */
+/** 失敗時的代號：外掛的 CloudConfigErrorCode、連線的 SyncDavErrorCode，或下面這幾個 */
 export type PhoneCloudFailure = {
   ok: false;
   /** PASSWORD_REQUIRED：網址或帳號改了，要重新輸入雲端密碼；MASTER_PASSWORD_REQUIRED：要輸入主密碼；NO_CLOUD_CONFIG：沒有可以測的設定 */

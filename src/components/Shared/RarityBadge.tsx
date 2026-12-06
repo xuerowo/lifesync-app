@@ -1,4 +1,3 @@
-import React from 'react';
 import { RARITY_NAMES } from '../../constants/index.tsx';
 import TouchHint from './TouchHint.tsx';
 import type { Rarity } from '../../types/data.ts';

@@ -8,7 +8,7 @@ import { deleteHistoryRecords } from '../../domain/taskHistory.ts';
 import { deleteHistoryRecordsMessage } from '../../domain/confirmations.ts';
 import { formatDisplayDate, formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { Dispatch, SetStateAction } from 'react';
-import type { TaskHistoryRecord, TaskType } from '../../types/data.ts';
+import type { TaskType } from '../../types/data.ts';
 import type { EditingTaskHistory } from '../../types/ui.ts';
 
 interface TasksHistoryProps {

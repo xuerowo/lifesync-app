@@ -1,4 +1,3 @@
-import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ListChecks, Plus, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';

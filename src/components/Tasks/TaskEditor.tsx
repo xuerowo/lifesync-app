@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { Settings2, X, Zap, CheckCircle2, TrendingUp, Tag } from 'lucide-react';
+import { Settings2, X, Zap, CheckCircle2, Tag } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';
 import { useIsPhoneLayout } from '../../hooks/useMediaQuery.ts';

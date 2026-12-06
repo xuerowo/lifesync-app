@@ -60,7 +60,6 @@ import {
   ENABLE_RUNNING_SET,
   ENABLE_RUNNING_SNAPSHOT,
   ENABLE_SNAPSHOT_UNAVAILABLE_TEXT,
-  MASTER_LOCKED_NOTE,
   preflightKind,
 } from '../src/domain/newSyncEnableText.ts';
 import type { DesktopSync, DesktopSyncStatus } from '../src/platform/desktopSync.ts';

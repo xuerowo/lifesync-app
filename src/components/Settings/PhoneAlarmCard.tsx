@@ -1,6 +1,6 @@
 // 手機版設定頁的「專注計時的鬧鐘」卡片（第 4 階段計畫 P11）：手機的通知和鬧鐘設定現在有沒有問題，
 // 和「重新帶我設定」（打開完整的鬧鐘設定面板）。只在 Android App 裡出現（SettingsView 只在手機上放它）。
-import React, { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { AlarmClock, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { useAlarmPreflight } from '../../hooks/useAlarmPreflight.ts';
 import type { UseAlarmPreflightOptions } from '../../hooks/useAlarmPreflight.ts';

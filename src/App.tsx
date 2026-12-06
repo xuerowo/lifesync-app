@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Sun, Layers, LayoutDashboard, Trophy, Settings2, Sparkles, Star, Search, CheckCircle2, X, Tag, RefreshCw
+  Sun, Layers, LayoutDashboard, Trophy, Settings2, Sparkles, Search, CheckCircle2, X, Tag, RefreshCw
 } from 'lucide-react';
 
 // Context & Hooks

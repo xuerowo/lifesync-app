@@ -6,7 +6,7 @@
 // 只有標題、主密碼解不開、檢查雲端擋下時不一樣；啟用步驟、檢查圖庫、複製舊圖庫的文字在最後面。
 // 純函式，不碰 React；tests/newSyncUi.test.tsx、tests/phoneSettings.test.tsx、tests/newSyncActivation.test.ts 有對照。
 
-import type { ActivationStep, GalleryProbeRun, LegacyCopyRun, NotReadyReason } from '../platform/newSyncActivation.ts';
+import type { GalleryProbeRun, LegacyCopyRun, NotReadyReason } from '../platform/newSyncActivation.ts';
 import type { LegacyCopyProgress } from '../platform/legacyGalleryCopy.ts';
 import type { BlockReason, SyncOutcome } from '../sync/engine.ts';
 import type { SyncNotice } from '../sync/notices.ts';

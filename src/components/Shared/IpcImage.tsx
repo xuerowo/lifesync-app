@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { ImgHTMLAttributes, SyntheticEvent } from 'react';
 import { CloudOff, ImageOff, Lock, Monitor, WifiOff } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';

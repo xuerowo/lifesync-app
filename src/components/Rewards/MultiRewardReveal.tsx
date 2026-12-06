@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, CheckCircle2, Star, Search, RotateCw } from 'lucide-react';
-import { RARITY_STYLES } from '../../constants/index.tsx';
+import { useState } from 'react';
+import { motion } from 'framer-motion';
+import { Sparkles, CheckCircle2, Search, RotateCw } from 'lucide-react';
 import RarityBadge from '../Shared/RarityBadge.tsx';
 import IpcImage from '../Shared/IpcImage.tsx';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';

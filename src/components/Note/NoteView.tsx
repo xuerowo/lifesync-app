@@ -1,4 +1,3 @@
-import React from 'react';
 import { BookOpen, Plus, Edit3, Trash2, Clock, RotateCw, Cloud } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { formatDisplayDateTime } from '../../utils/displayFormat.ts';

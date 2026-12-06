@@ -63,6 +63,3 @@ export function applyCounterTotals(
   }
   return out ?? record;
 }
-
-/** 某台裝置在計數器裡的格子（沒有時是 0） */
-export const cellValue = (state: CounterState | undefined, deviceId: DeviceId): number => state?.c[deviceId]?.[0] ?? 0;

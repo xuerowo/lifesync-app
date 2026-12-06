@@ -16,7 +16,6 @@ import { NEW_SYNC_IPC, NEW_SYNC_SETTING_FILE_NAME } from '../src/shared/newSyncS
 import type { NewSyncSetting } from '../src/shared/newSyncSetting.ts';
 import { SYNC_IDENTITY_FILE_NAME } from '../src/shared/syncIdentity.ts';
 import type { SyncIdentityGetResult } from '../src/shared/syncIdentity.ts';
-import { DATA_FILE_NAME } from '../src/shared/storageRules.ts';
 
 vi.mock('electron', async () => (await import('./fakeElectron.ts')).fakeElectronModule);
 

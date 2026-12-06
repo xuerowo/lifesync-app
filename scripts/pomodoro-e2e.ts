@@ -46,7 +46,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 export const PKG = TEST_APP_ID;
-export const MAIN_ACTIVITY_SHORT = 'com.lifesync.app.MainActivity';
 export const RINGING_ACTIVITY = 'com.lifesync.app.alarm.AlarmRingingActivity';
 export const RINGING_SERVICE = 'com.lifesync.app.alarm.RingingService';
 export const FIRE_TAG = '*walarm*:com.lifesync.app.alarm.FIRE';

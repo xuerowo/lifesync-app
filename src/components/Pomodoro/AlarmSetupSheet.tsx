@@ -3,7 +3,7 @@
 //   一步一步帶用戶打開設定頁；小米的步驟回來後問「有看到嗎？」有／沒有，答案記在 lifesyncAlarmSetup。
 // - preflight（開始前檢查）：做過設定之後，按「開始專注」時發現新的問題，只列問題和修正的按鈕，可以「照樣開始」。
 // 步驟、問題、文字、紀錄都在 src/domain/alarmSetup.ts（純函式）；手機的功能從 port 來（src/platform/alarmSetupPort.ts）。
-import React, { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlarmClock, AlertTriangle, CheckCircle2, Info, RefreshCw, X } from 'lucide-react';
 import { useBackHandler } from '../../hooks/useBackHandler.ts';

@@ -97,8 +97,6 @@ export function createMemoryActivationStore(
 
 export type ActivationStep = 'probe' | 'firstSync' | 'galleryProbe' | 'galleryCopy' | 'savepoint' | 'completed';
 
-export const ACTIVATION_STEPS: readonly ActivationStep[] = ['probe', 'firstSync', 'galleryProbe', 'galleryCopy', 'savepoint', 'completed'];
-
 /**
  * 舊圖庫複製完成了嗎：沒東西要複製、或全部複製好（沒有失敗、大小都對；新圖庫本來就有、大小不一樣的都選了分開保留）、
  * 或用戶選了略過

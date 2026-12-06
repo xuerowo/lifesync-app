@@ -1,4 +1,3 @@
-import React from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Cloud } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
 import { getDateStr, getTodayStr, formatTaskTime } from '../../utils/index.ts';

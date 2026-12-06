@@ -1,4 +1,4 @@
-import React, { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Target, X } from 'lucide-react';
 import { formatTaskTime } from '../../utils/index.ts';
