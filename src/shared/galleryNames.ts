@@ -181,7 +181,8 @@ export interface ContentHashName {
   ext: string;
 }
 
-const CONTENT_HASH_NAME_RE = /^(.+)-([0-9a-f]{16})(\.(?:jpg|jpeg|png|gif|webp|bmp|svg))$/;
+// s 旗標：原檔名部分可能有 U+2028、U+2029（整理時不會換掉），沒有的話 . 配對不到，認不出是內容雜湊名
+const CONTENT_HASH_NAME_RE = /^(.+)-([0-9a-f]{16})(\.(?:jpg|jpeg|png|gif|webp|bmp|svg))$/s;
 
 /**
  * 認出 contentHashName 產生的檔名；不是的話回傳 null。

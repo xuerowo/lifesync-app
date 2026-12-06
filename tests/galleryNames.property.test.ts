@@ -26,10 +26,22 @@ import { resolveDevServerImagePath, resolveImageReadPath, resolveInsideDir, toSa
 /** 容易出事的字：跳脫字元、各種空白、點、斜線、Windows 禁字、控制字元、組合字、emoji、落單的代理字元 */
 const trickyChar = fc.constantFrom(
   '%', '#', '?', '~', ' ', '\u3000', '\u00a0', '\t', '.', '/', '\\', ':', '*', '<', '"', '|',
-  '\u0000', '\u001f', '\u007f', '\u0085', '\u0301', 'é', '中', '😀', '\ud800', 'A', 'F', '7', 'E', '2', '0',
+  '\u0000', '\u001f', '\u007f', '\u0085', '\u0301', '\u2028', '\u2029', 'é', '中', '😀', '\ud800', 'A', 'F', '7', 'E', '2', '0',
 );
+const trickyStringArb = fc.array(fc.oneof(trickyChar, fc.string({ unit: 'binary', minLength: 1, maxLength: 1 })), { maxLength: 80 }).map((cs) => cs.join(''));
+/** Windows 裝置名稱（大小寫隨機、含 ¹²³）加上點、空白、U+2028 和任意的後半段（修過的 bug：'con.png' 產生的新檔名不安全） */
+const deviceNameArb = fc
+  .tuple(
+    fc.constantFrom('con', 'prn', 'aux', 'nul', 'com1', 'com9', 'com¹', 'lpt3', 'lpt²', 'com0'),
+    fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+    fc.constantFrom('', ' ', '  ', '.', '_'),
+    fc.constantFrom('.', '.', '..', '. '),
+    fc.oneof(fc.constantFrom('png', 'v2', '', ' x', 'a'.repeat(45)), trickyStringArb),
+  )
+  .map(([dev, upper, before, dot, tail]) => Array.from(dev, (c, i) => (upper[i] ? c.toUpperCase() : c)).join('') + before + dot + tail);
 const nameArb = fc.oneof(
-  fc.array(fc.oneof(trickyChar, fc.string({ unit: 'binary', minLength: 1, maxLength: 1 })), { maxLength: 80 }).map((cs) => cs.join('')),
+  trickyStringArb,
+  deviceNameArb,
   fc.string({ unit: 'binary', maxLength: 120 }),
   fc.constantFrom('CON', 'con.png', 'COM1.jpg', 'lpt¹', 'a.download.tmp', '中'.repeat(66) + '.p', 'a'.repeat(201)),
 );

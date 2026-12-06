@@ -200,6 +200,13 @@ describe('內容雜湊檔名（D4）', () => {
     expect(() => contentHashName('a', HASH, '')).toThrow(RangeError);
   });
 
+  it('原檔名中間有 U+2028、U+2029 也認得回來（以前認不得，傳到一半的圖補不回來）', () => {
+    for (const code of [0x2028, 0x2029]) {
+      const stem = `a${String.fromCharCode(code)}b`;
+      expect(parseContentHashName(contentHashName(stem, HASH, '.png'))).toEqual({ stem, hash16: HASH.slice(0, 16), ext: '.png' });
+    }
+  });
+
   it('parseContentHashName 只認我們產生得出來的', () => {
     for (const no of [
       'cat.jpg',
