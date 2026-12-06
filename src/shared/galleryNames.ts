@@ -130,13 +130,21 @@ const STEM_TRIM_RE = /^[\s.]+|[\s.]+$/g;
  * 2. < > : " / \ | ? * % # ~ 和控制字元換成 '_'
  * 3. 去掉前後的空白和 '.'
  * 4. 只留前 40 個字（以字元算），再去一次前後的空白和 '.'
- * 5. 結果是空的就用 'image'
+ * 5. 第一個 '.' 之前是 Windows 保留的裝置名稱（例如 'con.png'）時前面加 '_'，超過 40 字就再切一次：
+ *    新檔名 'con.png-<雜湊>.jpg' 的第一個 '.' 之前一樣是 'con'，會被 isSafeGalleryName 擋掉（加不進圖庫、同步不到別台）。
+ *    沒有 '.' 的（'con'）不用加，'con-<雜湊>.jpg' 本來就安全
+ * 6. 結果是空的就用 'image'
  * 同一個結果再整理一次不會變（parseContentHashName 靠這點認出我們產生的檔名）。
+ * 規則和 Kotlin 的 GalleryNames.cleanStem 相同。
  */
 export function cleanContentHashStem(stem: string): string {
   let s = stem.normalize('NFC').replace(STEM_REPLACE_RE, '_').replace(STEM_TRIM_RE, '');
-  const chars = Array.from(s);
-  if (chars.length > CONTENT_HASH_STEM_MAX_CHARS) s = chars.slice(0, CONTENT_HASH_STEM_MAX_CHARS).join('').replace(STEM_TRIM_RE, '');
+  const limit = (t: string) => {
+    const chars = Array.from(t);
+    return chars.length > CONTENT_HASH_STEM_MAX_CHARS ? chars.slice(0, CONTENT_HASH_STEM_MAX_CHARS).join('').replace(STEM_TRIM_RE, '') : t;
+  };
+  s = limit(s);
+  if (s.includes('.') && RESERVED_DEVICE_NAMES.test(s)) s = limit(`_${s}`);
   return s === '' ? EMPTY_STEM : s;
 }
 

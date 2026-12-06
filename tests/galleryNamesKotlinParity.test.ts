@@ -114,6 +114,14 @@ const STEMS = [
   '​x​',
   'a\ud800b',
   '😀'.repeat(39) + ' 😀',
+  // 第一個點之前是 Windows 裝置名稱：要加 '_'（不然新檔名不安全）；加了超過 40 字要再切；U+2028 讓它不算裝置名稱
+  'con.png',
+  'AUX.v2',
+  'com1.edit',
+  'lpt¹.x',
+  'nul.' + 'a'.repeat(40),
+  'con.a b',
+  'con.' + 'a'.repeat(40) + ' b',
 ];
 
 const HASH_NAME_CASES: Array<[string, string, string]> = [

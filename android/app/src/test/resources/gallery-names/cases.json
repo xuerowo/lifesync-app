@@ -174,32 +174,32 @@
       "safe": false,
       "syncable": false,
       "utf8Bytes": 7,
-      "cleanStem": "con.png",
-      "hashName": "con.png-0123456789abcdef.jpg"
+      "cleanStem": "_con.png",
+      "hashName": "_con.png-0123456789abcdef.jpg"
     },
     {
       "input": "Nul.txt.jpg",
       "safe": false,
       "syncable": false,
       "utf8Bytes": 11,
-      "cleanStem": "Nul.txt.jpg",
-      "hashName": "Nul.txt.jpg-0123456789abcdef.jpg"
+      "cleanStem": "_Nul.txt.jpg",
+      "hashName": "_Nul.txt.jpg-0123456789abcdef.jpg"
     },
     {
       "input": "COM1.jpg",
       "safe": false,
       "syncable": false,
       "utf8Bytes": 8,
-      "cleanStem": "COM1.jpg",
-      "hashName": "COM1.jpg-0123456789abcdef.jpg"
+      "cleanStem": "_COM1.jpg",
+      "hashName": "_COM1.jpg-0123456789abcdef.jpg"
     },
     {
       "input": "com¹.png",
       "safe": false,
       "syncable": false,
       "utf8Bytes": 9,
-      "cleanStem": "com¹.png",
-      "hashName": "com¹.png-0123456789abcdef.jpg"
+      "cleanStem": "_com¹.png",
+      "hashName": "_com¹.png-0123456789abcdef.jpg"
     },
     {
       "input": "LPT9",
@@ -454,8 +454,8 @@
       "safe": false,
       "syncable": false,
       "utf8Bytes": 9,
-      "cleanStem": "lpt¹.txt",
-      "hashName": "lpt¹.txt-0123456789abcdef.jpg"
+      "cleanStem": "_lpt¹.txt",
+      "hashName": "_lpt¹.txt-0123456789abcdef.jpg"
     },
     {
       "input": "com0",
@@ -494,8 +494,8 @@
       "safe": false,
       "syncable": false,
       "utf8Bytes": 6,
-      "cleanStem": "nul..x",
-      "hashName": "nul..x-0123456789abcdef.jpg"
+      "cleanStem": "_nul..x",
+      "hashName": "_nul..x-0123456789abcdef.jpg"
     },
     {
       "input": "a ",
@@ -662,6 +662,34 @@
     {
       "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀 😀",
       "clean": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "input": "con.png",
+      "clean": "_con.png"
+    },
+    {
+      "input": "AUX.v2",
+      "clean": "_AUX.v2"
+    },
+    {
+      "input": "com1.edit",
+      "clean": "_com1.edit"
+    },
+    {
+      "input": "lpt¹.x",
+      "clean": "_lpt¹.x"
+    },
+    {
+      "input": "nul.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "clean": "_nul.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "input": "con.a b",
+      "clean": "con.a b"
+    },
+    {
+      "input": "con.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "clean": "_con.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   ],
   "hashNames": [

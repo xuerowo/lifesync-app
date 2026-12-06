@@ -124,19 +124,21 @@ object GalleryNames {
 
     /**
      * 整理新圖片檔名的原檔名部分（和 TS 的 cleanContentHashStem 相同）：
-     * NFC → 特殊字元和控制字元換成 '_' → 去掉前後空白和點 → 最多 40 個字（再去一次前後空白和點）→ 空的用 'image'。
+     * NFC → 特殊字元和控制字元換成 '_' → 去掉前後空白和點 → 最多 40 個字（再去一次前後空白和點）→
+     * 第一個點之前是 Windows 裝置名稱（`con.png`）時前面加 '_'、超過 40 字再切一次（不然新檔名 `con.png-<雜湊>.jpg` 不安全）→ 空的用 'image'。
      */
     fun cleanStem(stem: String): String {
         val normalized = Normalizer.normalize(stem, Normalizer.Form.NFC)
         val replaced = buildString(normalized.length) {
             for (c in normalized) append(if (isReplacedStemChar(c)) '_' else c)
         }
-        var s = trimSpacesAndDots(replaced)
-        if (s.codePointCount(0, s.length) > STEM_MAX_CHARS) {
-            s = trimSpacesAndDots(s.substring(0, s.offsetByCodePoints(0, STEM_MAX_CHARS)))
-        }
+        var s = limitStem(trimSpacesAndDots(replaced))
+        if (s.contains('.') && isReservedDeviceName(s)) s = limitStem("_$s")
         return s.ifEmpty { EMPTY_STEM }
     }
+
+    private fun limitStem(s: String): String =
+        if (s.codePointCount(0, s.length) > STEM_MAX_CHARS) trimSpacesAndDots(s.substring(0, s.offsetByCodePoints(0, STEM_MAX_CHARS))) else s
 
     /** 副檔名（可以有或沒有前面的 '.'，不分大小寫）→ 小寫、有 '.' 的圖庫副檔名；不是圖片副檔名時回傳 null */
     fun normalizeExtension(ext: String): String? {
