@@ -376,6 +376,12 @@ describe('copyImageIntoGalleryByContent（新同步打開時用內容雜湊命�
     expect((await copyImageIntoGalleryByContent(write(source, '...png', 'B'), gallery)).name).toBe(`image-${sha('B').slice(0, 16)}.png`);
   });
 
+  it('原檔名第一個點之前是 Windows 裝置名稱（con.png.jpg）：加得進圖庫，名稱前面多一個 _（以前會丟「產生的圖庫檔名不安全」）', async () => {
+    const result = await copyImageIntoGalleryByContent(write(source, 'con.png.jpg', 'C'), gallery);
+    expect(result.name).toBe(`_con.png-${sha('C').slice(0, 16)}.jpg`);
+    expect(fs.readdirSync(gallery)).toEqual([result.name]);
+  });
+
   it('同一張圖再加一次：沿用，不再複製', async () => {
     const src = write(source, 'cat.png', 'AAA');
     const first = await copyImageIntoGalleryByContent(src, gallery);
