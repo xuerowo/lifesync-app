@@ -92,7 +92,7 @@ export function legacyPlanSort<T extends LegacyPlanFields | null | undefined>(
   const highestPriority = (planId: SortableId | undefined) => {
     const p = tasksOf(planId).filter((s) => s.isPriority);
     if (p.length === 0) return Infinity;
-    return Math.min(...p.map((s) => s.priorityOrder || Infinity));
+    return Math.min(...p.map((s) => orElse(() => Number(s.priorityOrder || Infinity), Infinity)));
   };
   const activeUnfinished = (planId: SortableId | undefined) => tasksOf(planId).filter((s) => {
     if (s.type === 'daily' || s.type === 'weekly') {
@@ -105,25 +105,35 @@ export function legacyPlanSort<T extends LegacyPlanFields | null | undefined>(
 
   return (Array.isArray(majorTasks) ? majorTasks : [])
     .filter((item): item is NonNullable<T> => isObject(item))
-    .map((item, index) => ({ item, index }))
+    .map((item, index) => {
+      const plan: LegacyPlanFields = item;
+      return {
+        item,
+        index,
+        priority: highestPriority(plan.id),
+        active: activeUnfinished(plan.id),
+        start: orElse(() => String(plan.startDate ?? ''), ''),
+        created: orElse(() => new Date(plan.createdAt || 0).getTime() || 0, 0),
+      };
+    })
     .sort((x, y) => {
-      const a: LegacyPlanFields = x.item;
-      const b: LegacyPlanFields = y.item;
-      const pa = highestPriority(a.id);
-      const pb = highestPriority(b.id);
-      if (pa !== pb) return pa - pb;
-      const ca = activeUnfinished(a.id);
-      const cb = activeUnfinished(b.id);
-      if (ca !== cb) return cb - ca;
-      const sa = String(a.startDate ?? '');
-      const sb = String(b.startDate ?? '');
-      if (sa !== sb) return sa.localeCompare(sb);
-      const ta = new Date(a.createdAt || 0).getTime() || 0;
-      const tb = new Date(b.createdAt || 0).getTime() || 0;
-      if (ta !== tb) return ta - tb;
+      if (x.priority !== y.priority) return x.priority - y.priority;
+      if (x.active !== y.active) return y.active - x.active;
+      if (x.start !== y.start) return x.start.localeCompare(y.start);
+      if (x.created !== y.created) return x.created - y.created;
       return x.index - y.index;
     })
     .map((x) => x.item);
+}
+
+// 資料檔是 JSON，欄位可能是 {"toString": ""} 這種轉不成文字、數字的物件：String()、new Date()、Math.min 會丟錯，
+// 而這裡在 normalizeData 裡跑，丟錯就整份資料讀不進來。轉不了的當成沒有這個欄位
+function orElse<R>(convert: () => R, fallback: R): R {
+  try {
+    return convert();
+  } catch {
+    return fallback;
+  }
 }
 
 // 幫 ordered（已經照想要的先後排好）裡沒有 sortOrder 的項目補上：放在有 sortOrder 的項目前面

@@ -47,6 +47,15 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 
 const toArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
+// Number() 遇到 {"toString": ""} 這種轉不成數字的物件（JSON 讀得出來）會丟錯，讓整份資料讀不進來；轉不了的當成 NaN
+const numberOf = (v: unknown): number => {
+  try {
+    return Number(v);
+  } catch {
+    return NaN;
+  }
+};
+
 // 陣列裡每個物件的某個欄位如果是舊代號，換成新代號；沒變的物件沿用原本的參考
 function migrateField<T>(list: T[], field: string): T[] {
   return list.map((item) => {
@@ -235,7 +244,7 @@ export function normalizeData(raw: unknown): LifeSyncData {
   const defaultProbability = DEFAULT_LOTTERY_PROBABILITY();
   for (const rarity of RARITIES) {
     const value = probability[rarity];
-    const num = typeof value === 'number' ? value : Number(value);
+    const num = numberOf(value);
     probability[rarity] = value !== null && value !== '' && Number.isFinite(num) ? num : defaultProbability[rarity];
   }
   result.lotteryProbability = probability;
@@ -247,7 +256,7 @@ export function normalizeData(raw: unknown): LifeSyncData {
     ? { ...DEFAULT_CLOUD_CONFIG(), ...raw.cloudConfig }
     : DEFAULT_CLOUD_CONFIG();
 
-  const tickets = Number(raw.lotteryTickets);
+  const tickets = numberOf(raw.lotteryTickets);
   result.lotteryTickets = raw.lotteryTickets !== null && Number.isFinite(tickets) ? tickets : 0;
 
   // 到這裡，頂層每個欄位都已經是正確的格式（陣列欄位是陣列、goals／lotteryPrizes／lotteryProbability／cloudConfig

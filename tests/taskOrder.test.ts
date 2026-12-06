@@ -124,6 +124,16 @@ describe('舊資料補上 sortOrder：升級後畫面順序不變', () => {
     expect(raw.majorTasks[0].sortOrder).toBeUndefined()
     expect(normalizeData(r)).toEqual(r)
   })
+
+  it('欄位是轉不成文字或數字的物件（JSON 讀得出來）時照樣讀得進來，當成沒有那個欄位', () => {
+    const raw = JSON.parse(
+      '{"majorTasks":[{"id":"a","startDate":{"toString":""}},{"id":"b","startDate":"2026-01-01","createdAt":{"toString":"","valueOf":""}}],' +
+        '"subTasks":[{"id":"s","majorTaskId":"b","isPriority":true,"completed":true,"priorityOrder":{"toString":"","valueOf":""}}]}',
+    )
+    const r = normalizeData(raw)
+    // b 的優先任務編號轉不了，當成沒有優先任務（不然 b 會排第一）；a 的開始日期當成空的，排在 b 前面
+    expect(sortBySortOrder(r.majorTasks).map((t) => t.id)).toEqual(['a', 'b'])
+  })
 })
 
 describe('reorderSortOrders：拖曳換位置', () => {
