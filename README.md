@@ -10,6 +10,8 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 除了任務和獎勵，它也有目標、專注計時（番茄鐘的做法：專注一段時間、休息一下，輪流進行）和筆記。資料存在你自己的電腦和手機上；放上你自己的雲端硬碟之前一定先加密，電腦和手機透過它自動同步。
 
+**目前沒有現成的下載**：要自己用 Node.js 打包安裝檔（手機版還要 Android Studio），步驟見下面「安裝與使用」。
+
 ## 適合誰用
 
 **特別適合有拖延症的人。** 如果你常常這樣：
@@ -101,7 +103,7 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 ### 設定
 
 - **本機完整備份**：把資料和圖庫一起匯出，之後可以整份還原。為了安全，備份裡**不含**雲端密碼和主密碼，換電腦還原後要重新輸入雲端設定。電腦版打開「自動同步」後（和手機版）匯出的是一個 zip 檔，手機和電腦可以互相還原；zip **沒有加密**，請存在安全的地方。
-- **自動同步**：電腦和手機自動互相同步資料和圖庫，兩邊各自做的事都會留下，不會互相蓋掉。
+- **自動同步**：電腦和手機自動互相同步資料和圖庫，兩邊的修改通常都會合併、不會互相蓋掉（同一筆的同一個地方兩邊都改時，留同步判定比較新的那個；一邊刪掉的，另一邊改了也不會救回來）。
   - 電腦版要在設定頁最上面「雲端」卡片的「自動同步」開關打開它，App 會先自動做檢查才真的打開；沒打開時要自己按「上傳到雲端」備份（下一項）。隨時可以把開關關掉。
   - 同步的時機：打開 App、切回視窗、改完資料 30 秒後、關掉 App 時；也可以按「立即同步」。
   - 上傳前一律用「資料加密主密碼」加密，雲端服務商看不到內容（圖片的檔名不會加密）。檔案放在雲端的 `LifeSync` 資料夾裡；以前的舊備份不改不刪。
@@ -115,10 +117,10 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 ## 安裝與使用
 
-1. 取得安裝檔 `LifeSync Setup ＜版本＞.exe`（例如 `LifeSync Setup 0.1.0.exe`）。這個專案目前沒有提供現成的下載，要自己打包：先照下方「開發」的「準備」裝好 Node.js、執行 `npm install`，再照「打包安裝檔」執行 `npm run build`。
+1. 取得安裝檔 `LifeSync Setup ＜版本＞.exe`（例如 `LifeSync Setup 0.1.0.exe`）。這個專案目前沒有提供現成的下載，要自己打包：照下方「開發」裝好 Node.js、執行 `npm install`，再執行 `npm run build`，成品在 `dist_electron\`（細節見[打包說明](docs/build-and-packaging.md)）。
 2. 執行安裝檔，之後從開始選單或桌面捷徑開啟 LifeSync。
 3. 也可以用免安裝的可攜版 `LifeSync ＜版本＞.exe`，直接雙擊就能用。
-4. 更新時直接執行新版的安裝檔，裝在原本的位置，資料會保留。從 1.0.0 換到 0.1.0 後（版本號改成從 0.1.0 重新算，數字比較小但比較新），在你打開設定頁「雲端」卡片的「自動同步」開關之前，用起來和 1.0.0 一樣。
+4. 更新時直接執行新版的安裝檔，裝在原本的位置，資料會保留。
 
 同一時間只能開一個 LifeSync。已經開著時再點一次捷徑，只會把原本的視窗叫到前面，避免兩個視窗互相蓋掉對方存的資料。
 
@@ -126,21 +128,21 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 手機版和電腦版是同一套畫面、同樣的功能（電腦才有意義的少數功能除外），資料透過雲端和電腦自動同步。手機不會自己開一份新的資料：要先在電腦版「雲端」卡片打開「自動同步」，手機再加入雲端上的那一份。
 
-- **安裝**：取得 APK（Android 的安裝檔，像 Windows 的 .exe）`LifeSync-＜版本＞.apk`，這個專案沒有提供現成的下載、也沒有上架 Google Play，要自己打包（下方「打包手機版」）。把它傳到手機（例如用 USB 線複製到「Download」資料夾），在「檔案管理」裡點它安裝。第一次會問要不要允許安裝不明來源的應用程式，選允許；跳出 Play 安全防護（Google 內建的掃毒）的警告是因為 App 不是從商店下載的，選「仍要安裝」。
+- **安裝**：取得 APK（Android 的安裝檔，像 Windows 的 .exe）`LifeSync-＜版本＞.apk`，這個專案沒有提供現成的下載、也沒有上架 Google Play，要自己打包：需要 Android Studio 和一把自己建立的簽名金鑰，步驟見[打包說明](docs/build-and-packaging.md)「手機正式版的簽名和打包」。把它傳到手機（例如用 USB 線複製到「Download」資料夾），在「檔案管理」裡點它安裝。第一次會問要不要允許安裝不明來源的應用程式，選允許；跳出 Play 安全防護（Google 內建的掃毒）的警告是因為 App 不是從商店下載的，選「仍要安裝」。
 - **設定**：打開後到「設定」→「雲端同步」→「雲端設定」，填和電腦一樣的 WebDAV 伺服器網址、使用者名稱、一組應用程式密碼（建議手機另外建一組，例如在 Koofr 叫「LifeSync 手機」）和**一樣的**主密碼，按「測試連線」、「儲存並同步」。密碼只加密存在手機的安全儲存區。
 - **更新**：直接安裝新的 APK 蓋過去，資料會保留。**不要先解除安裝**：解除安裝會把手機上的資料和手機上的備份一起刪掉，還沒同步到雲端的修改就救不回來。
-- **測試版和正式版**是兩個不同的 App，可以同時裝，資料互不相干：
+- **測試版和正式版**是兩個不同的 App，可以同時裝，資料互不相干。一般使用請裝正式版，測試版是開發用的：
 
   | | 正式版 | 測試版 |
   |---|---|---|
   | 桌面名稱 | 「LifeSync」 | 「LS 測試版」（應用程式清單裡叫「LifeSync 測試版」） |
   | 圖示底色 | 淺灰藍 | 琥珀黃 |
   | App 代號 | `com.lifesync.app` | `com.lifesync.app.test` |
-  | 連到哪裡 | 你自己填的雲端 | 只能連電腦上的假雲端（下方「本機測試 WebDAV 伺服器」），設定是打包時放進去的 |
+  | 連到哪裡 | 你自己填的雲端 | 只能連電腦上的假雲端（見[開發說明](docs/development.md)），設定是打包時放進去的 |
   | 其他 | — | 設定頁最下面有「鬧鐘紀錄與小測試」 |
 
-- **簽名金鑰一定要備份**：正式版是用一把只存在打包那台電腦上的簽名金鑰簽名的（`npm run android:keystore` 建立，預設在 `%USERPROFILE%\.lifesync-signing\`），手機只肯讓同一把金鑰簽的新版蓋過去安裝。弄丟了就再也做不出能直接更新的版本，只能解除安裝再裝（手機上的資料會被刪掉）。請把整個資料夾備份到這台電腦以外的兩個地方；**不要**放進專案資料夾或上傳到 GitHub，裡面有密碼。
-- Google 預計 2027 年起要求所有 Android App 的開發者登記身分，沒登記的 App 安裝、更新時要多做一次手機上的設定（或用 USB 線由電腦安裝）。
+- **簽名金鑰一定要備份**（給自己打包正式版的人）：正式版是用一把只存在打包那台電腦上的簽名金鑰簽名的（`npm run android:keystore` 建立，預設在 `%USERPROFILE%\.lifesync-signing\`），手機只肯讓同一把金鑰簽的新版蓋過去安裝。弄丟了就再也做不出能直接更新的版本，只能解除安裝再裝（手機上的資料會被刪掉）。請把整個資料夾備份到這台電腦以外的兩個地方；**不要**放進專案資料夾或上傳到 GitHub，裡面有密碼。
+- 電腦和手機怎麼開始自動同步、出問題怎麼退回，見[自動同步使用說明](docs/auto-sync-guide.md)。
 
 ### 你的資料放在哪裡
 
@@ -155,7 +157,7 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 - 可攜版的資料**不會**跟著 exe 檔走，一樣放在 `%APPDATA%`。
 - 安裝版和開發模式用的是兩份不同的資料，互不相通。
 - **搬到別台電腦**：複製整個資料夾，或用「本機完整備份」。有兩樣東西不會跟過去：專注計時的時間設定（存在程式裡，不在資料檔），以及雲端密碼和主密碼（只有原本那台電腦解得開），到新電腦要重新設定。
-- **更新程式後不要再用舊版開同一份資料**，也不要讓還裝舊版的電腦從雲端下載新資料。新版可能改了資料的格式（例如 2026-11-22 把「學習」改成「成長」），舊版會看不懂。資料不會不見，裝回新版就恢復。
+- **更新程式後不要再用舊版開同一份資料**，也不要讓還裝舊版的電腦從雲端下載新資料。新版可能改了資料的格式，舊版會看不懂。資料不會不見，裝回新版就恢復。
 
 ### 資料的保護措施
 
@@ -169,175 +171,33 @@ LifeSync 是一款幫你戒掉拖延的程式，有 Windows 電腦版和 Android
 
 以下給想修改程式的人。
 
-### 準備
-
-1. 安裝 [Node.js](https://nodejs.org/) 22.18 以上的版本，這是執行這個專案需要的工具（專案用 TypeScript 寫，開發時會直接用 Node 執行 `.ts` 檔，舊版 Node 不支援）。
-2. 在專案資料夾執行 `npm install`，下載需要的套件。npm 12 以後的安全設定比較嚴格，專案已經設定好，直接執行即可（設定在 `.npmrc` 和 `package.json` 的 `allowScripts`）。
-
-### 啟動
-
-最簡單的方式是雙擊 `run.bat`：第一次會自動安裝套件，接著同時開啟兩樣東西：
-
-- 開發版的 LifeSync 視窗；
-- 瀏覽器模式：可以用瀏覽器打開終端機上顯示的網址（通常是 `http://localhost:5173`）操作同一份資料。它只接受這台電腦自己的連線，同一個 Wi-Fi 的手機連不進來。
-
-注意事項：
-
-- LifeSync 視窗和瀏覽器寫的是同一個資料檔，**不要兩邊同時修改**，後存的會蓋掉先存的。
-- 瀏覽器模式不會在覆蓋前拍快照（確認視窗會直接說明），雲端密碼也是直接存進資料檔、沒有加密。
-
-也可以用指令啟動：
+1. 安裝 [Node.js](https://nodejs.org/) 22.18 以上（專案用 TypeScript 寫，開發時直接用 Node 執行 `.ts` 檔）。
+2. 在專案資料夾執行 `npm install`。npm 12 以後的安全設定比較嚴格，專案已經設定好（`.npmrc` 和 `package.json` 的 `allowScripts`）。
+3. 雙擊 `run.bat`（或 `npm run dev:all`）開啟開發版視窗和瀏覽器模式。開發模式用的是專案裡的 `data\`，和安裝版是兩份不同的資料。
 
 ```bash
-npm run dev:all   # LifeSync 視窗 + 瀏覽器模式（和 run.bat 一樣）
-npm run dev       # 只開 LifeSync 視窗
+npm run sandbox      # 在暫存資料夾開一份獨立的資料，怎麼操作都不碰真實資料
+npm test             # 自動測試
+npm run typecheck    # 型別檢查
+npm run lint         # 程式碼檢查
+npm run build        # 打包電腦版，成品在 dist_electron 資料夾
+npm run android:apk  # 打包手機測試版（要先裝 Android Studio）
 ```
 
-### 測試時不碰真實資料：沙盒模式
+### 文件
 
-沙盒會在暫存資料夾建立一份獨立的資料再啟動程式，怎麼操作都不會動到你的真實資料。
-
-```bash
-npm run sandbox                          # 空白資料
-npm run sandbox -- --copy-installed      # 複製一份安裝版的資料進來
-npm run sandbox -- --copy <資料檔路徑>    # 複製指定的資料檔進來（原檔只讀不寫）
-npm run sandbox -- --reuse <沙盒資料夾>   # 沿用之前的沙盒
-npm run sandbox -- --browser             # 改用瀏覽器模式，可以和上面的參數一起用
-npm run sandbox -- --built               # 改用建置好的版本開視窗，可以同時開好幾個沙盒
-npm run sandbox -- --new-sync            # 打開新同步、連本機的假雲端（設定頁會多一塊「新同步（測試中）」）
-node scripts/dev-sandbox.ts --no-launch  # 只建立沙盒、印出資料夾位置，不開程式
-npm run sandbox -- --built --debug-port 9301   # 讓自動測試能從外面操作畫面（見下面說明）
-```
-
-- 複製進來的資料會清掉雲端設定，避免不小心連到真正的雲端。
-- 只複製資料檔、不複製圖片，所以沙盒裡的獎勵圖片會顯示不出來。
-- 沙盒用完不會自動刪除，位置會印在畫面上。
-- `--built`：平常的沙盒會開一個「開發伺服器」（vite，改了程式畫面會自動更新），同時開兩個會互相搶著寫同一份程式檔。加上 `--built` 就不開開發伺服器，改用打包前的建置結果開視窗，每個沙盒的資料和視窗設定都各自分開，可以同時開兩個來測同步。
-  - 程式比上次建置新時，會先自動建置一次（和 `npm run dev` 一樣不做型別檢查，型別要另外跑 `npm run typecheck`）；同時開好幾個時只有第一個會建置，其他的等它建好直接用。
-  - 建置結果會複製一份到沙盒的 `.app-build` 資料夾再開，之後重新建置也不影響已經開著的視窗。改了程式要看到新版，就關掉視窗重開一次。
-  - 不能和 `--browser` 一起用。
-- `--new-sync`：啟動時多設一個 `LIFESYNC_NEW_SYNC=1` 的環境變數，用測試用的雲端設定打開新同步（`electron/syncIdentity.ts`、`electron/syncDavHandlers.ts`）。這個參數只在沙盒裡有效。沒加時和安裝版一樣，看開關檔（設定頁「雲端」卡片的「自動同步」開關寫的 `lifesync-new-sync.json`，沙盒的放在沙盒自己的 `.electron-userdata` 裡）決定，沒有開關檔就關著：不會建立新同步的裝置身分檔（`lifesync-sync-device.json`），設定頁「雲端」卡片的「自動同步」開關是關著的。沙盒裡就算照這條路啟用，雲端也一樣只准連本機的測試伺服器。
-  - 打開後，設定頁會多一塊「新同步（測試中）」（`src/components/Settings/NewSyncPanel.tsx`）：看同步狀態和上一次的結果、按「立即同步」、看要注意的提醒（同一個任務被兩台各完成一次時，可以按「撤銷這一筆」）、雲端有另一組資料時選「用雲端的」或「用這台的」，以及建立、讀回、刪除存檔點。平常不用按，程式打開、切回視窗、改完資料 30 秒後、關窗前都會自動同步。
-  - 連的是本機的假雲端（下面的 `npm run mock-webdav`），設定放在系統暫存資料夾的 `lifesync-sync-test\config.json`，第一次用 `--new-sync` 時自動建立（主密碼是隨機產生的測試值）。好幾個沙盒共用這一份，才能互相同步。
-  - 新同步打開時，設定頁不提供整份「上傳到雲端」（改由新同步上傳）。
-- 沙盒裡的雲端功能（包括舊的上傳、下載、圖庫）只准連這台電腦上的測試伺服器（`127.0.0.1`、`localhost`），連其他網址或被伺服器轉到其他網址時會被擋下（`electron/guardedWebdav.ts`）；安裝版不受影響。
-- `--debug-port <連接埠>`：只能和 `--built` 一起用。開視窗時多加 Electron 的 `--remote-debugging-port`（遠端除錯連接埠，只聽這台電腦），自動測試可以透過它（CDP，Chrome 的除錯協定）點按鈕、打字、讀畫面，例如兩個沙盒交錯操作測同步。
-- `--no-launch`：給其他程式或自動測試用。只會印出沙盒資料夾的路徑（說明文字印在另一個輸出，不會混在一起），之後可以再用 `--reuse <沙盒資料夾>` 開啟。用 `npm run` 執行的話，npm 會多印幾行字，所以直接用 `node` 執行。
-- 原理：程式啟動時如果有 `LIFESYNC_DATA_DIR` 這個環境變數，就改用它指定的資料夾。環境變數是啟動程式前先設定好、讓程式讀取的一個值。
-
-### 測試雲端時不碰真正的雲端：本機測試 WebDAV 伺服器
-
-WebDAV 是雲端硬碟常用的檔案存取方式。這個指令在這台電腦上開一個假的雲端，檔案放在系統暫存資料夾：
-
-```bash
-npm run mock-webdav                       # 開在 http://127.0.0.1:8765/（Android 模擬器裡用 http://10.0.2.2:8765/）
-npm run mock-webdav -- --root <資料夾>     # 沿用之前的資料夾（必須在系統暫存資料夾裡面）
-npm run mock-webdav -- --no-copy-move     # 模擬不支援伺服器端複製、改名的雲端
-```
-
-也可以故意製造問題，測試 App 遇到時怎麼處理（可以一次加好幾個；自動測試裡用 `faults` 選項或 `server.faults.add()`，寫法在 `scripts/mock-webdav.ts` 開頭）：
-
-```bash
-npm run mock-webdav -- --cut-put 4096               # 每次上傳收到 4096 個位元組就斷線（模擬上傳到一半斷掉）
-npm run mock-webdav -- --fail MOVE:once             # 第一次 MOVE（伺服器端改名）回 500 錯誤；不加 :once 就每次都失敗
-npm run mock-webdav -- --hide /sync/a.lsync         # 列資料夾內容時故意不列出這個檔案（直接讀還是讀得到）
-npm run mock-webdav -- --latency 500                # 每個請求都慢 0.5 秒
-npm run mock-webdav -- --redirect /sync/a.lsync=http://example.com/x   # 叫 App 轉去別的網站（App 應該不跟著轉）
-```
-
-- 帳號 `lifesync-test`、密碼 `mock-only-not-a-real-password`，是寫死的測試值。
-- 只接受這台電腦自己的連線，同一個 Wi-Fi 的手機連不進來。
-- Android 測試版只准連 `localhost`、`127.0.0.1` 和私人網段的位址（`10.*`、`172.16.*`～`172.31.*`、`192.168.*`；模擬器連這台電腦用的 `10.0.2.2` 也在其中），其他網址一律擋下、不送出（`android/app/src/main/java/com/lifesync/app/webdav/`）。私人網段也包括同一個區網裡的其他機器（例如家裡的 NAS），所以這道限制只保證連不到外面的網路，不保證連到的一定是上面這個假雲端；測試時只填上面的測試網址。
-
-兩個 `--new-sync` 沙盒交錯操作、同步完之後，可以檢查兩邊是不是真的一樣：
-
-```bash
-node scripts/sync-compare.ts <沙盒A> <沙盒B> --cloud <假雲端資料夾> --expect-tickets <自己算的券數>
-```
-
-會比對兩邊資料檔的內容（不含雲端設定這類只屬於那台電腦的欄位）、兩邊共用的同步資訊，以及假雲端上每台裝置的同步檔（用測試用主密碼解開），只印出「哪個位置不一樣」和是非值，不印內容。全部一樣時最後一行是 `RESULT: identical`。
-
-### 檢查
-
-```bash
-npm test          # 自動測試
-npm run lint      # 檢查程式寫法（目前沒有任何問題，之後也要維持）
-npm run android:test   # Android 原生程式（Kotlin）的自動測試，在電腦上跑，不需要模擬器
-npm run phone:e2e      # 手機測試版和電腦沙盒互相同步的自動測試（要開著 Android 模擬器）
-npm run phone:pomodoro-e2e   # 手機測試版專注計時鬧鐘的自動測試（要開著 Android 模擬器）
-npm run activation:e2e # 電腦版「自動同步」開關從頭到尾的自動測試（沙盒＋假雲端；有一個情境另外要模擬器）
-```
-
-- 模擬器的測試只操作測試版（`com.lifesync.app.test`），正式版一律拒絕；只用模擬器，實體手機要另外明確允許。
-- `activation:e2e` 自己開一個假雲端（`127.0.0.1:8766`）和沙盒，像用戶一樣按檢查清單啟用，App 自己重新開啟後接著測；全部放在系統暫存資料夾，不碰真實資料和真正的雲端。用法寫在 `scripts/activation-e2e.ts` 開頭。
-
-### 打包安裝檔
-
-```bash
-npm run build
-```
-
-會先清掉舊的 `dist\` 和 `dist-electron\`，再打包。完成後的檔案在 `dist_electron\`（注意是底線，和上面用連字號的 `dist-electron\` 不同）：
-
-- `LifeSync Setup ＜版本＞.exe`：安裝程式（版本號碼是 `package.json` 裡的 `version`）。
-- `LifeSync ＜版本＞.exe`：免安裝的可攜版。
-- `win-unpacked\`：解開後的程式資料夾。直接開裡面的 `LifeSync.exe` 會讀寫真正的資料；要測試的話，先把 `LIFESYNC_DATA_DIR` 設成一個測試用的資料夾再開（PowerShell：`$env:LIFESYNC_DATA_DIR = "測試資料夾"; & "dist_electron\win-unpacked\LifeSync.exe"`）。
-
-其他注意事項：
-
-- 打包失敗、訊息有 `Cannot create symbolic link` 時，見同一份文件第 3 節。
-- 升級 Electron 後要多做的步驟，也在同一份文件。
-- 新增套件時請用 `npm install -D`。畫面和主程序（Electron 在背景負責讀寫硬碟、連雲端的那一部分）用到的套件在打包時就已經整合進去，安裝檔裡不需要再放一份。
-
-### 打包手機版
-
-要先裝好 Android Studio（裡面的 Android SDK 和 Java）。
-
-```bash
-npm run android:apk        # 測試版：android\app\build\outputs\apk\dev\debug\app-dev-debug.apk
-npm run android:keystore   # 建立正式版的簽名金鑰（只做一次，見下面）
-npm run android:release    # 正式版：release\android\LifeSync-＜版本＞.apk
-```
-
-- 版本號跟著 `package.json` 的 `version`（電腦版和手機版一樣）。
-- `android:keystore`：在 `%USERPROFILE%\.lifesync-signing\` 建立 `lifesync-release.jks`（金鑰）、`keystore.properties`（隨機產生的密碼）和 `fingerprint.txt`（金鑰的指紋）。已經有就不會覆蓋，也拒絕放在專案資料夾裡。**建好後馬上把整個資料夾備份到這台電腦以外的地方**，原因見上面「Android 手機版」。
-- `android:release`：建置正式版的畫面（不含測試版才有的「鬧鐘紀錄與小測試」）、用那把金鑰簽名，再檢查簽名有效、指紋和 `fingerprint.txt` 一樣、App 代號和版本號正確，最後印出 APK 的 SHA-256（檔案的檢查碼）。沒有金鑰時會直接停下，不會做出沒簽名的正式版。
-
-### 清理資料裡的舊欄位（小心使用）
-
-`scripts/clean-data.ts` 會刪掉程式已經不用的舊欄位：成就的 `rewardRarity`、`rewardCount`，以及專注紀錄裡任務的 `isPriority`、`priorityOrder`、`learningOrder`。
-
-```bash
-node scripts/clean-data.ts --file <資料檔路徑>           # 只預覽，不寫入
-node scripts/clean-data.ts --file <資料檔路徑> --apply   # 真的寫入
-```
-
-- 加上 `--apply` 時，會先在原檔旁邊複製一份 `<檔名>.before-clean-<時間>.json` 再寫入。刪掉的欄位不會自己回來，要還原只能用這份備份。
-- 執行前請先關掉 LifeSync，不然程式下次存檔會把結果蓋回去。
-
-### 使用的技術
-
-- **畫面**：React 19、Tailwind CSS、Framer Motion（動畫）、Lucide（圖示）
-- **桌面程式**：Electron 45，把網頁做的畫面包成 Windows 程式，並負責讀寫硬碟。Electron 官方只維護最新的三個大版本，所以大約每半年要升級一次。
-- **手機程式**：Capacitor 8，把同一套畫面包成 Android App；存檔、雲端連線、專注計時的鬧鐘是另外用 Kotlin 和 Java 寫的原生程式（`android/`）
-- **建置與測試**：Vite、electron-builder、Vitest、ESLint
-- **瀏覽器模式的資料伺服器**：Express，只在開發時用
-
-### 資料夾說明
-
-| 位置 | 內容 |
+| 文件 | 內容 |
 |---|---|
-| `src/components/` | 各分頁的畫面 |
-| `src/domain/` | 遊戲規則與計算，例如抽卡券、專注計時的計時、完成計畫、停止任務；大多有自動測試 |
-| `src/shared/` | 畫面和主程序共用的程式，例如預設資料、舊資料轉換 |
-| `src/contexts/`、`src/hooks/`、`src/utils/` | 資料狀態與其他共用程式 |
-| `electron/` | 桌面程式的主程序；`storage.ts` 負責安全存檔與自動備份 |
-| `src/sync/` | 電腦和手機共用的同步核心（合併規則、雲端檔案格式） |
-| `android/` | Android 手機版的專案和原生程式 |
-| `server.ts` | 瀏覽器模式用的本機資料伺服器 |
-| `scripts/` | 沙盒、資料清理、打包前清理等小工具 |
-| `tests/` | 自動測試 |
-| `data/` | 開發模式的資料，不會上傳到 GitHub |
+| [自動同步使用說明](docs/auto-sync-guide.md) | 電腦和手機怎麼開始自動同步、出問題怎麼退回 |
+| [開發說明](docs/development.md) | 沙盒、假雲端、測試指令、資料夾說明、使用的技術 |
+| [打包說明](docs/build-and-packaging.md) | 套件、打包、Electron 升級、手機正式版簽名 |
+| [TypeScript 說明](docs/typescript.md) | 寫法規則與設定 |
+| [用詞規範](docs/wording.md) | 畫面文字、錯誤訊息怎麼寫 |
+| [決策紀錄](docs/decisions.md) | 為什麼這樣做 |
+| [手機同步設計](docs/mobile-sync-design.md) | 同步、圖庫、手機版的設計 |
+| [手動檢查清單](docs/manual-checks.md) | 自動測試涵蓋不到、要親手確認的 |
+
+給 AI 代理的規則在 [AGENTS.md](AGENTS.md)。
 
 ## 授權
 

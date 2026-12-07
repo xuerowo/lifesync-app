@@ -7,8 +7,8 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 import tseslint from 'typescript-eslint'
 
 export default defineConfig([
-  // 建置產物與打包輸出不檢查
-  globalIgnores(['dist', 'dist-electron', 'dist_electron', 'dist-android', 'android', 'coverage', '.claude']),
+  // 建置產物、打包輸出與代理的本機工作紀錄不檢查
+  globalIgnores(['dist', 'dist-electron', 'dist_electron', 'dist-android', 'android', 'coverage', '.claude', 'agent-work']),
   {
     files: ['**/*.{js,jsx,ts,tsx}'],
     extends: [

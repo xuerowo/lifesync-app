@@ -50,3 +50,7 @@ data/
 
 # Claude Code local worktrees and settings
 .claude/
+
+# Agent task records and the pitfalls notes stay on this computer only
+agent-work/
+docs/pitfalls.md
