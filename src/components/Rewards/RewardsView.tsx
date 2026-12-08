@@ -7,7 +7,7 @@ import { useAppData } from '../../contexts/useAppData.ts';
 import RarityBadge from '../Shared/RarityBadge.tsx';
 import { deleteAchievementMessage } from '../../domain/confirmations.ts';
 import { getPrizeSortName } from '../../domain/lottery.ts';
-import AchievementConditionInput from './AchievementConditionInput.tsx';
+import CountInput from '../Shared/CountInput.tsx';
 import LotteryDraw from './LotteryDraw.tsx';
 import PoolConfig from './PoolConfig.tsx';
 import DrawHistory from './DrawHistory.tsx';
@@ -197,11 +197,16 @@ const RewardsView = ({
                             />
                             <div className="flex items-center gap-2">
                               <span className="text-[10px] font-black text-sky-300 uppercase tracking-widest">完成</span>
-                              {/* 打字時卡片不跟著重新排序，打完（離開欄位或按 Enter）才存，見 AchievementConditionInput */}
-                              <AchievementConditionInput
+                              {/* 打字時卡片不跟著重新排序，打完（離開欄位或按 Enter）才存，見 CountInput */}
+                              <CountInput
                                 className="w-16 bg-sky-50/50 rounded-lg px-2 py-0.5 text-xs font-black text-sky-600 outline-none"
+                                ariaLabel="要完成幾次任務"
                                 value={achievement.condition}
-                                onCommit={n => updateData(prev => ({ ...prev, achievements: prev.achievements.map(a => a.id === achievement.id ? { ...a, condition: n } : a) }))}
+                                onCommit={(n, input) => {
+                                  updateData(prev => ({ ...prev, achievements: prev.achievements.map(a => a.id === achievement.id ? { ...a, condition: n } : a) }));
+                                  // 卡片滑到新位置後（動畫約 0.35 秒），捲到看得到它的地方
+                                  setTimeout(() => input.closest('[data-achievement-card]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 400);
+                                }}
                               />
                               <span className="text-[10px] font-black text-sky-300 uppercase tracking-widest">次任務</span>
                             </div>

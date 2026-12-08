@@ -5,6 +5,7 @@ import { createDefaultData } from '../shared/defaultData.ts';
 import { computeActivePriorityTasks, createRecentGuard, isOneTimeTask, renumberPriorityTasks, restoreStoppedSubTask as restoreStoppedSubTaskChanges, stopSubTask as stopSubTaskChanges } from '../domain/tasks.ts';
 import { parseLocalDate } from '../domain/dates.ts';
 import { archivePlan, countIndicatorProgress, restorePlan } from '../domain/plans.ts';
+import { recordRuleViolation, undoRuleViolation as undoRuleViolationChanges } from '../domain/rules.ts';
 import { toSaveFailure } from '../domain/saveRetry.ts';
 import {
   completeTask as completeTaskChanges, deletePlan as deletePlanChanges, deleteTask as deleteTaskChanges, revertTaskCompletion as revertTaskCompletionChanges,
@@ -575,6 +576,22 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     }));
   };
 
+  // 行動準則的扣券（規則見 domain/rules.ts）；這裡負責 id、時間和提示
+  const violateRule = (ruleId: string) => updateData(prev => {
+    const rule = prev.rules.find(r => r.id === ruleId);
+    if (!rule) return prev;
+    const { changes, ticketsDeducted } = recordRuleViolation(prev, { rule, id: crypto.randomUUID(), at: new Date().toISOString() });
+    if (ticketsDeducted > 0) setTicketNotification({ count: ticketsDeducted, type: 'penalty', id: crypto.randomUUID() });
+    return { ...prev, ...changes };
+  });
+
+  const undoRuleViolation = (id: string) => updateData(prev => {
+    const result = undoRuleViolationChanges(prev, id);
+    if (!result) return prev;
+    if (result.ticketsReturned > 0) setTicketNotification({ count: result.ticketsReturned, type: 'refund', id: crypto.randomUUID() });
+    return { ...prev, ...result.changes };
+  });
+
   const addLotteryTickets = (amount: number) => {
     updateData(prev => ({
       ...prev,
@@ -623,6 +640,8 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
     deleteMajorTask,
     stopSubTask,
     restoreStoppedSubTask,
+    violateRule,
+    undoRuleViolation,
     completeSubTaskData,
     addPomodoroRecord,
     deletePomodoroRecord,

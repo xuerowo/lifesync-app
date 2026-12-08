@@ -21,13 +21,14 @@ export function sanitizeCountDraft(raw: unknown): string {
 }
 
 /**
- * 次數欄位打完（離開欄位或按 Enter）時要存的值：至少 1 的整數。
- * 清空、只打 0 這類不合理的值，退回原本的次數，不會被改成別的數字。
+ * 次數欄位打完（離開欄位或按 Enter）時要存的值：至少 min 的整數。
+ * 清空、比 min 小這類不合理的值，退回原本的次數，不會被改成別的數字。
  */
-export function commitCountDraft(draft: unknown, previous: unknown): number {
-  const n = parseInt(sanitizeCountDraft(draft), 10);
-  if (Number.isFinite(n) && n >= 1) return n;
-  return atLeast(previous, 1);
+export function commitCountDraft(draft: unknown, previous: unknown, min = 1): number {
+  const text = sanitizeCountDraft(draft);
+  const n = text === '' ? NaN : parseInt(text, 10);
+  if (Number.isFinite(n) && n >= min) return n;
+  return atLeast(previous, min);
 }
 
 /** 輸入框的值 → 0 以上的數字（可以有小數；空白、負數、不是數字都變成 0） */

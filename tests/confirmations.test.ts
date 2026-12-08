@@ -10,6 +10,8 @@ import {
   deleteAchievementMessage,
   deleteRuleMessage,
   hasUnsavedNoteChanges,
+  recordViolationMessage,
+  undoViolationMessage,
 } from '../src/domain/confirmations.ts';
 import type { ConfirmData } from '../src/domain/confirmations.ts';
 import type { MajorTask, Note, TaskHistoryRecord } from '../src/types/data.ts';
@@ -212,6 +214,39 @@ describe('deleteRuleMessage', () => {
   it('長內容只顯示前 30 字', () => {
     const msg = deleteRuleMessage({ content: 'あ'.repeat(40) });
     expect(msg).toContain(`「${'あ'.repeat(30)}……」`);
+  });
+  it('有違反紀錄時說明紀錄會留著、券不退', () => {
+    expect(deleteRuleMessage({ content: '不熬夜' }, 2)).toBe(
+      '確定要刪除這條準則嗎？\n\n「不熬夜」\n\n它的 2 筆違反紀錄會留著，已經扣掉的抽卡券不會退回。\n刪除後無法復原。',
+    );
+    expect(deleteRuleMessage({ content: '不熬夜' })).not.toContain('違反紀錄');
+  });
+});
+
+describe('recordViolationMessage：記一次違反', () => {
+  it('券夠扣：說扣掉幾張、可以撤銷', () => {
+    expect(recordViolationMessage({ content: '不熬夜' }, 5)).toBe(
+      '確定要記一次違反「不熬夜」嗎？\n\n會扣掉 1 張抽卡券。\n記錯了可以在下面的「違反紀錄」撤銷這一筆。',
+    );
+  });
+  it('券不夠或已經欠券：說扣完會欠幾張', () => {
+    expect(recordViolationMessage({ content: '不熬夜', penaltyTickets: 3 }, 1)).toContain(
+      '會扣掉 3 張抽卡券。\n注意：你目前只有 1 張，扣完會欠 2 張，之後拿到的券會先拿來補欠的。',
+    );
+    expect(recordViolationMessage({ content: '不熬夜' }, -2)).toContain('注意：你目前已經欠 2 張，扣完會欠 3 張');
+    expect(recordViolationMessage({ content: '不熬夜' }, 0)).toContain('注意：你目前沒有抽卡券，扣完會欠 1 張');
+  });
+  it('設 0 張：說只記紀錄、不扣券', () => {
+    const msg = recordViolationMessage({ content: '不熬夜', penaltyTickets: 0 }, 0);
+    expect(msg).toContain('只會記下這一筆，不扣抽卡券。');
+    expect(msg).not.toContain('欠');
+  });
+});
+
+describe('undoViolationMessage：撤銷違反紀錄', () => {
+  it('說會加回幾張；當時沒扣券時照實說', () => {
+    expect(undoViolationMessage({ penaltyTickets: 2 })).toBe('確定要撤銷這筆違反紀錄嗎？\n\n當時扣掉的 2 張抽卡券會加回來。');
+    expect(undoViolationMessage({ penaltyTickets: 0 })).toContain('這一筆當時沒有扣抽卡券。');
   });
 });
 

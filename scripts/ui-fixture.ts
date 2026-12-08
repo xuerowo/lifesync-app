@@ -18,7 +18,7 @@ import { register } from 'module';
 import { fileURLToPath, pathToFileURL } from 'url';
 import type {
   Achievement, LifeSyncData, Note, PomodoroEvent, PomodoroRecord, PomodoroSessionTask,
-  RewardHistoryRecord, Rarity, Rule, SubTask, TaskHistoryRecord, TaskType, IndicatorId,
+  RewardHistoryRecord, Rarity, Rule, RuleViolation, SubTask, TaskHistoryRecord, TaskType, IndicatorId,
 } from '../src/types/data.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -305,11 +305,19 @@ export async function buildFixtureData(imagePaths: string[], now = new Date(fixt
   data.notes.unshift(...extraNotes);
 
   const extraRules: Rule[] = [
-    { id: 'fx-rule-3', content: '想買東西先放進購物車三天，三天後還想要再買。', createdAt: utc(10) },
+    { id: 'fx-rule-3', content: '想買東西先放進購物車三天，三天後還想要再買。', createdAt: utc(10), penaltyTickets: 2 },
     { id: 'fx-rule-4', content: '遇到讓自己生氣的訊息，先不要回，等十分鐘、喝口水、想清楚自己真正想說的是什麼，再決定要不要回、怎麼回比較好。', createdAt: utc(9) },
-    { id: 'fx-rule-5', content: '每天睡前花一分鐘想想今天做得好的一件事。', createdAt: utc(8) },
+    { id: 'fx-rule-5', content: '每天睡前花一分鐘想想今天做得好的一件事。', createdAt: utc(8), penaltyTickets: 0 },
   ];
   data.rules.push(...extraRules);
+
+  // 違反紀錄：新的在前；有扣 2 張、扣 0 張，還有一筆的準則已經刪掉
+  const extraViolations: RuleViolation[] = [
+    { id: 'fx-violation-3', ruleId: 'fx-rule-3', ruleContent: extraRules[0].content, violatedAt: utc(1, 21, 15), penaltyTickets: 2 },
+    { id: 'fx-violation-2', ruleId: 'fx-rule-5', ruleContent: extraRules[2].content, violatedAt: utc(3, 23, 40), penaltyTickets: 0 },
+    { id: 'fx-violation-1', ruleId: 'fx-rule-deleted', ruleContent: '每天至少走路三十分鐘。', violatedAt: utc(6, 20, 0), penaltyTickets: 1 },
+  ];
+  data.ruleViolations.unshift(...extraViolations);
 
   // 專注紀錄：共 13 筆（2 頁），有完成任務、心流、暫停
   const sessionTask = (sub: SubTask, done: boolean): PomodoroSessionTask => ({ ...sub, isCompleted: done, sessionCount: done ? 1 : 0 });

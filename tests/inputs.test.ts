@@ -113,4 +113,11 @@ describe('成就條件次數：打字中的草稿與打完後存的值', () => {
     expect(commitCountDraft('', 0)).toBe(1);
     expect(commitCountDraft('', undefined)).toBe(1);
   });
+  it('最小值是 0（違反一次扣幾張）：0 可以存，清空退回原本的數字', () => {
+    expect(commitCountDraft('0', 3, 0)).toBe(0);
+    expect(commitCountDraft('00', 3, 0)).toBe(0);
+    expect(commitCountDraft('', 3, 0)).toBe(3);
+    expect(commitCountDraft('', undefined, 0)).toBe(0);
+    expect(commitCountDraft('12', 3, 0)).toBe(12);
+  });
 });

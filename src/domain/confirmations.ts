@@ -9,6 +9,7 @@
 
 import { completionRewardTickets } from './tasks.ts';
 import { completionCountChanges } from './taskHistory.ts';
+import { rulePenaltyTickets, violationTickets } from './rules.ts';
 import type {
   Achievement,
   ArchivedSubTask,
@@ -17,6 +18,7 @@ import type {
   MajorTask,
   Note,
   Rule,
+  RuleViolation,
   SubTask,
   TaskHistoryRecord,
   TaskType,
@@ -44,13 +46,17 @@ const ticketsOf = (record: Pick<TaskHistoryRecord, 'rewardTickets'> | null | und
  */
 function ticketPhrase(ticketsToRecover: number, currentTickets: unknown): string {
   if (ticketsToRecover <= 0) return '不會扣抽卡券';
+  const owed = owedWarning(ticketsToRecover, currentTickets);
+  return `並扣回 ${ticketsToRecover} 張抽卡券${owed ? `。\n${owed}` : ''}`;
+}
+
+/** 持有 currentTickets 張、要扣 amount 張，扣完會欠券時的警告（不含句號）；不會欠時是 null */
+function owedWarning(amount: number, currentTickets: unknown): string | null {
   const owned = Number(currentTickets) || 0;
-  const after = owned - ticketsToRecover;
-  if (after < 0) {
-    const now = owned > 0 ? `你目前只有 ${owned} 張` : owned < 0 ? `你目前已經欠 ${-owned} 張` : '你目前沒有抽卡券';
-    return `並扣回 ${ticketsToRecover} 張抽卡券。\n注意：${now}，扣完會欠 ${-after} 張，之後拿到的券會先拿來補欠的`;
-  }
-  return `並扣回 ${ticketsToRecover} 張抽卡券`;
+  const after = owned - amount;
+  if (after >= 0) return null;
+  const now = owned > 0 ? `你目前只有 ${owned} 張` : owned < 0 ? `你目前已經欠 ${-owned} 張` : '你目前沒有抽卡券';
+  return `注意：${now}，扣完會欠 ${-after} 張，之後拿到的券會先拿來補欠的`;
 }
 
 /** 刪除這些任務時，會一起刪掉的完成紀錄筆數與要扣回的抽卡券張數 */
@@ -275,12 +281,47 @@ export function deleteAchievementMessage(achievement: Pick<Achievement, 'title' 
   return lines.join('\n');
 }
 
-/** 刪除行動準則的確認文字；內容是空的準則沒有東西會遺失，回傳 null 表示不必確認 */
-export function deleteRuleMessage(rule: Pick<Rule, 'content'> | null | undefined): string | null {
+/** 準則內容的預覽（太長只取前 30 字）；內容是空的時是 null */
+function rulePreview(rule: Pick<Rule, 'content'> | null | undefined): string | null {
   const content = typeof rule?.content === 'string' ? rule.content.trim() : '';
   if (!content) return null;
-  const preview = content.length > 30 ? `${content.slice(0, 30)}……` : content;
-  return `確定要刪除這條準則嗎？\n\n「${preview}」\n\n刪除後無法復原。`;
+  return content.length > 30 ? `${content.slice(0, 30)}……` : content;
+}
+
+/**
+ * 刪除行動準則的確認文字；內容是空的準則沒有東西會遺失，回傳 null 表示不必確認。
+ * violations：這條準則的違反紀錄筆數（紀錄會留著、券不退）
+ */
+export function deleteRuleMessage(rule: Pick<Rule, 'content'> | null | undefined, violations = 0): string | null {
+  const preview = rulePreview(rule);
+  if (!preview) return null;
+  const lines = ['確定要刪除這條準則嗎？', '', `「${preview}」`, ''];
+  if (violations > 0) lines.push(`它的 ${violations} 筆違反紀錄會留著，已經扣掉的抽卡券不會退回。`);
+  lines.push('刪除後無法復原。');
+  return lines.join(`\n`);
+}
+
+/** 記一次違反準則的確認文字：會扣掉幾張、扣完會不會欠券、可以撤銷 */
+export function recordViolationMessage(rule: Pick<Rule, 'content' | 'penaltyTickets'> | null | undefined, currentTickets: unknown): string {
+  const preview = rulePreview(rule);
+  const lines = [preview ? `確定要記一次違反「${preview}」嗎？` : '確定要記一次違反這條準則嗎？', ''];
+  const amount = rulePenaltyTickets(rule);
+  if (amount === 0) {
+    lines.push('這條準則設定違反一次扣 0 張，只會記下這一筆，不扣抽卡券。');
+  } else {
+    lines.push(`會扣掉 ${amount} 張抽卡券。`);
+    const owed = owedWarning(amount, currentTickets);
+    if (owed) lines.push(`${owed}。`);
+  }
+  lines.push('記錯了可以在下面的「違反紀錄」撤銷這一筆。');
+  return lines.join(`\n`);
+}
+
+/** 撤銷一筆違反紀錄的確認文字 */
+export function undoViolationMessage(violation: Pick<RuleViolation, 'penaltyTickets'> | null | undefined): string {
+  const tickets = violationTickets(violation);
+  const effect = tickets > 0 ? `當時扣掉的 ${tickets} 張抽卡券會加回來。` : '這一筆當時沒有扣抽卡券。';
+  return `確定要撤銷這筆違反紀錄嗎？\n\n${effect}`;
 }
 
 /** 筆記編輯器裡的內容和打開時相比，是否有還沒存的修改 */

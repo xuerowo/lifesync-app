@@ -1,11 +1,15 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { ListChecks, Plus, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
+import { ListChecks, Plus, ArrowUp, ArrowDown, Trash2, AlertTriangle } from 'lucide-react';
 import { useAppData } from '../../contexts/useAppData.ts';
-import { deleteRuleMessage } from '../../domain/confirmations.ts';
+import { deleteRuleMessage, recordViolationMessage } from '../../domain/confirmations.ts';
+import { rulePenaltyTickets, violationCountByRule } from '../../domain/rules.ts';
+import CountInput from '../Shared/CountInput.tsx';
+import RuleViolationLog from './RuleViolationLog.tsx';
 import type { Rule } from '../../types/data.ts';
 
 const RulesView = () => {
-  const { data, updateData } = useAppData();
+  const { data, updateData, violateRule } = useAppData();
+  const violationCounts = violationCountByRule(data.ruleViolations);
 
   const addRule = () => {
     const newRule: Rule = {
@@ -18,7 +22,7 @@ const RulesView = () => {
 
   const deleteRule = (id: string) => {
     // 內容是空的準則沒有東西會遺失，直接刪；有內容的先確認
-    const message = deleteRuleMessage(data.rules.find(r => r.id === id));
+    const message = deleteRuleMessage(data.rules.find(r => r.id === id), violationCounts.get(id) ?? 0);
     if (message && !confirm(message)) return;
     updateData(prev => ({ ...prev, rules: prev.rules.filter(r => r.id !== id) }));
   };
@@ -40,7 +44,7 @@ const RulesView = () => {
           </div>
           <div>
             <h2 className="text-3xl max-md:text-2xl font-black text-sky-900">行動準則</h2>
-            <p className="text-[10px] font-black text-sky-600 uppercase tracking-widest">寫下你想遵守的行動準則</p>
+            <p className="text-[10px] font-black text-sky-600 uppercase tracking-widest">寫下想遵守的準則，違反時記一次、扣抽卡券</p>
           </div>
         </div>
         <button
@@ -89,6 +93,32 @@ const RulesView = () => {
                   e.target.style.height = e.target.scrollHeight + 'px';
                 }}
               />
+              <div className="mt-2 flex items-center gap-x-3 gap-y-2 flex-wrap text-xs font-black text-sky-500">
+                <label className="flex items-center gap-1.5">
+                  違反一次扣
+                  <CountInput
+                    className="w-12 bg-white/80 rounded-lg px-1.5 py-0.5 text-center text-sm font-black text-rose-500 outline-none border border-sky-100 focus:border-rose-300"
+                    ariaLabel="違反一次扣幾張抽卡券"
+                    min={0}
+                    value={rulePenaltyTickets(rule)}
+                    onCommit={n => updateData(prev => ({ ...prev, rules: prev.rules.map(r => r.id === rule.id ? { ...r, penaltyTickets: n } : r) }))}
+                  />
+                  張
+                </label>
+                {(violationCounts.get(rule.id) ?? 0) > 0 && (
+                  <span className="text-sky-400">已違反 {violationCounts.get(rule.id)} 次</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => { if (confirm(recordViolationMessage(rule, data.lotteryTickets))) violateRule(rule.id); }}
+                  disabled={!rule.content?.trim()}
+                  title={rule.content?.trim() ? undefined : '先寫下準則內容'}
+                  className="touch-target flex items-center gap-1 px-3 py-1.5 rounded-xl text-rose-500 bg-rose-50/80 hover:bg-rose-100 border border-rose-200 disabled:opacity-40 disabled:hover:bg-rose-50/80 transition-colors"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  記一次違反
+                </button>
+              </div>
             </div>
             {/* 上移、下移、刪除：滑鼠移到這列才出現；手指點按時一直顯示。手機寬度時排到文字下面靠右，文字才有整列寬 */}
             <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 no-hover:opacity-100 transition-opacity ml-4 max-md:ml-auto max-md:mt-2 bg-white/40 backdrop-blur-md rounded-2xl p-1 border border-white/40">
@@ -114,6 +144,8 @@ const RulesView = () => {
           </div>
         )}
       </div>
+
+      <RuleViolationLog />
     </div>
   );
 };

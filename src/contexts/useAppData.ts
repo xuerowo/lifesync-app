@@ -18,7 +18,8 @@ export type DataUpdater = DataUpdate | ((prev: LifeSyncData) => DataUpdate);
 /** 畫面下方「獲得／扣回 N 張抽卡券」的提示 */
 export interface TicketNotification {
   count: number;
-  type: 'gain' | 'loss';
+  /** gain 獲得、loss 扣回（收回完成任務發的券）、penalty 扣掉（違反行動準則）、refund 加回（撤銷違反紀錄） */
+  type: 'gain' | 'loss' | 'penalty' | 'refund';
   /** 每次都不同，讓動畫重新播放 */
   id: string;
 }
@@ -99,6 +100,10 @@ export interface AppDataContextValue {
   deleteMajorTask: (id: string) => void;
   stopSubTask: (id: string) => void;
   restoreStoppedSubTask: (id: string) => void;
+  /** 記一次違反準則 ruleId（扣掉它設定的張數，可以欠券） */
+  violateRule: (ruleId: string) => void;
+  /** 撤銷違反紀錄 id（加回當時扣掉的張數） */
+  undoRuleViolation: (id: string) => void;
   /** 完成一個任務；被拒絕時回傳 null，成功時回傳完成前的任務。這裡不發券 */
   completeSubTaskData: (id: string, options?: CompleteSubTaskOptions) => SubTask | null;
   addPomodoroRecord: (record: PomodoroRecord) => void;

@@ -50,6 +50,15 @@ import { completionRewardTickets } from './domain/tasks.ts';
 import { LEGACY_POMODORO_KEYS, awaitingOf, lastEventMs, loadPomodoroState, pomodoroClock } from './domain/pomodoroClock.ts';
 import type { PomodoroRecord } from './types/data.ts';
 import type { EditingNote, EditingRewardHistory, EditingTask, EditingTaskHistory, RewardStage, RewardToShow } from './types/ui.ts';
+import type { TicketNotification } from './contexts/useAppData.ts';
+
+// 抽卡券增減的提示：「扣回」是收回完成任務發的券，「扣掉」是違反行動準則的代價（用詞規範）
+const TICKET_NOTICE: Record<TicketNotification['type'], { verb: string; down: boolean }> = {
+  gain: { verb: '獲得', down: false },
+  refund: { verb: '加回', down: false },
+  loss: { verb: '扣回', down: true },
+  penalty: { verb: '扣掉', down: true },
+};
 
 
 // 單抽翻開後的卡片寬度（手機，768 px 以下）：螢幕矮的時候卡片跟著變小，「領取獎勵」「稍後領取」不用捲就看得到
@@ -647,16 +656,16 @@ const App = () => {
               transition={{ type: "spring", stiffness: 400, damping: 30 }}
             >
               <div className={`px-8 py-4 rounded-3xl shadow-2xl border-2 border-white/50 flex items-center gap-4 ${
-                ticketNotification.type === 'loss'
+                TICKET_NOTICE[ticketNotification.type].down
                   ? 'bg-gradient-to-r from-rose-500 to-red-600 shadow-rose-500/40'
                   : 'bg-gradient-to-r from-amber-400 to-orange-500 shadow-amber-500/40'
               }`}>
                 <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center shadow-inner">
-                  <Tag className={`w-7 h-7 text-white fill-current ${ticketNotification.type === 'loss' ? 'animate-pulse' : 'animate-bounce'}`} />
+                  <Tag className={`w-7 h-7 text-white fill-current ${TICKET_NOTICE[ticketNotification.type].down ? 'animate-pulse' : 'animate-bounce'}`} />
                 </div>
                 <div className="text-white">
                   <p className="text-xl font-black leading-none whitespace-nowrap">
-                    {ticketNotification.type === 'loss' ? '扣回' : '獲得'} {ticketNotification.count} 張抽卡券
+                    {TICKET_NOTICE[ticketNotification.type].verb} {ticketNotification.count} 張抽卡券
                   </p>
                 </div>
               </div>

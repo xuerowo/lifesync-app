@@ -40,6 +40,9 @@
 - **欠券：抽卡券一律照實扣，不夠就變成負數**（`ticketsAfterDeduction`）：撤銷完成、刪除任務或計畫、撤銷重複完成都一樣，不論自動同步有沒有在運作。負數時獎勵庫顯示「欠 N 張」（`owedTicketsText`），不顯示可以改的張數；之後拿到的券先補欠的。確認文字在券不夠時直接寫扣完會欠幾張。抽卡仍要券數夠，欠券時不能抽。
   - 以前沒開同步時最少扣到 0，結果欠的券一扣就被勾銷：欠 1 張時完成一個 1 張的任務再撤銷，欠的就不見了。照實扣才能讓「持有的券 − 完成紀錄記的券」怎麼操作都不變（`tests/taskActions.property.test.ts` 鎖住）。
   - 完成次數不一樣：自動同步運作中才照實減（畫面最少顯示 0），沒運作時仍最少到 0（`clampCompletionCount`）。
+- **行動準則扣券**（`src/domain/rules.ts`）：每條準則設「違反一次扣幾張」（`penaltyTickets`，沒設是 1，0 表示只記紀錄）。按「記一次違反」先確認，再記一筆違反紀錄（`ruleViolations`，新的在前）並照實扣券，可以欠券。
+  - 紀錄存當時真的扣了幾張和準則內容，之後改扣幾張、改內容或刪掉準則都不影響舊紀錄；撤銷照紀錄加回當時扣的張數，沒有期限。
+  - 刪掉準則時紀錄留著、券不退：違反是已經發生的事，刪準則只代表以後不守它。要退券就逐筆撤銷。
 - 讀檔時壞資料的處理：每週任務沒有 `days` 當成哪天都不用做（`isScheduledWeekday`）；優先任務缺 `priorityOrder` 排在有編號的後面（`comparePriorityOrder`）；筆記缺 `updatedAt` 改看 `createdAt`；卡池獎品沒有 id 時補固定的 `legacy-稀有度-位置`（每台裝置都一樣）。
 
 ## 專注計時
@@ -126,7 +129,7 @@
 - **整頁捲動由 `.app-scroll` 負責**，`html, body, #root` 不捲動，並用 `scrollbar-gutter: stable both-edges` 預留捲軸位置，版面不會左右跳。設在 `html` 上時打包版兩側會出白條；漸層不能用 `background-attachment: local`。整頁畫面（載入中、錯誤頁）也用 `.app-scroll h-full` 和 `align-items: safe center`。這類問題要用打包版截圖取樣邊緣像素驗證。
 - **捲軸樣式用 `scrollbar-width`、`scrollbar-color`**：`src/index.css` 對所有元素設了 `scrollbar-width: thin`，Chromium 121 起 `::-webkit-scrollbar` 系列整個不生效。`.no-scrollbar` 用 `scrollbar-width: none`。
 - **會捲動的容器裡放有陰影的東西，要用內距留空間、負外距抵銷**（例如獎勵庫分頁列 `-mx-4 px-4 -mt-2 pt-3 -mb-4 pb-5`），否則陰影被切掉。
-- **「排序依據」的欄位離開或按 Enter 才存**（Esc 放棄），例如成就的條件次數（`AchievementConditionInput.tsx`）：邊打邊存會讓卡片打字途中跳位、失去游標。清空或打 0 時退回原值。數字欄位保留 `type="number"`（注音輸入法開著時文字欄位會變注音），另外把滾輪改成捲動頁面、擋掉 e、-、小數點，並在 `validity.badInput` 時不更新草稿。卡片用 framer-motion `layout="position"` 滑到新位置，CSS 過渡只留顏色、透明度和陰影。
+- **「排序依據」的欄位離開或按 Enter 才存**（Esc 放棄），例如成就的條件次數（`src/components/Shared/CountInput.tsx`，行動準則的扣幾張也用它，最小可以是 0）：邊打邊存會讓卡片打字途中跳位、失去游標。清空或比最小值小時退回原值。數字欄位保留 `type="number"`（注音輸入法開著時文字欄位會變注音），另外把滾輪改成捲動頁面、擋掉 e、-、小數點，並在 `validity.badInput` 時不更新草稿。卡片用 framer-motion `layout="position"` 滑到新位置，CSS 過渡只留顏色、透明度和陰影。
 - **看同一批東西的不同畫面，收在小分頁裡用上方的切換列換**（`src/components/Shared/ViewSwitch.tsx`）：計畫清單的「清單／週曆／任務歷史」、抽卡大廳的「抽卡／卡池設定／抽卡紀錄」。不疊在同一頁往下捲（太長）、不做成入口按鈕加「返回」（看不出在哪一層，返回又多一條路）。維度篩選放在切換列旁邊，三種畫面共用；任務歷史換篩選時頁碼和勾選一起清掉，免得刪到看不到的紀錄。
 - **記住的分頁、檢視**（`activeTab`、`taskSubTab`、`planView`、`rewardSubTab`、`hallView`）讀的時候檢查是不是現在有的值，不是就從第一個開始（`src/utils/savedTabs.ts` 的 `readSavedTab`，合法值在 `src/platform/backStack.ts`）；改版拿掉的舊小分頁不另外轉換。返回鍵先退回第一個檢視，再退回第一個小分頁。
 - **某個分頁出錯不會困住人**：分頁內容有自己的錯誤保護（`App.tsx`，用 `resetKey` 重設，不用 `key` 以免每次換小分頁都重建），分頁列照常能用，「回到第一個分頁」連檢視也回到第一個；最外層錯誤頁按「重新載入」前會忘掉記住的分頁和檢視（`src/utils/savedTabs.ts`）。已知：「規劃」的小分頁出錯時小分頁列也一起被換掉。
