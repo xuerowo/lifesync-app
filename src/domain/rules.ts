@@ -66,13 +66,13 @@ export function undoRuleViolation(
 /**
  * 畫面上列出的違反紀錄：照 violatedAt 新的在前（同一時間比 id）。
  * 同步合併後陣列的先後不一定照時間（一台離線連記幾筆、另一台晚一點記一筆），所以顯示前要重排。
- * 不是物件的項目（匯入的壞資料）略過，免得畫面出錯。
+ * 不是物件、或 id 不是文字的項目（匯入的壞資料）略過，免得畫面出錯；資料本身不動。
  */
 export function violationsNewestFirst(violations: readonly unknown[]): RuleViolation[] {
   const key = (v: RuleViolation) => (typeof v.violatedAt === 'string' ? v.violatedAt : '');
   return violations
-    .filter((v): v is RuleViolation => typeof v === 'object' && v !== null && !Array.isArray(v))
-    .sort((a, b) => key(b).localeCompare(key(a)) || String(b.id).localeCompare(String(a.id)));
+    .filter((v): v is RuleViolation => typeof v === 'object' && v !== null && typeof (v as { id?: unknown }).id === 'string')
+    .sort((a, b) => key(b).localeCompare(key(a)) || b.id.localeCompare(a.id));
 }
 
 /** 每條準則（ruleId）被記了幾次違反 */
