@@ -74,6 +74,8 @@
 
 `electron/syncIdentity.ts`：Electron 的 userData 裡的 `lifesync-sync-device.json`（沙盒是 `沙盒資料夾\.electron-userdata\`），**不跟資料檔一起複製**。只在新同步打開時才建立、讀取；沒打開時 IPC 一律回 `NEW_SYNC_DISABLED`。內容：`v`、`deviceId`、`newSyncEnabled`（目前只是記錄，開關見第 10 節）、`saveNumber`、`lastCommittedClock`、`lastUploadedHash`、`serverOffsetMs`、`abandonedDataSets`（最多 50 個，第 4 節）。寫入一律同步（暫存檔 → fsync → 改名）。檔案壞了就改名保留、重建一個新代號的。手機是 `src/platform/phoneIdentity.ts`：同樣的格式和規則，非同步、經 `LifeSyncFiles` 原子寫入，放在 Android 的 `noBackupFilesDir`，沒有 `newSyncEnabled` 開關（第 8 節）。
 
+開檔時身分檔讀不到（被鎖住、沒有權限），或要換的新代號寫不進去：不打開資料、不存檔，顯示讀檔失敗畫面（錯誤碼 `SYNC_IDENTITY_ERROR`），說明出問題的是身分檔、不是資料檔，只提供「重試」，不提供「載入最近一次自動備份」（`src/domain/loadError.ts` 的 `describeLoadError`）。從備份載入只換資料檔，身分檔照樣讀不到、寫不進去；存檔層也只在最近一次讀資料檔失敗時才准還原。兩種順序：身分檔讀不到時資料檔還沒讀（身分檔讀到一次就留在記憶體，之後不會再讀不到）；換代號寫不進去時資料檔已經讀了，可能是剛從備份換上的，這時畫面改說資料檔已經換成哪份備份、原檔改名保留在哪，不說「沒有被改動」。
+
 **換代號**＝這台改用新的裝置代號，舊的記進 `retired`，舊代號那一格計數器不再改（舊的雲端檔照常當成別台合併）。多換一次沒有壞處，少換一次會掉資料。什麼時候換：
 
 - 開檔時（`session.ts` 的 `decideRotation`）：沒有身分檔、資料檔的裝置代號或存檔序號和身分檔對不上（資料檔是複製來的、退回了舊檔），或「載入最近備份」強制換。新代號**先寫進身分檔**，才寫第一次資料檔（A33）。

@@ -312,6 +312,7 @@ const App = () => {
       busy={loadBusy}
       canRestore={canRestoreFromBackup}
       restoreFailure={restoreFailure}
+      restoredBackup={restoreNotice}
       onRetry={retryLoad}
       onRestore={restoreFromBackup}
     />

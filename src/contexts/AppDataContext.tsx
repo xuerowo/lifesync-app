@@ -273,19 +273,19 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
       res = { status: 'error', code: 'RESTORE_FAILED', error: messageOf(error) || String(error) };
     }
     if (res && (res.status === 'ok' || res.status === 'new')) {
+      // 備份已經換成資料檔：之後開檔失敗（例如身分檔寫不進新代號）時，讀檔失敗畫面也要說已經換了、原檔改名保留在哪
+      setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       const sync = syncRef.current;
       if (sync) {
         // 新同步：主程序（手機是 appData.ts 的還原）已經換了裝置代號（A4）；控制器一定再換一次，並避免備份裡還沒蓋戳記的修改重複算（A56、S2-11）
         // 沒有 _sync 的舊備份會讓兩台一起回到那份：開始同步前先問用戶
-        const { loaded } = await loadWithSync(sync, () =>
+        await loadWithSync(sync, () =>
           sync.restoreFromBackup(toLoadResult(res), {
             confirmWholeRestore: () => confirm(oldBackupWholeRestoreConfirm(detectPlatform() === 'capacitor' ? 'phoneUser' : sync.configSource === 'user' ? 'desktopUser' : 'sandbox')),
           }),
         );
-        if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       } else {
         finishLoad(toLoadResult(res));
-        setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });
       }
     } else {
       console.error('Failed to restore from backup:', res);

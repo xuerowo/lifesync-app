@@ -5,6 +5,7 @@ import {
   formatLocalDateTime, baseName, LOAD_ERROR_SAFETY_NOTE, restoreConfirmMessage, withoutReenteredSecret,
 } from '../src/domain/loadError.ts';
 import LoadErrorScreen from '../src/components/Shared/LoadErrorScreen.tsx';
+import { SYNC_IDENTITY_ERROR_CODE } from '../src/shared/syncIdentity.ts';
 import type { ComponentProps } from 'react';
 
 describe('describeLoadError', () => {
@@ -24,6 +25,20 @@ describe('describeLoadError', () => {
     const d = describeLoadError({ code });
     expect(d.reason).toContain('鎖住');
     expect(d.suggestRetryFirst).toBe(true);
+  });
+
+  it('自動同步的身分檔讀不到、寫不進去：說明不是資料檔的問題，建議先重試，從備份載入改成別的建議', () => {
+    const d = describeLoadError({ code: SYNC_IDENTITY_ERROR_CODE, error: '讀不到自動同步的裝置身分檔：EPERM' });
+    expect(d.reason).toContain('不是資料檔');
+    expect(d.reason).not.toContain('預料之外');
+    expect(d.suggestRetryFirst).toBe(true);
+    expect(d.insteadOfBackup).toContain('幫不上忙');
+    // 重試不只讀資料檔，不說「重新讀一次資料檔」（和「不是資料檔的問題」打架）
+    expect(d.retryDoes).not.toContain('資料檔');
+  });
+
+  it.each(['PARSE_ERROR', 'INVALID_FORMAT', 'MISSING_WITH_BACKUPS', 'EBUSY', 'HTTP_500', 'WHATEVER', undefined])('%s：資料檔的問題，照常提供從備份載入', (code) => {
+    expect(describeLoadError({ code }).insteadOfBackup).toBeNull();
   });
 
   it('格式不對、瀏覽器模式的伺服器錯誤、不認識的錯誤都有說明', () => {
@@ -165,6 +180,36 @@ describe('LoadErrorScreen', () => {
     expect(html).toContain('重試一直不行？');
     expect(html.indexOf('重試</button>')).toBeLessThan(html.indexOf('<details'));
     expect(html.indexOf('載入最近一次自動備份</button>')).toBeGreaterThan(html.indexOf('<details'));
+  });
+
+  it('自動同步的身分檔讀不到：只有重試，沒有從備份載入（也沒有收起來的），說明原因和下一步', () => {
+    const html = render({ loadError: { code: SYNC_IDENTITY_ERROR_CODE, error: "讀不到自動同步的裝置身分檔：EPERM: operation not permitted, open '/u/lifesync-sync-device.json'" } });
+    expect(html).toContain('重試</button>');
+    expect(html).not.toContain('載入最近一次自動備份');
+    expect(html).not.toContain('<details');
+    expect(html).toContain('不是資料檔');
+    expect(html).toContain('幫不上忙');
+    expect(html).toContain(LOAD_ERROR_SAFETY_NOTE);
+    expect(html).toContain('lifesync-sync-device.json');
+    expect((html.match(/<button/g) || []).length).toBe(1);
+  });
+
+  it('自動同步的身分檔讀不到、又不能從這裡還原（瀏覽器模式的分支）：不叫人手動複製備份', () => {
+    const html = render({ canRestore: false, loadError: { code: SYNC_IDENTITY_ERROR_CODE, error: 'x' } });
+    expect(html).not.toContain('backups 資料夾');
+    expect(html).toContain('幫不上忙');
+  });
+
+  it('備份已經換成資料檔、之後卻沒打開：說換了哪一份、原檔在哪，不說「資料檔沒有被改動」', () => {
+    const html = render({
+      loadError: { code: SYNC_IDENTITY_ERROR_CODE, error: 'x' },
+      restoredBackup: { restoredFrom: '/d/backups/lifesync-data-2026-12-08.json', restoredFromTime: '2026-12-08T01:30:00.000Z', preservedAs: '/d/lifesync-data.corrupt-20261208-093000.json' },
+    });
+    expect(html).not.toContain(LOAD_ERROR_SAFETY_NOTE);
+    expect(html).toContain('還沒打開');
+    expect(html).toContain('lifesync-data-2026-12-08.json');
+    expect(html).toContain('lifesync-data.corrupt-20261208-093000.json');
+    expect(html).not.toContain('載入最近一次自動備份');
   });
 
   it('檔案壞掉時：兩個按鈕並排，沒有收起來', () => {

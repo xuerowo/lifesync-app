@@ -11,10 +11,12 @@ import type { MockWebDavServer } from '../scripts/mock-webdav.ts';
 import { createDesktopSync, detectDesktopSync } from '../src/platform/desktopSync.ts';
 import type { DesktopSync, DesktopSyncApi, DesktopSyncDeps, DesktopSyncView } from '../src/platform/desktopSync.ts';
 import type { AppLoadResult } from '../src/platform/appData.ts';
+import { describeLoadError } from '../src/domain/loadError.ts';
 import { CLOUD_EMPTY_TEXT, describeSyncOutcome } from '../src/domain/newSyncText.ts';
 import { createPhoneSync } from '../src/platform/phoneSync.ts';
 import type { SyncTransport } from '../src/platform/syncTransport.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
+import { SYNC_IDENTITY_ERROR_CODE } from '../src/shared/syncIdentity.ts';
 import type { SyncDeviceIdentity } from '../src/shared/syncIdentity.ts';
 import { RESTORE_NEEDS_SYNC, RESTORE_NEEDS_SYNC_MESSAGE } from '../src/sync/engine.ts';
 import type { SyncOutcome } from '../src/sync/engine.ts';
@@ -267,8 +269,25 @@ describe('新同步沒開：不建立控制器', () => {
     expect(sync).not.toBeNull();
     const loaded = await sync!.load();
     expect(loaded.result.ok).toBe(false);
-    expect(loaded.result.ok === false && loaded.result.code).toBe('SYNC_IDENTITY_ERROR');
+    expect(loaded.result.ok === false && loaded.result.code).toBe(SYNC_IDENTITY_ERROR_CODE);
     expect(fake.calls).not.toContain('saveData');
+    // 資料檔還沒讀：主程序的「載入最近一次自動備份」只在資料檔讀檔失敗後才准，讀檔失敗畫面也不該提供
+    expect(fake.calls).not.toContain('getData');
+    expect(loaded.result.ok === false && describeLoadError(loaded.result).insteadOfBackup).toEqual(expect.any(String));
+  });
+
+  it('身分檔寫不進新的代號（換代號失敗）：讀檔失敗畫面說明是身分檔的問題，不提供從備份載入', async () => {
+    // 資料檔是別台的（裝置代號對不上），開檔時要換代號；身分檔寫不進去
+    const a = makeDevice(fakeDesktop({ disk: smallData() as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const fake = fakeDesktop({ disk: a.fake.disk! });
+    fake.api.syncIdentityRotate = async () => ({ ok: false, code: 'IDENTITY_ERROR', error: 'EPERM: operation not permitted（測試）' });
+    const sync = await detectDesktopSync(fake.api, { windowTarget: null, documentTarget: null });
+    const loaded = await sync!.load();
+    expect(loaded.result.ok === false && loaded.result.code).toBe(SYNC_IDENTITY_ERROR_CODE);
+    expect(fake.calls).not.toContain('saveData');
+    expect(loaded.result.ok === false && describeLoadError(loaded.result).insteadOfBackup).toEqual(expect.any(String));
   });
 });
 
@@ -712,6 +731,24 @@ const ticketCells = (disk: Record<string, unknown> | null) => {
 };
 
 describe('載入最近備份（A55、A56、S2-11）', () => {
+  it('備份換上之後身分檔寫不進新代號：開檔失敗是身分檔的錯，不存檔、不再提供從備份載入', async () => {
+    const a = makeDevice(fakeDesktop({ disk: smallData() as unknown as Record<string, unknown> }));
+    await a.sync.load();
+    expectSynced(await a.sync.syncNow());
+    const backup = structuredClone(a.fake.disk!);
+    corrupt(a.fake);
+    const dev = makeDevice(a.fake);
+    expect((await dev.sync.load()).result.ok).toBe(false);
+    const restored = await mainRestoresBackup(a.fake, backup);
+    a.fake.api.syncIdentityRotate = async () => ({ ok: false, code: 'IDENTITY_ERROR', error: 'EPERM（測試）' });
+    const saves = a.fake.calls.filter((c) => c === 'saveData').length;
+    const loaded = await dev.sync.restoreFromBackup(restored, { confirmWholeRestore: () => true });
+    expect(loaded.result.ok === false && loaded.result.code).toBe(SYNC_IDENTITY_ERROR_CODE);
+    expect(a.fake.calls.filter((c) => c === 'saveData').length).toBe(saves);
+    expect(dev.sync.currentData()).toBeNull();
+    expect(loaded.result.ok === false && describeLoadError(loaded.result).insteadOfBackup).toEqual(expect.any(String));
+  }, T);
+
   it('身分檔的 lastCommittedClock 交給開檔：時鐘不會比以前寫過的舊；寫入成功後記下新的', async () => {
     const a = makeDevice(fakeDesktop({ disk: smallData(24) as unknown as Record<string, unknown> }));
     await a.sync.load();

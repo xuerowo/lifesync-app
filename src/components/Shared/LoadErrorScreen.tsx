@@ -1,7 +1,8 @@
 import { AlertTriangle, RotateCcw, History, RefreshCw } from 'lucide-react';
-import { describeFileLocation, describeLoadError, describeRestoreFailure, restoreConfirmMessage, LOAD_ERROR_SAFETY_NOTE } from '../../domain/loadError.ts';
+import { describeFileLocation, describeLoadError, describeRestoreFailure, describeRestoredButNotOpened, restoreConfirmMessage, LOAD_ERROR_SAFETY_NOTE } from '../../domain/loadError.ts';
 import { formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { LoadErrorInfo } from '../../domain/loadError.ts';
+import type { RestoreInfo } from '../../types/electronApi.ts';
 import type { LoadBusy } from '../../contexts/useAppData.ts';
 
 /** 「09:30」（全 App 統一的 24 小時制、不顯示秒）；看不懂就回傳 null */
@@ -28,13 +29,17 @@ interface LoadErrorScreenProps {
   canRestore: boolean;
   /** 上一次從備份還原失敗的原因 */
   restoreFailure?: LoadErrorInfo | null;
+  /** 這次已經從備份換掉資料檔、卻還沒打開（之後開檔失敗）：換了哪一份、原檔保留在哪 */
+  restoredBackup?: RestoreInfo | null;
   onRetry: () => void;
   onRestore: () => void;
 }
 
-const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = null, onRetry, onRestore }: LoadErrorScreenProps) => {
-  const { reason, suggestRetryFirst } = describeLoadError(loadError);
+const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = null, restoredBackup = null, onRetry, onRestore }: LoadErrorScreenProps) => {
+  const { reason, suggestRetryFirst, retryDoes, insteadOfBackup } = describeLoadError(loadError);
   const detail = clip(loadError?.error);
+  // 出問題的不是資料檔（例如自動同步的身分檔）：從備份載入幫不上忙，不提供
+  const offerRestore = canRestore && insteadOfBackup === null;
   // 檔案被鎖住時，資料檔本身多半是好的：從備份載入的按鈕收起來，按下去還要再確認一次
   const restoreWarning = restoreConfirmMessage(loadError);
   const handleRestore = () => {
@@ -63,12 +68,22 @@ const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = 
           <h1 className="text-2xl font-black mb-3">資料讀不出來</h1>
         </div>
         <p className="text-sky-800 font-bold mb-3 leading-relaxed">{reason}</p>
-        <p className="text-emerald-700 font-bold mb-5 leading-relaxed">{LOAD_ERROR_SAFETY_NOTE}</p>
+        {restoredBackup ? (
+          <div role="status" className="text-amber-800 font-bold mb-5 leading-relaxed space-y-1">
+            {describeRestoredButNotOpened(restoredBackup).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </div>
+        ) : (
+          <p className="text-emerald-700 font-bold mb-5 leading-relaxed">{LOAD_ERROR_SAFETY_NOTE}</p>
+        )}
 
         <div className="text-sm text-sky-800 mb-5 space-y-1 leading-relaxed">
           <p className="font-black">你可以：</p>
-          <p>・按「重試」：重新讀一次資料檔。{suggestRetryFirst ? '建議先試這個。' : ''}</p>
-          {canRestore && restoreWarning ? (
+          <p>・按「重試」：{retryDoes}{suggestRetryFirst ? '建議先試這個。' : ''}</p>
+          {insteadOfBackup !== null ? (
+            <p>・{insteadOfBackup}</p>
+          ) : canRestore && restoreWarning ? (
             <p>・重試好幾次、等了幾分鐘還是不行，才考慮從備份載入（在下面的「重試一直不行？」裡）。資料檔本身很可能沒壞，從備份載入會改用比較舊的資料。</p>
           ) : canRestore ? (
             <p>・按「載入最近一次自動備份」：改用程式自動存下的最近一份備份。讀不出來的資料檔會先改名保留，不會被刪除；備份之後做的修改不會在裡面。</p>
@@ -93,10 +108,10 @@ const LoadErrorScreen = ({ loadError, busy = null, canRestore, restoreFailure = 
             {busy === 'retry' ? <RefreshCw className="w-5 h-5 animate-spin" /> : <RotateCcw className="w-5 h-5" />}
             {busy === 'retry' ? '重新讀取中……' : '重試'}
           </button>
-          {canRestore && !restoreWarning && restoreButton}
+          {offerRestore && !restoreWarning && restoreButton}
         </div>
 
-        {canRestore && restoreWarning && (
+        {offerRestore && restoreWarning && (
           <details className="text-sm text-sky-800 bg-sky-50 border border-sky-100 rounded-xl p-3 mb-6">
             <summary className="font-black cursor-pointer">重試一直不行？</summary>
             <p className="mt-2 mb-3 leading-relaxed">

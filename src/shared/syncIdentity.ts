@@ -72,6 +72,12 @@ export function parseSyncIdentity(value: unknown): SyncDeviceIdentity | null {
 /** 身分檔 IPC 失敗時的回傳值 */
 export type SyncIdentityFailure = { ok: false; code: 'NEW_SYNC_DISABLED' | 'IDENTITY_ERROR'; error: string };
 
+/**
+ * 畫面這一側身分檔讀不到、寫不進去時的錯誤碼（讀檔失敗、存檔失敗都用）。
+ * 讀檔失敗畫面看到它就不提供從備份載入：換掉資料檔幫不上忙（見手機同步設計第 1 節）
+ */
+export const SYNC_IDENTITY_ERROR_CODE = 'SYNC_IDENTITY_ERROR';
+
 /** IPC sync-identity-get 的回傳值 */
 export type SyncIdentityGetResult = { ok: true; identity: SyncDeviceIdentity } | SyncIdentityFailure;
 

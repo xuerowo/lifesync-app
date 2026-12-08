@@ -45,6 +45,7 @@ import { saveResultError } from '../domain/saveRetry.ts';
 import { FORMAT_TOO_NEW_LOAD_WARNING, INVALID_SYNC_META_WARNING } from '../domain/newSyncText.ts';
 import { isImportableData, mergeIncomingData } from '../shared/cloudSecrets.ts';
 import type { SyncDavConnection } from '../shared/syncDav.ts';
+import { SYNC_IDENTITY_ERROR_CODE } from '../shared/syncIdentity.ts';
 import type { SyncDeviceIdentity, SyncIdentityFailure } from '../shared/syncIdentity.ts';
 import { RESTORE_NEEDS_SYNC, RESTORE_NEEDS_SYNC_MESSAGE, createSyncEngine } from '../sync/engine.ts';
 import type {
@@ -311,7 +312,7 @@ const defaultTimers: TimerApi = {
 
 const codedError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
-const identityError = (failure: SyncIdentityFailure) => codedError('SYNC_IDENTITY_ERROR', failure.error || '讀不到這台的同步身分檔');
+const identityError = (failure: SyncIdentityFailure) => codedError(SYNC_IDENTITY_ERROR_CODE, failure.error || '讀不到這台的同步身分檔');
 
 /** 一次只做一件（存檔排隊） */
 function createQueue() {
@@ -492,7 +493,7 @@ export function createDesktopSync(deps: DesktopSyncDeps): DesktopSync {
         screen = null;
         publish();
         const error = rotated && rotated.ok === false ? rotated.error : '寫不進這台的同步身分檔';
-        return { result: { ok: false, code: 'SYNC_IDENTITY_ERROR', error: `自動同步的裝置身分換不過去：${error}` }, needsSave: false, warning: null };
+        return { result: { ok: false, code: SYNC_IDENTITY_ERROR_CODE, error: `自動同步的裝置身分換不過去：${error}` }, needsSave: false, warning: null };
       }
       deviceId = rotated.identity.deviceId;
     }

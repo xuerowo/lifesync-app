@@ -3,6 +3,7 @@
  * 只處理文字，不碰畫面和檔案，所以可以直接測試。
  */
 
+import { SYNC_IDENTITY_ERROR_CODE } from '../shared/syncIdentity.ts';
 import { formatDisplayDateTime } from '../utils/displayFormat.ts';
 import type { RestoreInfo, SecretField } from '../types/electronApi.ts';
 
@@ -45,45 +46,80 @@ export function describeFileLocation(path: string): string {
   return isAppPrivatePath(path) ? `這個 App 自己的資料夾裡的 ${path}（只有這個 App 讀得到，檔案管理員看不到）` : path;
 }
 
+/** 「重試」做的事（資料檔的問題） */
+const RETRY_READS_DATA_FILE = '重新讀一次資料檔。';
+
 /**
  * 讀檔失敗的白話說明。
- * 回傳 reason：發生了什麼事；suggestRetryFirst：這種錯誤通常等一下按「重試」就會好
+ * 回傳 reason：發生了什麼事；suggestRetryFirst：這種錯誤通常等一下按「重試」就會好；retryDoes：按「重試」會做什麼；
+ * insteadOfBackup：出問題的不是資料檔、從備份載入幫不上忙時，取代「載入最近一次自動備份」的那一行建議（其他時候 null）
  */
-export function describeLoadError(loadError: LoadErrorInfo | null | undefined): { reason: string; suggestRetryFirst: boolean } {
+export function describeLoadError(loadError: LoadErrorInfo | null | undefined): {
+  reason: string;
+  suggestRetryFirst: boolean;
+  retryDoes: string;
+  insteadOfBackup: string | null;
+} {
   const code = loadError?.code || '';
+  if (code === SYNC_IDENTITY_ERROR_CODE) {
+    return {
+      reason:
+        '這台裝置記錄自動同步身分的檔案讀不到或寫不進去，所以程式先停下來，沒有打開資料。' +
+        '這個檔案只用來讓程式認得這台裝置，不是資料檔，裡面沒有你的紀錄。' +
+        '常見的原因是被防毒軟體等其他程式擋住、沒有權限，或儲存空間滿了。',
+      suggestRetryFirst: true,
+      retryDoes: '再試一次打開資料。',
+      // 從備份載入只換資料檔，身分檔照樣讀不到、寫不進去；主程序也只在資料檔讀檔失敗後才准還原
+      insteadOfBackup:
+        '重試一直不行：先確認儲存空間還夠，或暫時關掉防毒軟體、把 LifeSync 加進它的信任名單，再按一次「重試」。' +
+        '出問題的不是資料檔，從備份載入幫不上忙，所以這裡沒有那個按鈕。',
+    };
+  }
   if (code === 'PARSE_ERROR') {
     return {
       reason: '資料檔的內容壞掉了，程式看不懂。常見的原因是存檔到一半時突然斷電或當機。',
       suggestRetryFirst: false,
+      retryDoes: RETRY_READS_DATA_FILE,
+      insteadOfBackup: null,
     };
   }
   if (code === 'INVALID_FORMAT') {
     return {
       reason: '資料檔的內容不是程式預期的格式，可能被別的程式改過，或者不是 LifeSync 的資料檔。',
       suggestRetryFirst: false,
+      retryDoes: RETRY_READS_DATA_FILE,
+      insteadOfBackup: null,
     };
   }
   if (code === 'MISSING_WITH_BACKUPS') {
     return {
       reason: '找不到資料檔，但是備份資料夾裡有備份。為了避免用一份空白資料蓋掉你的紀錄，程式沒有自動開始一份新的。',
       suggestRetryFirst: false,
+      retryDoes: RETRY_READS_DATA_FILE,
+      insteadOfBackup: null,
     };
   }
   if (LOCKED_CODES.has(code)) {
     return {
       reason: '資料檔暫時被別的程式鎖住，或沒有權限讀取（例如防毒軟體、雲端硬碟同步軟體正在處理它）。通常等幾秒再按「重試」就會好。',
       suggestRetryFirst: true,
+      retryDoes: RETRY_READS_DATA_FILE,
+      insteadOfBackup: null,
     };
   }
   if (code.startsWith('HTTP_')) {
     return {
       reason: '資料伺服器（瀏覽器模式下負責讀寫資料的 server.ts）回報錯誤。',
       suggestRetryFirst: true,
+      retryDoes: RETRY_READS_DATA_FILE,
+      insteadOfBackup: null,
     };
   }
   return {
     reason: '讀取資料時發生了預料之外的錯誤。',
     suggestRetryFirst: true,
+    retryDoes: RETRY_READS_DATA_FILE,
+    insteadOfBackup: null,
   };
 }
 
@@ -136,6 +172,20 @@ export function describeRestoreSuccess(info: Partial<RestoreInfo> | null | undef
     );
   }
   return lines;
+}
+
+/**
+ * 主程序已經把備份換成資料檔、之後卻沒打開（例如自動同步的身分檔寫不進新代號）時，讀檔失敗畫面上取代
+ * LOAD_ERROR_SAFETY_NOTE 的說明：這時資料檔已經換過，不能說「沒有被改動」。回傳一句一行
+ */
+export function describeRestoredButNotOpened(info: Partial<RestoreInfo>): string[] {
+  const when = formatLocalDateTime(info.restoredFromTime);
+  const name = baseName(info.restoredFrom);
+  return [
+    `資料檔已經換成${when ? ` ${when} 的` : ''}自動備份${name ? `（${name}）` : ''}，但還沒打開。這份備份之後做的修改不在裡面。`,
+    ...describeRestoreSuccess(info).slice(1),
+    '在資料成功打開之前，程式會暫停存檔，不會用空白資料蓋掉它。',
+  ];
 }
 
 const SECRET_LABELS: Record<string, string> = {
