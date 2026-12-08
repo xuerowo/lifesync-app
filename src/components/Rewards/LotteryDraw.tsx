@@ -76,7 +76,7 @@ const LotteryDraw = ({ onOpenPoolConfig, setRewardToShow, setRewardStage }: Lott
     <div className="space-y-6 md:space-y-8 animate-in slide-up">
       <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[40px] p-6 md:p-12 border border-white shadow-xl text-center relative overflow-hidden">
         <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-sky-400/10 to-purple-400/10 pointer-events-none" />
-        
+
         <div className="relative z-10 flex flex-col items-center">
           <div className="mb-6 md:mb-8">
             <div className="inline-flex items-center gap-3 px-4 py-2 md:px-6 md:py-3 bg-white/60 backdrop-blur-md rounded-full border border-white/60 shadow-sm mb-4 md:mb-6">
