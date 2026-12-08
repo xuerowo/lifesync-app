@@ -14,6 +14,7 @@ import type { CloudDoc, SyncMetaLocal } from '../src/sync/model.ts';
 import { archivePlan, restorePlan } from '../src/domain/plans.ts';
 import { completeTask, deletePlan, deleteTask, revertTaskCompletion } from '../src/domain/taskActions.ts';
 import { deleteHistoryRecords } from '../src/domain/taskHistory.ts';
+import { recordRuleViolation, undoRuleViolation } from '../src/domain/rules.ts';
 import { renumberPriorityTasks, stopSubTask } from '../src/domain/tasks.ts';
 import type { LifeSyncData, SubTask } from '../src/types/data.ts';
 import { DATA_SET, fakeUuid, generateData } from './syncFixtures.ts';
@@ -155,6 +156,15 @@ export function randomEdit(rng: Rng, dev: SimDevice, initial: LifeSyncData, lega
       if (d.notes.length === 0) return null;
       const gone = rng.pick(d.notes).id;
       return { ...d, notes: d.notes.filter((n) => n.id !== gone) };
+    }],
+    ['violateRule', (d) => {
+      if (d.rules.length === 0) return null;
+      return { ...d, ...recordRuleViolation(d, { rule: rng.pick(d.rules), id: fakeUuid(rng), at: iso(dev.now()) }).changes };
+    }],
+    ['undoViolation', (d) => {
+      if (d.ruleViolations.length === 0) return null;
+      const r = undoRuleViolation(d, rng.pick(d.ruleViolations).id);
+      return r ? { ...d, ...r.changes } : null;
     }],
     ['addTask', (d) => {
       const plans = [...d.majorTasks, ...d.archivedTasks];

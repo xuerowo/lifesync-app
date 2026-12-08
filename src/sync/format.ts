@@ -11,8 +11,11 @@
 // 這個檔案只能是純 TypeScript：不可 import Node、Electron、瀏覽器或 Capacitor 的模組
 // （電腦版主程序、server.ts、畫面和 Android 都會用到）。
 
-/** 這版程式認得的最新資料格式版本 */
-export const SYNC_FORMAT_VERSION = 1;
+/**
+ * 這版程式認得的最新資料格式版本。這台寫出的資料檔、雲端檔、存檔點一律用這個版本（session.ts 開始時升上來）。
+ * 2：加了違反紀錄（ruleViolations）集合。舊版看不懂新集合，會把它當成頂層設定整個比，所以要擋下舊版。
+ */
+export const SYNC_FORMAT_VERSION = 2;
 
 /** 資料檔裡放同步資訊的頂層欄位名稱 */
 export const SYNC_META_KEY = '_sync';

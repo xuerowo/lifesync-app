@@ -252,6 +252,7 @@ const TOP_ORDER = [
   'achievements',
   'notes',
   'rules',
+  'ruleViolations',
   'pomodoroHistory',
   'lotteryTickets',
   'taskHistory',

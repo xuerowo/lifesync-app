@@ -56,6 +56,7 @@ const KNOWN_TOP_KEYS: readonly string[] = [
   'achievements',
   'notes',
   'rules',
+  'ruleViolations',
   'pomodoroHistory',
   'lotteryTickets',
   'taskHistory',

@@ -51,6 +51,7 @@ describe('集合登記表（schema.ts）和實際資料格式一致', () => {
       achievements: 'collection',
       notes: 'collection',
       rules: 'collection',
+      ruleViolations: 'collection',
       pomodoroHistory: 'collection',
       lotteryTickets: 'settings',
       taskHistory: 'collection',
@@ -96,7 +97,10 @@ describe('集合登記表（schema.ts）和實際資料格式一致', () => {
       'taskHistory',
       'rewardHistory',
       'pomodoroHistory',
+      'ruleViolations',
     ]);
+    expect(COLLECTIONS.ruleViolations.newestFirstBy).toEqual(['violatedAt']);
+    expect(COLLECTIONS.ruleViolations.parent).toBeUndefined();
     expect(SETTINGS.atomic).toEqual(['lotteryProbability']);
     expect(SETTINGS.counters).toEqual(['lotteryTickets']);
     expect([...LOCAL_ONLY_TOP]).toEqual(['cloudConfig', 'rewardFolderPath', '_sync']);
@@ -104,7 +108,7 @@ describe('集合登記表（schema.ts）和實際資料格式一致', () => {
   });
 
   it('格式版本和 _sync 欄位名稱只定義在 format.ts（schema.ts 不重複定義）', () => {
-    expect(SYNC_FORMAT_VERSION).toBe(1);
+    expect(SYNC_FORMAT_VERSION).toBe(2);
     expect(Object.keys(schema)).not.toContain('SYNC_FORMAT_VERSION');
     expect(Object.keys(schema)).not.toContain('SYNC_META_KEY');
     expect(LOCAL_ONLY_TOP).toContain(SYNC_META_KEY);

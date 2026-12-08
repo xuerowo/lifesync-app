@@ -27,7 +27,7 @@ describe('createDefaultData', () => {
     expect(Object.keys(d).sort()).toEqual([
       'achievements', 'archivedGoals', 'archivedSubTasks', 'archivedTasks', 'cloudConfig',
       'goals', 'lotteryPrizes', 'lotteryProbability', 'lotteryTickets', 'majorTasks', 'notes',
-      'pomodoroHistory', 'rewardFolderPath', 'rewardHistory', 'rules', 'subTasks', 'taskHistory',
+      'pomodoroHistory', 'rewardFolderPath', 'rewardHistory', 'ruleViolations', 'rules', 'subTasks', 'taskHistory',
     ])
     expect(d.lotteryProbability).toEqual({ N: 50, R: 25, SR: 15, SSR: 8, UR: 2 })
     expect(d.cloudConfig).toEqual({

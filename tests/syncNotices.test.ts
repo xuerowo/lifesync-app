@@ -16,6 +16,7 @@ import { createClock, formatHlc } from '../src/sync/hlc.ts';
 import { completeTask } from '../src/domain/taskActions.ts';
 import { addHistoryRecord } from '../src/domain/taskHistory.ts';
 import { MAX_GOALS_PER_INDICATOR } from '../src/shared/defaultData.ts';
+import { SYNC_FORMAT_VERSION } from '../src/sync/format.ts';
 import type { ArchivedSubTask, LifeSyncData, SubTask } from '../src/types/data.ts';
 import { bootstrapDevice, convertDevice, edit, syncWith } from './syncSim.ts';
 import type { SimDevice } from './syncSim.ts';
@@ -160,7 +161,9 @@ describe('其他提示', () => {
     const far = hlc(now + 400 * 86_400_000, DEV_B);
     expect(detectAbsurdClock('b.lsync', { deviceId: DEV_B, clock: far }, now)).toEqual({ kind: 'absurdClockFile', file: 'b.lsync', deviceId: DEV_B, clock: far });
     expect(detectFormatTooNew('b.lsync', 1)).toBeNull();
-    expect(detectFormatTooNew('b.lsync', 2)).toEqual({ kind: 'formatTooNewFile', file: 'b.lsync', formatVersion: 2 });
+    expect(detectFormatTooNew('b.lsync', SYNC_FORMAT_VERSION)).toBeNull();
+    const newer = SYNC_FORMAT_VERSION + 1;
+    expect(detectFormatTooNew('b.lsync', newer)).toEqual({ kind: 'formatTooNewFile', file: 'b.lsync', formatVersion: newer });
     expect(detectDifferentDataSet('b.lsync', '0123456789abcdef', '0123456789abcdef')).toBeNull();
     expect(detectDifferentDataSet('b.lsync', 'ffffffffffffffff', '0123456789abcdef')).toEqual({ kind: 'differentDataSet', file: 'b.lsync', dataSetId: 'ffffffffffffffff' });
     expect(undecryptableFileNotice('b.lsync', 'LSYNC_WRONG_PASSWORD')).toEqual({ kind: 'undecryptableFile', file: 'b.lsync', code: 'LSYNC_WRONG_PASSWORD' });

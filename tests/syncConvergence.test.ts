@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { World, describeFailure, generateScenario, runScenario } from './syncHarness.ts';
 import type { Machine } from './syncHarness.ts';
 import { revertTaskCompletion, deleteTask } from '../src/domain/taskActions.ts';
+import { recordRuleViolation, undoRuleViolation } from '../src/domain/rules.ts';
 import type { LifeSyncData, SubTask } from '../src/types/data.ts';
 import { createRng } from './syncRandom.ts';
 
@@ -90,6 +91,33 @@ describe('固定情境', () => {
     const stats = settle(w);
     expect(stats.a8Events).toBeGreaterThanOrEqual(1);
     expect(taskIn(m0, t.id)?.completionCount).toBe(before - 2);
+  });
+
+  it('違反紀錄：兩台同時各記一次都留下、新的在前、各扣一次；兩台同時撤銷同一筆：紀錄刪一次，券加回兩次（已知限制）', () => {
+    const w = new World(15, { machines: 2 });
+    const [m0, m1] = w.machines;
+    const rule = { id: 'rule-x', content: '不滑手機', penaltyTickets: 2 };
+    w.apply(m0, 'addRule', (d) => ({ ...d, rules: [...d.rules, rule] }));
+    settle(w);
+    const start = screenOf(m0).lotteryTickets;
+    w.apply(m0, 'violateRule', (d) => ({ ...d, ...recordRuleViolation(d, { rule, id: 'v-a', at: new Date(w.now(m0)).toISOString() }).changes }));
+    w.apply(m1, 'violateRule', (d) => ({ ...d, ...recordRuleViolation(d, { rule, id: 'v-b', at: new Date(w.now(m1) + 60_000).toISOString() }).changes }));
+    settle(w);
+    for (const m of [m0, m1]) {
+      expect(screenOf(m).ruleViolations.map((v) => v.id)).toEqual(['v-b', 'v-a']);
+      expect(screenOf(m).lotteryTickets).toBe(start - 4);
+    }
+    const undo = (d: LifeSyncData) => {
+      const r = undoRuleViolation(d, 'v-a');
+      return r ? { ...d, ...r.changes } : null;
+    };
+    expect(w.apply(m0, 'undoViolation', undo)).toBe(true);
+    expect(w.apply(m1, 'undoViolation', undo)).toBe(true);
+    settle(w);
+    for (const m of [m0, m1]) {
+      expect(screenOf(m).ruleViolations.map((v) => v.id)).toEqual(['v-b']);
+      expect(screenOf(m).lotteryTickets).toBe(start - 4 + 2 + 2);
+    }
   });
 
   it('A2：兩台都刪了同一個任務，之後整份還原到刪除前：完成次數回到還原的值', () => {

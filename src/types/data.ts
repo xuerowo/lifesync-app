@@ -286,6 +286,20 @@ export interface Rule {
   id: string;
   content?: string;
   createdAt?: UtcIsoString;
+  /** 違反一次扣幾張抽卡券；沒有這個欄位時是 1（舊準則不寫回，見 src/domain/rules.ts 的 rulePenaltyTickets） */
+  penaltyTickets?: number;
+}
+
+/** 一次違反行動準則的紀錄（準則刪掉後紀錄留著，所以另外記下當時的準則內容） */
+export interface RuleViolation {
+  id: string;
+  /** 違反的準則；準則刪掉後找不到 */
+  ruleId?: string;
+  /** 記下這筆時的準則內容 */
+  ruleContent?: string;
+  violatedAt: UtcIsoString;
+  /** 這次實際扣掉的張數，撤銷時照這個數加回去；沒有時是 0 */
+  penaltyTickets?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +416,8 @@ export interface LifeSyncData {
   notes: Note[];
   /** 行動準則 */
   rules: Rule[];
+  /** 違反行動準則的紀錄（新的在前） */
+  ruleViolations: RuleViolation[];
   /** 番茄鐘紀錄 */
   pomodoroHistory: PomodoroRecord[];
   /** 目前持有的抽卡券 */

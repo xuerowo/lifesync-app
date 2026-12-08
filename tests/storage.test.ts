@@ -6,6 +6,7 @@ import path from 'path'
 import { createStorage, DATA_FILE_NAME, compareBackupNames, isBackupFileName } from '../electron/storage.ts'
 import type { Storage, StorageOptions } from '../electron/storage.ts'
 import { createDefaultData } from '../src/shared/defaultData.ts'
+import { SYNC_FORMAT_VERSION } from '../src/sync/format.ts'
 import type { LifeSyncData } from '../src/types/data.ts'
 
 /**
@@ -670,13 +671,13 @@ describe('_sync：格式版本保護與原封不動帶過去', () => {
   }
 
   it('格式比這版新：照常讀進來，但 save、saveSync、覆蓋前快照都被 FORMAT_TOO_NEW 擋下，原檔一個字都不變', async () => {
-    writeJson(dataFile, { lotteryTickets: 3, _sync: { formatVersion: 2, future: true } })
+    writeJson(dataFile, { lotteryTickets: 3, _sync: { formatVersion: SYNC_FORMAT_VERSION + 1, future: true } })
     const before = fs.readFileSync(dataFile, 'utf-8')
     const storage = makeStorage()
     const res = await storage.load()
     expect(res.status).toBe('ok')
     expect(res.data.lotteryTickets).toBe(3)
-    expect(res.data._sync).toEqual({ formatVersion: 2, future: true })
+    expect(res.data._sync).toEqual({ formatVersion: SYNC_FORMAT_VERSION + 1, future: true })
 
     await expect(storage.save({ ...res.data, lotteryTickets: 4 })).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
     await expect(storage.save(withoutSync(res.data))).rejects.toMatchObject({ code: 'FORMAT_TOO_NEW' })
@@ -708,7 +709,7 @@ describe('_sync：格式版本保護與原封不動帶過去', () => {
   })
 
   it('改讀格式正常的檔案後就能存檔', async () => {
-    writeJson(dataFile, { _sync: { formatVersion: 2 } })
+    writeJson(dataFile, { _sync: { formatVersion: SYNC_FORMAT_VERSION + 1 } })
     const storage = makeStorage()
     await storage.load()
     writeJson(dataFile, { lotteryTickets: 1, _sync: X0 })

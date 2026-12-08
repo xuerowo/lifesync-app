@@ -18,6 +18,7 @@ import { completionRewardTickets, isStoppedTask, renumberPriorityTasks, restoreS
 import { addHistoryRecord, deleteHistoryRecords, historyFieldsFromTask, linkableHistoryTasks } from '../src/domain/taskHistory.ts';
 import { drawPrize, effectiveOdds, movePoolPrize, removePoolPrize, updatePoolPrize } from '../src/domain/lottery.ts';
 import { focusTicketsFor, pomodoroTaskTicketGrants, settlePomodoroTickets } from '../src/domain/pomodoro.ts';
+import { recordRuleViolation, undoRuleViolation } from '../src/domain/rules.ts';
 import { localDateFromUtcIso, localStampedIsoFromUtcIso } from '../src/domain/dates.ts';
 import { applySortOrders, reorderSortOrders, topSortOrder } from '../src/shared/taskOrder.ts';
 import { MAX_GOALS_PER_INDICATOR, normalizeData } from '../src/shared/defaultData.ts';
@@ -281,6 +282,22 @@ export const EDIT_OPS: Record<string, EditFn> = {
     [rules[i], rules[j]] = [rules[j], rules[i]];
     return { ...d, rules };
   },
+  setRulePenalty(d, c) {
+    if (d.rules.length === 0) return null;
+    const id = c.rng.pick(d.rules).id;
+    const penaltyTickets = c.rng.int(4);
+    return { ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, penaltyTickets } : r)) };
+  },
+  violateRule(d, c) {
+    if (d.rules.length === 0) return null;
+    return { ...d, ...recordRuleViolation(d, { rule: c.rng.pick(d.rules), id: c.uuid(), at: isoOf(c) }).changes };
+  },
+  undoViolation(d, c) {
+    // 兩台同時撤銷同一筆：紀錄只刪一次，券加回兩次（每個操作的變化都算，帳本照樣對得上）
+    if (d.ruleViolations.length === 0) return null;
+    const r = undoRuleViolation(d, c.rng.pick(d.ruleViolations).id);
+    return r ? { ...d, ...r.changes } : null;
+  },
   addNote: (d, c) => ({ ...d, notes: [{ id: c.uuid(), title: `筆記${c.rng.int(100)}`, content: '…', createdAt: isoOf(c), updatedAt: isoOf(c) }, ...d.notes] }),
   editNote(d, c) {
     if (d.notes.length === 0) return null;
@@ -417,13 +434,13 @@ export const EDIT_OPS: Record<string, EditFn> = {
   setExtra: (d, c) => ({ ...d, diaries: [`日記${c.rng.int(50)}`] }) as Data,
 };
 
-/** 舊版程式（已安裝、不認得 _sync）做得到的操作：一律最少扣到 0 */
+/** 舊版程式（已安裝、不認得 _sync）做得到的操作：完成次數最少扣到 0 */
 export const OLD_VERSION_OPS = ['completeTask', 'revertTask', 'deleteTask', 'renameTask', 'addNote', 'editNote', 'draw1', 'deleteHistory'] as const;
 
 export const EDIT_WEIGHTS: Record<string, number> = {
   completeTask: 9, revertTask: 5, deleteTask: 3, deletePlan: 1.2, archivePlan: 2, restorePlan: 2, addPlan: 1.5, renamePlan: 1, reorderPlans: 1,
   addTask: 4, renameTask: 2, setTaskReward: 1, stopTask: 1.5, restoreStopped: 1.5, revertStoppedRecord: 1, togglePriority: 3, reorderTasks: 1.5,
-  addRule: 1, editRule: 1, deleteRule: 0.8, moveRule: 1.5, addNote: 1, editNote: 1.5, deleteNote: 0.8,
+  addRule: 1, editRule: 1, deleteRule: 0.8, moveRule: 1.5, setRulePenalty: 0.6, violateRule: 1.5, undoViolation: 1, addNote: 1, editNote: 1.5, deleteNote: 0.8,
   addGoal: 1.5, editGoal: 1, deleteGoal: 1, achieveGoal: 1.5, restoreGoal: 1.5,
   addPrize: 1, editPrize: 1, deletePrize: 0.6, movePrize: 1.5, draw1: 3, draw10: 1, claimReward: 1, addAchievement: 0.4, claimAchievement: 0.4,
   pomodoro: 1.5, settlePomodoro: 1.5, addHistory: 2, deleteHistory: 2, setTickets: 1.2, setOdds: 1, setExtra: 0.3,
@@ -438,7 +455,8 @@ const TRACKED_FIELDS: Record<string, readonly string[]> = {
   plan: ['title'],
   task: ['title', 'rewardTickets'],
   notes: ['content'],
-  rules: ['content'],
+  rules: ['content', 'penaltyTickets'],
+  ruleViolations: ['penaltyTickets'],
   goal: ['title'],
   prize: ['content'],
   '@settings': ['lotteryProbability'],
@@ -801,7 +819,7 @@ export class World {
     return true;
   }
 
-  /** 舊版程式（已安裝的版本）改資料檔：_sync 原封不動，券、完成次數最少到 0；新版要先關掉 */
+  /** 舊版程式（已安裝的版本）改資料檔：_sync 原封不動，完成次數最少到 0；新版要先關掉 */
   oldVersionEdit(m: Machine, rng: Rng): void {
     if (!m.session) return;
     if (m.dirty) this.save(m);

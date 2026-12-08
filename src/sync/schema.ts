@@ -20,6 +20,7 @@ import type {
   MajorTask,
   PomodoroRecord,
   RewardHistoryRecord,
+  RuleViolation,
   TaskHistoryRecord,
 } from '../types/data.ts';
 // 格式版本（SYNC_FORMAT_VERSION）和 _sync 這個欄位名稱只定義在 format.ts
@@ -69,7 +70,8 @@ export type CollectionName =
   | 'pomodoroHistory'
   | 'achievements'
   | 'notes'
-  | 'rules';
+  | 'rules'
+  | 'ruleViolations';
 
 /** 以鍵分組的清單：頂層物件，每個鍵底下一個陣列，清單路徑寫成 '<頂層>/<鍵>'（例如 'goals/growth'） */
 export interface KeyedLists {
@@ -118,13 +120,14 @@ const HISTORY_PARENT = 'taskId' satisfies keyof TaskHistoryRecord;
 const TASK_HISTORY_TIME = ['completedAt', 'createdAt'] as const satisfies readonly (keyof TaskHistoryRecord)[];
 const REWARD_HISTORY_TIME = ['timestamp'] as const satisfies readonly (keyof RewardHistoryRecord)[];
 const POMODORO_HISTORY_TIME = ['startTime'] as const satisfies readonly (keyof PomodoroRecord)[];
+const RULE_VIOLATION_TIME = ['violatedAt'] as const satisfies readonly (keyof RuleViolation)[];
 
 /** 目標的維度（和 src/shared/defaultData.ts 的 GOAL_CATEGORIES 相同，測試會核對） */
 export const GOAL_KEYS = ['growth', 'health', 'happiness'] as const;
 /** 卡池的稀有度（和 src/shared/defaultData.ts 的 RARITIES 相同，測試會核對） */
 export const PRIZE_KEYS = ['N', 'R', 'SR', 'SSR', 'UR'] as const;
 
-/** 集合登記表（固定順序：計畫、任務、目標、獎品、完成紀錄、抽卡紀錄、番茄鐘紀錄、成就、筆記、行動準則） */
+/** 集合登記表（固定順序：計畫、任務、目標、獎品、完成紀錄、抽卡紀錄、番茄鐘紀錄、成就、筆記、行動準則、違反紀錄） */
 export const COLLECTIONS: Readonly<Record<CollectionName, CollectionDef>> = Object.freeze({
   plan: { name: 'plan', lists: ['majorTasks', 'archivedTasks'], statusFields: PLAN_STATUS, counters: [] },
   task: {
@@ -161,6 +164,8 @@ export const COLLECTIONS: Readonly<Record<CollectionName, CollectionDef>> = Obje
   achievements: { name: 'achievements', lists: ['achievements'], statusFields: [], counters: [] },
   notes: { name: 'notes', lists: ['notes'], statusFields: [], counters: [] },
   rules: { name: 'rules', lists: ['rules'], statusFields: [], counters: [] },
+  // 不設 parent：準則刪掉後違反紀錄照樣留著，不必把準則救回來
+  ruleViolations: { name: 'ruleViolations', lists: ['ruleViolations'], statusFields: [], counters: [], newestFirstBy: RULE_VIOLATION_TIME },
 } satisfies Record<CollectionName, CollectionDef>);
 
 /** 所有集合（固定順序） */

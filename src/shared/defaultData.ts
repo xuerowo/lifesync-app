@@ -93,6 +93,7 @@ const ARRAY_FIELDS = [
   'achievements',
   'notes',
   'rules',
+  'ruleViolations',
   'pomodoroHistory',
   'taskHistory',
 ] as const;
@@ -162,6 +163,7 @@ export function createDefaultData(): LifeSyncData {
     achievements: [],
     notes: [],
     rules: [],
+    ruleViolations: [],
     pomodoroHistory: [],
     lotteryTickets: 0,
     taskHistory: [],

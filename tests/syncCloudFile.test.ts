@@ -11,6 +11,7 @@ import {
   type LsyncErrorCode,
 } from '../src/sync/cloudFile.ts';
 import { ZERO_HLC, formatHlc } from '../src/sync/hlc.ts';
+import { SYNC_FORMAT_VERSION } from '../src/sync/format.ts';
 import type { CloudDoc, SyncMetaShared } from '../src/sync/model.ts';
 import { clearKeyCacheForTest, decryptBytes, encryptData } from '../src/utils/crypto.ts';
 
@@ -191,8 +192,8 @@ describe('encodeLsync / decodeLsync（雲端同步檔）', () => {
   });
 
   it('格式版本比這個程式新：LSYNC_FORMAT_TOO_NEW（檔頭照樣讀得到）', async () => {
-    const newer = await encodeLsync(sampleDoc({ formatVersion: 2 }), PASSWORD);
-    expect(peekHeader(newer).formatVersion).toBe(2);
+    const newer = await encodeLsync(sampleDoc({ formatVersion: SYNC_FORMAT_VERSION + 1 }), PASSWORD);
+    expect(peekHeader(newer).formatVersion).toBe(SYNC_FORMAT_VERSION + 1);
     expect(await codeOf(decodeLsync(newer, PASSWORD))).toBe('LSYNC_FORMAT_TOO_NEW');
   });
 

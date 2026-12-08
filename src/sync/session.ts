@@ -22,6 +22,7 @@
 //   換掉的代號記進 retired（A14），舊的那格計數器不再改（A4）。不必要的換代號沒有壞處，漏換才會掉資料
 // - 時鐘從資料檔的 clock 和身分檔的 lastCommittedClock 比較大的那個接著走（退回舊檔時不會比自己以前發出的戳記舊）
 // - 再比對一次 base 和實際內容（舊版程式、手動改檔造成的變動在這時補蓋戳記，第 1 節）
+// - 同步資訊的格式版本比這版舊時升到 SYNC_FORMAT_VERSION，並馬上存一次檔（startWith、install 是同步資訊進來的唯二入口）
 // 純 TypeScript，手機和電腦共用。
 
 import { normalizeData } from '../shared/defaultData.ts';
@@ -30,7 +31,7 @@ import { applySync } from './applySync.ts';
 import type { ApplySyncResult } from './applySync.ts';
 import { stampChanges } from './diff.ts';
 import type { ChangeSummary } from './diff.ts';
-import { SYNC_META_KEY, readSyncFormat, stripSyncMeta } from './format.ts';
+import { SYNC_FORMAT_VERSION, SYNC_META_KEY, readSyncFormat, stripSyncMeta } from './format.ts';
 import { createClock, isHlc, maxHlc } from './hlc.ts';
 import type { Hlc, HlcClock } from './hlc.ts';
 import { syncContentOf } from './index.ts';
@@ -153,6 +154,10 @@ export type LoadResult =
       rotation: Rotation | null;
     });
 
+/** 這台寫出的同步資訊一律是這版的格式（比較舊的升上來；比較新的開檔時就擋下了，不會到這裡） */
+const withCurrentFormat = (meta: SyncMetaLocal): SyncMetaLocal =>
+  meta.formatVersion === SYNC_FORMAT_VERSION ? meta : { ...meta, formatVersion: SYNC_FORMAT_VERSION };
+
 export class SyncSession {
   readonly clock: HlcClock;
   private headMeta: SyncMetaLocal;
@@ -219,11 +224,12 @@ export class SyncSession {
     const last = clockFloor === null ? meta.clock : maxHlc(meta.clock, clockFloor);
     const clock = createClock({ deviceId: meta.deviceId, now: options.now, last });
     const clean = stripSyncMeta(data) as unknown as LifeSyncData;
-    const r = stampChanges(meta, clean, clock);
+    const current = withCurrentFormat(meta);
+    const r = stampChanges(current, clean, clock);
     const session = new SyncSession(r.meta, disk, clock);
     session.track(clean);
     session.baseOrder = session.order;
-    return { data: clean, session, loadChanged: r.changed || meta !== disk, summary: r.summary };
+    return { data: clean, session, loadChanged: r.changed || current !== disk, summary: r.summary };
   }
 
   /** 這台目前的裝置代號 */
@@ -346,7 +352,7 @@ export class SyncSession {
     // 合併應該已經用 this.clock 看過別台的時鐘；萬一 meta 的時鐘比較新，這裡補看一次，之後發出的戳記才會比它大
     if (meta.clock > this.clock.current()) this.clock.observe(meta.clock);
     this.generation += 1;
-    this.headMeta = { ...meta, base: syncContentOf(stripSyncMeta(data)) };
+    this.headMeta = { ...withCurrentFormat(meta), base: syncContentOf(stripSyncMeta(data)) };
     this.track(data);
     this.baseOrder = this.order;
     return data;

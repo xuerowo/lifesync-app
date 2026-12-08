@@ -11,6 +11,7 @@ import { createPhoneStorage } from '../src/platform/phoneStorage.ts';
 import type { PhoneStorage } from '../src/platform/phoneStorage.ts';
 import { createDefaultData, normalizeData } from '../src/shared/defaultData.ts';
 import { stringifyDataFile } from '../src/sync/size.ts';
+import { SYNC_FORMAT_VERSION } from '../src/sync/format.ts';
 import { createFakeFilesPlugin } from './fakeFilesPlugin.ts';
 import type { FakeFilesPlugin } from './fakeFilesPlugin.ts';
 
@@ -345,7 +346,7 @@ describe.each([
     });
 
     it('格式比這版新：照常讀進來，但存檔、帶資料的覆蓋前快照都被 FORMAT_TOO_NEW 擋下，原檔一個字都不變', async () => {
-      d.write(DATA, json({ lotteryTickets: 3, _sync: { formatVersion: 2, future: true } }));
+      d.write(DATA, json({ lotteryTickets: 3, _sync: { formatVersion: SYNC_FORMAT_VERSION + 1, future: true } }));
       const original = d.read(DATA);
       const storage = d.make();
       const res = await storage.load();

@@ -10,6 +10,7 @@ import { stringifyDataFile } from '../src/sync/size.ts';
 import { counterTotal } from '../src/sync/model.ts';
 import type { CloudDoc, SyncMetaLocal } from '../src/sync/model.ts';
 import { normalizeData } from '../src/shared/defaultData.ts';
+import { SYNC_FORMAT_VERSION } from '../src/sync/format.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
 import { DATA_SET, DEV_A, DEV_B, DEV_C, clockFor, fakeNow, smallData } from './syncFixtures.ts';
 
@@ -46,6 +47,30 @@ describe('SyncSession.fromLoaded：開檔', () => {
     const broken = SyncSession.fromLoaded({ ...file, _sync: { ...file._sync, stamps: 3 } }, identity);
     expect(broken.status).toBe('invalidMeta');
     if (broken.status === 'invalidMeta') expect(broken.error.code).toBe('SYNC_META_INVALID');
+  });
+
+  it('同步資訊是舊格式（1）：開檔時升到這版的格式、要馬上存一次，寫出去的是新格式；其他不變', () => {
+    const { file, identity } = convertedFile();
+    expect(SYNC_FORMAT_VERSION).toBeGreaterThan(1);
+    const r = load({ ...file, _sync: { ...file._sync, formatVersion: 1 } }, identity);
+    expect(r.rotation).toBeNull();
+    expect(r.loadChanged).toBe(true);
+    expect(r.session.head.formatVersion).toBe(SYNC_FORMAT_VERSION);
+    expect(r.session.head.stamps).toEqual(file._sync.stamps);
+    const { payload, changed } = r.session.prepareSave(r.data, 2);
+    expect(changed).toBe(false);
+    expect((payload._sync as SyncMetaLocal).formatVersion).toBe(SYNC_FORMAT_VERSION);
+  });
+
+  it('start、install 拿到舊格式的同步資訊（例如從還沒更新的裝置的雲端檔開始）也升上來', () => {
+    const { file, identity } = convertedFile();
+    const { session, data } = load(file, identity);
+    const installed = session.install(data, { ...session.head, formatVersion: 1 });
+    expect(session.head.formatVersion).toBe(SYNC_FORMAT_VERSION);
+    expect((session.prepareSave(installed, 2).payload._sync as SyncMetaLocal).formatVersion).toBe(SYNC_FORMAT_VERSION);
+    const begun = SyncSession.start(data, { ...session.head, formatVersion: 1 });
+    expect(begun.session.head.formatVersion).toBe(SYNC_FORMAT_VERSION);
+    expect(begun.loadChanged).toBe(true);
   });
 
   it('身分對得上：不換代號；資料不含 _sync；沒有要補蓋的戳記', () => {

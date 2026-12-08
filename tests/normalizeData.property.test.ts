@@ -10,7 +10,7 @@ import { isValidOdds, RARITIES } from '../src/domain/lottery.ts';
 
 const KEYS = [
   'majorTasks', 'subTasks', 'archivedTasks', 'archivedSubTasks', 'rewardHistory', 'archivedGoals', 'achievements', 'notes', 'diaries',
-  'rules', 'pomodoroHistory', 'taskHistory', 'goals', 'lotteryPrizes', 'lotteryProbability', 'cloudConfig', 'lotteryTickets', 'rewardFolderPath',
+  'rules', 'ruleViolations', 'pomodoroHistory', 'taskHistory', 'goals', 'lotteryPrizes', 'lotteryProbability', 'cloudConfig', 'lotteryTickets', 'rewardFolderPath',
   'rewards', 'id', 'startDate', 'createdAt', 'priorityOrder', 'isPriority', 'majorTaskId', 'sortOrder', 'type', 'days', 'lastCompletedAt',
   'completed', 'indicatorId', 'tasks', 'odds', 'content', 'title', 'date', ...RARITIES, 'growth', 'learning', 'health', 'happiness',
   'toString', 'valueOf', '__proto__', 'constructor',
@@ -46,7 +46,7 @@ const shapedArb = fc.record(
 /** 讀檔時一定先 JSON.parse：用它產生的物件（'__proto__' 會變成自己的欄位，和真的讀檔一樣） */
 const rawArb = fc.oneof(shapedArb, fc.dictionary(fc.constantFrom(...KEYS), json, { maxKeys: 12 }), json).map((v) => JSON.parse(JSON.stringify(v ?? null)) as unknown);
 
-const ARRAY_FIELDS = ['majorTasks', 'subTasks', 'archivedTasks', 'archivedSubTasks', 'rewardHistory', 'archivedGoals', 'achievements', 'notes', 'rules', 'pomodoroHistory', 'taskHistory'] as const;
+const ARRAY_FIELDS = ['majorTasks', 'subTasks', 'archivedTasks', 'archivedSubTasks', 'rewardHistory', 'archivedGoals', 'achievements', 'notes', 'rules', 'ruleViolations', 'pomodoroHistory', 'taskHistory'] as const;
 
 describe('normalizeData', () => {
   it('JSON 讀得出來的任何資料都整理得完；頂層欄位照寫明的格式；整理兩次和一次一樣', () => {
