@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, History, Undo2 } from 'lucide-r
 import { useAppData } from '../../contexts/useAppData.ts';
 import { undoViolationMessage } from '../../domain/confirmations.ts';
 import { clampPage, formatPageRange, getTotalPages } from '../../domain/pagination.ts';
-import { violationTickets } from '../../domain/rules.ts';
+import { violationsNewestFirst, violationTickets } from '../../domain/rules.ts';
 import { ITEMS_PER_PAGE } from '../../constants/index.tsx';
 import { formatDisplayDateTime } from '../../utils/displayFormat.ts';
 
@@ -12,7 +12,7 @@ const RuleViolationLog = () => {
   const { data, undoRuleViolation } = useAppData();
   const [open, setOpen] = useState(false);
   const [pageState, setPage] = useState(1);
-  const violations = data.ruleViolations;
+  const violations = violationsNewestFirst(data.ruleViolations);
   if (violations.length === 0) return null;
 
   const ruleIds = new Set(data.rules.map((r) => r.id));
@@ -43,7 +43,7 @@ const RuleViolationLog = () => {
               <div key={v.id} className="flex items-center gap-3 max-md:flex-wrap bg-white/50 rounded-2xl px-4 py-3 border border-white/60">
                 <span className="text-xs font-bold text-sky-500 whitespace-nowrap tabular-nums">{formatDisplayDateTime(v.violatedAt)}</span>
                 <span className="flex-1 min-w-0 font-bold text-sky-900 break-words max-md:basis-full max-md:order-first">
-                  {v.ruleContent?.trim() || '（沒有內容的準則）'}
+                  {(typeof v.ruleContent === 'string' && v.ruleContent.trim()) || '（沒有內容的準則）'}
                   {deleted && <span className="ml-2 text-xs font-bold text-sky-400">（準則已刪除）</span>}
                 </span>
                 <span className={`text-xs font-black whitespace-nowrap ${tickets > 0 ? 'text-rose-500' : 'text-sky-400'}`}>

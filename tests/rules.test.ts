@@ -7,6 +7,7 @@ import {
   rulePenaltyTickets,
   undoRuleViolation,
   violationCountByRule,
+  violationsNewestFirst,
   violationTickets,
 } from '../src/domain/rules.ts';
 import type { Rule, RuleViolation } from '../src/types/data.ts';
@@ -96,5 +97,17 @@ describe('violationCountByRule', () => {
       null,
     ]);
     expect([...counts]).toEqual([['r1', 2], ['r2', 1]]);
+  });
+});
+
+describe('violationsNewestFirst：畫面上列出的順序', () => {
+  it('照時間新的在前（同步合併後陣列先後不照時間時也一樣），同一時間比 id；不是物件的略過', () => {
+    const at = (h: number) => `2026-12-08T0${h}:00:00.000Z`;
+    // 電腦離線記 v1、v2，手機稍晚記 v3；合併後陣列是 v2、v3、v1、v0
+    const merged: unknown[] = [
+      { id: 'v2', violatedAt: at(4) }, { id: 'v3', violatedAt: at(5) }, null, 'x',
+      { id: 'v1', violatedAt: at(3) }, { id: 'v0', violatedAt: at(1) }, { id: 'v0b', violatedAt: at(1) },
+    ];
+    expect(violationsNewestFirst(merged).map((v) => v.id)).toEqual(['v3', 'v2', 'v1', 'v0b', 'v0']);
   });
 });

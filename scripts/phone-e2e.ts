@@ -1,4 +1,4 @@
-// 手機 ↔ 電腦沙盒的兩台自動測試（第 2 階段計畫 WP11、§3 的 S1–S16）。
+// 手機 ↔ 電腦沙盒的兩台自動測試（第 2 階段計畫 WP11、§3 的 S1–S16，之後加的 S17）。
 //
 // 用法（在專案資料夾執行；同一時間只跑一份）：
 //   npm run phone:e2e
@@ -65,7 +65,7 @@ export const GENERATED_GRADLE_FILES = [path.join('android', 'capacitor.settings.
 /** 第 5 階段的圖庫（G）、完整備份 zip（Z）情境（第 5 階段計畫 §6；實作在 phone-e2e-gallery.ts） */
 export const GALLERY_SCENARIO_IDS = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6', 'Z7', 'Z8'] as const;
 export type GalleryScenarioId = (typeof GALLERY_SCENARIO_IDS)[number];
-export const SCENARIO_IDS = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15', 'S16', ...GALLERY_SCENARIO_IDS] as const;
+export const SCENARIO_IDS = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10', 'S11', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', ...GALLERY_SCENARIO_IDS] as const;
 export type ScenarioId = (typeof SCENARIO_IDS)[number];
 export const isGalleryScenario = (id: ScenarioId): id is GalleryScenarioId => (GALLERY_SCENARIO_IDS as readonly string[]).includes(id);
 /** 準備步驟：之後的情境都要它們（--only 時照樣跑） */
@@ -116,7 +116,7 @@ export function parseE2eArgs(argv: string[]): E2eOptions {
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
       const bad = ids.filter((id) => !(SCENARIO_IDS as readonly string[]).includes(id));
-      if (bad.length || ids.length === 0) throw new E2eArgsError(`--only 只能填 S1～S16、G1～G11、Z1～Z8（用逗號分開）：${bad.join(', ') || '(空的)'}`);
+      if (bad.length || ids.length === 0) throw new E2eArgsError(`--only 只能填 S1～S17、G1～G11、Z1～Z8（用逗號分開）：${bad.join(', ') || '(空的)'}`);
       options.only = new Set(ids as ScenarioId[]);
     } else if (arg === '--wait-port') {
       const v = value();
@@ -680,6 +680,7 @@ const TITLES: Record<ScenarioId, string> = {
   S14: '安全區域（每個視窗）＋截圖（含深色模式）',
   S15: '正式版 debug 的雲端設定表單',
   S16: '外部連結用 Chrome 開',
+  S17: '行動準則：兩台各記一次違反 → 合併、扣到欠券；手機撤銷一筆 → 電腦加回（跨裝置）',
   G1: '手機加圖片（importFromCache＋一次真的相片挑選器）→ 內容雜湊名、雲端 .e2ee 大小 n+44、電腦顯示、SHA 相同',
   G2: '電腦掃資料夾（新同步）→ 內容雜湊名 → 上傳；手機要顯示時才下載、naturalWidth > 0',
   G3: '兩邊加同名、內容不同的圖 → 兩個雜湊名，兩邊都顯示兩張',
@@ -1437,6 +1438,61 @@ const scenarios: Record<Exclude<ScenarioId, GalleryScenarioId>, ScenarioFn> = {
     await ensurePhone(ctx);
     await ctx.phone.clickMainTab(0);
     check(/chrome/i.test(pkg), `前景不是 Chrome：${pkg}`);
+  },
+  async S17(ctx, ev) {
+    const desktop = desktopOf(ctx);
+    await ensurePhone(ctx);
+    if ((await ctx.app.resumedPackage()) !== TEST_APP_ID) await ctx.app.launch();
+    const RULE = '跨裝置測試的準則';
+    const count = (page: Page) => page.data<number>(`(d) => d.ruleViolations.filter((v) => v.ruleId === 'e2e-rule').length`);
+    // 在畫面上按這條準則的「記一次違反」（確認框一律按確定）
+    const record = async (page: Page) => {
+      await page.stubConfirm(true);
+      check(await page.clickMainTab(1), '點不到「規劃」');
+      await sleep(500);
+      check(await page.clickText('行動準則'), '點不到「行動準則」');
+      const clicked = await waitFor('「記一次違反」按鈕', () => page.eval<boolean>(
+        `(() => { const t = [...document.querySelectorAll('textarea')].find((e) => e.value === ${J(RULE)}); const b = t && [...t.closest('.group').querySelectorAll('button')].find((e) => e.textContent.includes('記一次違反')); if (!b || b.disabled) return false; b.click(); return true; })()`,
+      ), { timeoutMs: 10_000 });
+      check(clicked, '點不到「記一次違反」');
+    };
+    await desktop.apply(setTickets('1'));
+    await desktop.apply(`(d) => ({ ...d, rules: [{ id: 'e2e-rule', content: ${J(RULE)}, penaltyTickets: 3 }, ...d.rules] })`);
+    let report = await syncUntilIdentical(ctx, desktop, ctx.sandboxDir!);
+    check(report.ok, `準備：sync-compare：${report.problems.join('; ')}`);
+    check((await ctx.phone.tickets()) === 1, '準備：手機券數應該是 1');
+    // 兩台各記一次（中間不同步）：1 − 3 − 3 = −5
+    await record(desktop);
+    await waitFor('電腦記完券數 -2', async () => (await desktop.tickets()) === -2, { timeoutMs: 10_000 });
+    await record(ctx.phone);
+    await waitFor('手機記完券數 -2', async () => (await ctx.phone.tickets()) === -2, { timeoutMs: 10_000 });
+    report = await syncUntilIdentical(ctx, desktop, ctx.sandboxDir!, 4, -5);
+    const both = [await desktop.tickets(), await ctx.phone.tickets(), await count(desktop), await count(ctx.phone)];
+    ev.push(`兩台各記一次後：電腦券 ${both[0]}、手機券 ${both[1]}；違反紀錄 電腦 ${both[2]} 筆、手機 ${both[3]} 筆`);
+    check(report.ok, `sync-compare（預期 -5 張）：${report.problems.join('; ')}`);
+    check(both[0] === -5 && both[1] === -5 && both[2] === 2 && both[3] === 2, '兩台各記一次後應該是 -5 張、2 筆紀錄');
+    const shownTwice = await waitFor('手機顯示「已違反 2 次」', () => ctx.phone.hasText('已違反 2 次'), { timeoutMs: 10_000 }).catch(() => false);
+    check(shownTwice, '手機沒有顯示「已違反 2 次」');
+    // 手機在違反紀錄撤銷其中一筆 → 加回 3 張
+    check(await ctx.phone.clickText('違反紀錄（'), '點不到「違反紀錄」');
+    await sleep(500);
+    await ctx.app.screencap(path.join(ctx.workDir, 'S17-violation-log.png'));
+    const undone = await ctx.phone.eval<boolean>(
+      `(() => { const row = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '撤銷' && b.parentElement.textContent.includes(${J(RULE)})); if (!row) return false; row.click(); return true; })()`,
+    );
+    check(undone, '點不到違反紀錄的「撤銷」');
+    await waitFor('手機撤銷後券數 -2', async () => (await ctx.phone.tickets()) === -2, { timeoutMs: 10_000 });
+    report = await syncUntilIdentical(ctx, desktop, ctx.sandboxDir!, 4, -2);
+    const after = [await desktop.tickets(), await count(desktop)];
+    ev.push(`手機撤銷一筆後：電腦券 ${after[0]}、紀錄 ${after[1]} 筆`);
+    check(report.ok, `sync-compare（預期 -2 張）：${report.problems.join('; ')}`);
+    check(after[0] === -2 && after[1] === 1, '撤銷後電腦應該是 -2 張、1 筆紀錄');
+    await desktop.clickMainTab(2);
+    const desktopOwes = await waitFor('電腦獎勵庫顯示欠 2 張', () => desktop.hasText('欠 2 張'), { timeoutMs: 10_000 }).catch(() => false);
+    ev.push(`電腦獎勵庫「欠 2 張」：${desktopOwes}`);
+    check(desktopOwes, '電腦獎勵庫沒有顯示「欠 2 張」');
+    await ctx.phone.clickMainTab(0);
+    await desktop.clickMainTab(0);
   },
 };
 

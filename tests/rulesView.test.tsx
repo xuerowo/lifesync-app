@@ -98,6 +98,17 @@ describe('行動準則', () => {
     mounted.unmount();
   });
 
+  it('壞掉的違反紀錄（匯入的 null、內容不是文字）展開時不會出錯，數量只算看得到的', () => {
+    const data = sample();
+    data.ruleViolations = [null, { id: 'v9', ruleId: 'r1', ruleContent: 42, violatedAt: '2026-12-08T05:00:00.000Z', penaltyTickets: 1 }] as unknown as LifeSyncData['ruleViolations'];
+    const mounted = mount(data);
+    const toggle = all(mounted.container, (el) => el.localName === 'button' && textOf(el).includes('違反紀錄（'))[0];
+    expect(textOf(toggle)).toContain('違反紀錄（1）');
+    click(toggle);
+    expect(mounted.html()).toContain('（沒有內容的準則）');
+    mounted.unmount();
+  });
+
   it('沒有違反紀錄時不顯示違反紀錄', () => {
     const data = sample();
     data.ruleViolations = [];

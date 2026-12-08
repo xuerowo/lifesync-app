@@ -66,7 +66,7 @@ describe('phone-e2e 參數', () => {
   it('寫錯時丟 E2eArgsError', () => {
     for (const argv of [
       ['--only'],
-      ['--only', 'S17'],
+      ['--only', 'S18'],
       ['--only', 'G12'],
       ['--only', 'Z9'],
       ['--only', ','],

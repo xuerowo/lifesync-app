@@ -76,6 +76,15 @@ describe('mergeIncomingData：匯入、還原、下載時保留本機的雲端�
     expect(merged.rules).toEqual([{ id: 'r1' }]);
   });
 
+  it('違反紀錄跟著券數走：外來資料有券數、沒有違反紀錄（舊備份）時清成空的，撤銷不會多加券', () => {
+    const now = { ...current, lotteryTickets: 2, ruleViolations: [{ id: 'v1', ruleId: 'r1', violatedAt: '2026-12-08T03:00:00.000Z', penaltyTickets: 3 }] };
+    expect(mergeIncomingData(now, { lotteryTickets: 5, rules: [] }).ruleViolations).toEqual([]);
+    const withLog = mergeIncomingData(now, { lotteryTickets: 5, ruleViolations: [{ id: 'v0', violatedAt: '2026-12-01T03:00:00.000Z' }] });
+    expect(withLog.ruleViolations.map((v) => v.id)).toEqual(['v0']);
+    // 外來資料沒有券數時兩個都保留這台的
+    expect(mergeIncomingData(now, { notes: [] }).ruleViolations).toEqual(now.ruleViolations);
+  });
+
   it('結果會補齊欄位', () => {
     const merged = mergeIncomingData(current, { majorTasks: 'not-an-array' });
     expect(merged.majorTasks).toEqual([]);

@@ -183,7 +183,7 @@
 
 - 內容：完整資料（去掉只屬於這台的欄位）加 `_sync`（不含 `base`），`engine.ts` 的 `cloudDocOf`。
 - 檔案＝明文檔頭＋加密內容。加密沿用 `src/utils/crypto.ts`（PBKDF2-SHA256 十萬次、AES-256-GCM，`salt16|iv12|密文+驗證碼`）。
-- **壓縮**：JSON 先 gzip 再加密，約小 6 倍。檔頭第 8 個位元組起的欄位改叫「檔案格式」：1＝沒壓縮的舊檔（照樣讀得懂），2 以上＝壓縮過、資料格式版本是這個值減 1。只認得 1 的舊版程式讀到 2 會當成「格式太新」跳過、提示更新，不會讀錯；所以每台都要裝讀得懂壓縮檔的版本，才看得到彼此的修改。解壓縮上限 256 MB。
+- **壓縮**：JSON 先 gzip 再加密，約小 6 倍。檔頭第 8 個位元組起的欄位改叫「檔案格式」：1＝沒壓縮的舊檔（照樣讀得懂），2 以上＝壓縮過、資料格式版本是這個值減 1。只認得 1 的舊版程式讀到 2 會當成「格式太新」跳過、提示更新，不會讀錯。現在寫出的是 3（資料格式 2，加了違反紀錄），只認得資料格式 1 的版本讀到 3 一樣跳過；所以每台都要裝同一版，才看得到彼此的修改。解壓縮上限 256 MB。
 - **金鑰只算一次**：同一台在程式開著的期間，加密同步檔都用同一個 salt（每次 IV 還是新的亂數），算過的金鑰依 salt 記住（最多 64 把，`src/utils/crypto.ts` 的 `KEY_CACHE_LIMIT`），解別台的檔、解自己剛傳的檔都不必再算十萬次。
 - 明文檔頭不用主密碼就能讀：`LSYNC`、檔頭版本、資料格式版本、PBKDF2 次數、存檔序號、加密內容長度、`dataSetId`、`deviceId`、`clock`，最後是整個檔的 SHA-256 檢查碼。所以分得出：上傳到一半（`LSYNC_TRUNCATED`）、壞掉（`LSYNC_CORRUPT`）、另一組資料、格式太新、主密碼不對（檢查碼對、AES-GCM 驗證失敗，`LSYNC_WRONG_PASSWORD`）。解密後再核對內容裡的 `_sync` 和檔頭一致。以後提高加密強度不必換檔名。
 - 大小上限（A64）：下載超過 32 MB 的裝置檔跳過並提示（`fileTooLarge`；和 Android 外掛下載到記憶體的上限相同），已轉換的這台照常同步其他檔；第一次連上、「用雲端的」遇到就擋下。上傳超過 16 MB 照樣上傳，但提示（`uploadLarge`）。正常約 1 MB。
@@ -320,7 +320,7 @@
 - **同步不靠背景工作**：Android 16 起 JobScheduler 的執行配額連前景時啟動的工作也算，所以同步直接在開啟、回前景、修改後、切背景時由 App 本身做（第 7 節），不排背景工作。
 - **外部連結**：`target="_blank"` 的連結用系統瀏覽器開，不在 App 裡開；`tests/externalLinks.test.ts` 檢查 `src/components` 裡每個 `http…` 連結都有 `target="_blank"`，模擬器上 S16 實際點過。目前手機設定頁看不到任何外部連結（推薦服務商在不顯示的舊雲端區塊裡）。
 - **alert／confirm**：Capacitor 的 WebView 會顯示成 Android 對話框；`src/utils/nativeDialogs.ts` 只在 Electron 下替換，手機不受影響。新同步的確認視窗（讀回、刪除存檔點、兩組資料二選一、載入沒有 `_sync` 的備份）都是 `confirm`。
-- **測試用的除錯掛鉤和兩台自動測試**（D12、B18～B22）：測試版（和沙盒加 `--new-sync`）才有 `window.__lifesyncSyncDebug`（`src/platform/syncDebugHook.ts`：看狀態、同步、改資料、存檔點、解決衝突），安裝版的電腦版不會載入這個檔。`npm run phone:e2e`（`scripts/phone-e2e.ts`）在程式裡開假雲端、建置並裝好測試版、開兩個沙盒，透過 Chrome 的除錯協定（CDP，`scripts/cdp.ts`）操作兩邊，跑 S1～S16。安全規則寫在程式裡：只碰 `com.lifesync.app.test`；只用 `emulator-*`，實體手機要 `--serial` 加 `--allow-physical`、永遠不 `pm clear`；8765 被占用就不跑（同一時間只能跑一份）。S15（正式版雲端設定表單）只能手動。`scripts/sync-compare.ts` 也能讀手機測試版的資料檔（`adb:com.lifesync.app.test`，經 `run-as` 唯讀）。
+- **測試用的除錯掛鉤和兩台自動測試**（D12、B18～B22）：測試版（和沙盒加 `--new-sync`）才有 `window.__lifesyncSyncDebug`（`src/platform/syncDebugHook.ts`：看狀態、同步、改資料、存檔點、解決衝突），安裝版的電腦版不會載入這個檔。`npm run phone:e2e`（`scripts/phone-e2e.ts`）在程式裡開假雲端、建置並裝好測試版、開兩個沙盒，透過 Chrome 的除錯協定（CDP，`scripts/cdp.ts`）操作兩邊，跑 S1～S17（S17 是行動準則違反紀錄的跨裝置合併與撤銷）。安全規則寫在程式裡：只碰 `com.lifesync.app.test`；只用 `emulator-*`，實體手機要 `--serial` 加 `--allow-physical`、永遠不 `pm clear`；8765 被占用就不跑（同一時間只能跑一份）。S15（正式版雲端設定表單）只能手動。`scripts/sync-compare.ts` 也能讀手機測試版的資料檔（`adb:com.lifesync.app.test`，經 `run-as` 唯讀）。
 
 ## 9. 專注計時（Android）
 

@@ -53,6 +53,8 @@ export function isImportableData(incoming: unknown): incoming is Record<string, 
  * 外來資料有的欄位就取代，沒有的保留；但雲端設定一律保留這台電腦目前的
  * （網址、帳號、密碼、主密碼、是否啟用都不換），因為外來那份的密碼可能是空的、舊的，
  * 或是另一台電腦加密過、這台解不開的字串。
+ * 違反紀錄（ruleViolations）跟著券數走：外來資料有券數、沒有違反紀錄（這個欄位出現前的備份）時清成空的，
+ * 不然還原後券數回到備份當時、違反紀錄卻還在，撤銷那些紀錄會多加券。
  * 外來資料裡的 _sync 也一律不用：那是別台裝置（或以前）的同步資訊，換進來會弄亂這台的同步狀態；
  * 目前資料裡有 _sync 就保留目前的。
  * 外來資料不是物件時丟錯，呼叫端應視為匯入失敗。
@@ -63,6 +65,7 @@ export function mergeIncomingData(current: LifeSyncData | null | undefined, inco
   }
   const base: Record<string, unknown> = isPlainObject(current) ? current : {};
   const merged: Record<string, unknown> = { ...base, ...stripSyncMeta(incoming) };
+  if ('lotteryTickets' in incoming && !('ruleViolations' in incoming)) merged.ruleViolations = [];
   if (isPlainObject(base.cloudConfig)) {
     merged.cloudConfig = base.cloudConfig;
   } else {
