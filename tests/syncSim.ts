@@ -104,18 +104,18 @@ export function randomEdit(rng: Rng, dev: SimDevice, initial: LifeSyncData, lega
     ['revert', (d) => {
       const withHistory = allTasks(d).filter((t) => d.taskHistory.some((h) => h.taskId === t.id));
       if (withHistory.length === 0) return null;
-      const r = revertTaskCompletion(d, rng.pick(withHistory).id, { clampTickets: false, clampCompletionCount: false });
+      const r = revertTaskCompletion(d, rng.pick(withHistory).id, { clampCompletionCount: false });
       return r ? { ...d, ...r.changes } : null;
     }],
     ['deleteTask', (d) => {
       const all = allTasks(d);
       if (all.length === 0) return null;
-      return { ...d, ...deleteTask(d, rng.pick(all).id, { clampTickets: false }).changes };
+      return { ...d, ...deleteTask(d, rng.pick(all).id).changes };
     }],
     ['deletePlan', (d) => {
       const plans = [...d.majorTasks, ...d.archivedTasks];
       if (plans.length === 0 || !rng.chance(0.4)) return null;
-      return { ...d, ...deletePlan(d, rng.pick(plans).id, { clampTickets: false }).changes };
+      return { ...d, ...deletePlan(d, rng.pick(plans).id).changes };
     }],
     ['archivePlan', (d) => {
       if (d.majorTasks.length === 0) return null;

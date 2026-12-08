@@ -230,6 +230,21 @@ describe('手機的獎勵庫', () => {
     mounted.unmount();
   });
 
+  it('欠券（券是負數）時不論有沒有開自動同步，都顯示「欠 N 張」和原因，不顯示可以改的張數', () => {
+    const owing = createDefaultData();
+    owing.lotteryTickets = -3;
+    const mounted = mountFake(
+      <AppDataContext.Provider value={contextValue(owing)}>
+        <RewardsView {...viewProps('draw')} />
+      </AppDataContext.Provider>,
+    );
+    const html = mounted.html();
+    expect(html).toContain('欠 3 張');
+    expect(html).toContain('所以先欠著');
+    expect(html).not.toContain('持有抽卡券張數');
+    mounted.unmount();
+  });
+
   it('抽卡紀錄的卡片（D20）：只顯示最後一段', async () => {
     const data = sampleData();
     data.rewardHistory = [

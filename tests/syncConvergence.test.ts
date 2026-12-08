@@ -60,7 +60,7 @@ describe('固定情境', () => {
     const w = new World(12, { machines: 2 });
     const [m0, m1] = w.machines;
     const t = countedTask(screenOf(m0));
-    w.apply(m0, 'deleteTask', (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
+    w.apply(m0, 'deleteTask', (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
     w.apply(m1, 'completeTarget', (d) => {
       const cur = d.subTasks.find((x) => x.id === t.id) as SubTask;
       const rec = { id: `rec-${t.id}`, taskId: t.id, title: cur.title, completedAt: new Date(w.now(m1)).toISOString(), rewardTickets: 1, type: cur.type };
@@ -81,7 +81,7 @@ describe('固定情境', () => {
     const [m0, m1] = w.machines;
     const t = countedTask(screenOf(m0));
     const revert = (d: LifeSyncData) => {
-      const r = revertTaskCompletion(d, t.id, { clampTickets: false, clampCompletionCount: false });
+      const r = revertTaskCompletion(d, t.id, { clampCompletionCount: false });
       return r ? { ...d, ...r.changes } : null;
     };
     const before = taskIn(m0, t.id)?.completionCount ?? 0;
@@ -98,7 +98,7 @@ describe('固定情境', () => {
     const t = countedTask(screenOf(m0));
     const snapshot = JSON.stringify(screenOf(m0));
     const original = t.completionCount;
-    const del = (d: LifeSyncData) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes });
+    const del = (d: LifeSyncData) => ({ ...d, ...deleteTask(d, t.id).changes });
     w.apply(m0, 'deleteTask', del);
     w.apply(m1, 'deleteTask', del);
     settle(w);

@@ -102,8 +102,8 @@
 
 - **計數器**＝起始值 `b`＋各裝置自己那一格的累計：`lotteryTickets = b + Σ 各裝置的累計`。每格是 [累計, 最後一次改的 HLC]，每台只改自己那格，合併時每格取 HLC 比較新的，再相加，所以不會重複算或漏算。每個任務的 `completionCount` 同樣做法。
 - 本機操作照舊改數字；存檔時看到數字變了，這台的格子加上「這次的值 − 計數器**目前的合計**」（A2、A28；不是跟 `base` 比，這樣被刪掉又還原的紀錄也會回到還原的值）。紀錄被刪除時歸零（之後被救回，完成次數才和留下來的完成紀錄對得上）。上次是數字、這次欄位整個不見了也歸零。不是有限數字的值不改計數器。起始值 0 不存。
-- 同步不限制最小值（A13）。**券可以是負數**：`src/domain/taskActions.ts` 的撤銷完成、刪除任務、刪除計畫、撤銷重複完成，以及 `src/domain/taskHistory.ts`，都有 `clampTickets`、`clampCompletionCount` 選項（預設 true＝改版前的規則）；`src/contexts/AppDataContext.tsx` 只在新同步**已經開始**（狀態 `active`，不只是開關打開）時傳 false（`syncClampOptions`）。確認視窗的「會扣掉幾張」（`src/domain/confirmations.ts` 的 `actualTicketDeduction`）跟著照實顯示。抽獎本來就要求券數夠，負數時不能抽。
-- 畫面：新同步打開時券是負數，獎勵庫顯示「欠 N 張」（`src/domain/newSyncText.ts` 的 `owedTicketsText`，滑鼠停上去有說明），這時不顯示可以改的數字；券是正數時照常可以改，改了就是「照差額加減」（計數器規則本來就是跟合計比）。完成次數在畫面上最少顯示 0（例如維度進度），資料裡照實記。
+- 同步不限制最小值（A13）。**券可以是負數**：券本來就一律照實扣（[決策紀錄](decisions.md)「欠券」），同步合併出負數也照樣保留。完成次數的 `clampCompletionCount` 選項（`src/domain/taskActions.ts`、`src/domain/taskHistory.ts`，預設 true＝最少到 0）只在新同步**已經開始**（狀態 `active`，不只是開關打開）時由 `src/contexts/AppDataContext.tsx` 傳 false（`syncClampOptions`）。抽獎本來就要求券數夠，負數時不能抽。
+- 畫面：券是負數時獎勵庫顯示「欠 N 張」（`src/domain/newSyncText.ts` 的 `owedTicketsText`，滑鼠停上去有說明），這時不顯示可以改的數字；券是正數時照常可以改，改了就是「照差額加減」（計數器規則本來就是跟合計比）。完成次數在畫面上最少顯示 0（例如維度進度），資料裡照實記。
 - 已經對不上的舊完成次數（不自動修正，見[決策紀錄](decisions.md) Q18）照轉換時的值當起始值。
 - 已知限制：同一個扣券動作在兩台各做一次會扣兩次（見開頭「已知限制」，A8）。
 
@@ -451,7 +451,7 @@
 - **測試不碰真正的雲端**：所有雲端測試只用本機測試伺服器（`scripts/mock-webdav.ts`），靠第 8 節的連線對象防護擋住其他主機。沙盒複製資料時會清掉雲端設定；新同步的測試連線設定放在系統暫存資料夾的 `lifesync-sync-test\config.json`（`scripts/dev-sandbox.ts` 建立：假雲端 `http://127.0.0.1:8765/` 的測試帳密，加一組隨機產生的測試用主密碼，不是用戶真正的主密碼），主程序只接受連到 127.0.0.1、localhost 的網址（`newSyncMain.ts` 的 `readSyncTestConfig`）。手機測試版在建置時把同一份 `config.json` 放進 APK（只有 `dev` flavor，見第 8 節「測試版和正式版是兩個 App」）；正式版的 debug 版雖然有可以填的表單，連線對象防護一樣只准本機測試伺服器。
 - **電腦版的新同步預設關閉**：打開只有兩種情況（`electron/syncIdentity.ts` 的 `isNewSyncEnabled(env, setting)`）：沙盒（設了 `LIFESYNC_DATA_DIR`）而且 `LIFESYNC_NEW_SYNC=1`（`--new-sync`），用測試設定；或本機開關檔 `lifesync-new-sync.json` 是 `enabled:true`（只屬於這台電腦、不同步、不進備份），用用戶的雲端設定（第 7 節「電腦版的開關」）。開關檔只有用戶在「雲端」卡片打開、關閉「自動同步」開關時才寫；沙盒裡按的話寫進沙盒自己的 `.electron-userdata`，連線對象防護照樣只准本機。關閉時（測試確認和改版前一樣，A19、S4）：
   - 不建立、不讀身分檔，不寫 `_sync`、不做第 4 節的轉換、不寫 `/LifeSync/`；雲端完全走舊的整份上傳／下載；關窗前同步、本機存檔點的處理程序都不註冊。
-  - 券數照舊最少扣到 0。
+  - 完成次數照舊最少扣到 0（券一律照實扣，和開關無關）。
   - 只有第 1 節那三條一直開著：格式版本保護、`_sync` 帶過去、匯入匯出去掉 `_sync`。
   - 手機沒有舊的同步方式，一律用新同步，這個開關對手機沒有意義。
 - **舊版電腦程式不能把新格式弄壞**：新格式寫在雲端的新資料夾，舊版只認得 `lifesync_backup_e2ee.dat`，碰不到；那個檔不刪不改。資料檔有 `formatVersion`，以後的版本遇到更新的格式會拒絕存檔。沒有這個保護的舊版萬一開到新格式的資料檔，會保留 `_sync`，它做的變動在新版下次開檔時會比對出來（第 1 節）。

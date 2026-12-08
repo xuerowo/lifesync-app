@@ -17,9 +17,9 @@ interface LotteryDrawProps {
 
 /** 抽卡大廳的「抽卡」：持有抽卡券、單抽、十連抽 */
 const LotteryDraw = ({ onOpenPoolConfig, setRewardToShow, setRewardStage }: LotteryDrawProps) => {
-  const { data, updateData, consumeLotteryTickets, newSync } = useAppData();
-  // 新同步打開（沙盒限定）時券可能是負數（兩台同時用了券等）：顯示「欠 N 張」，不顯示可以改的數字。平常是 null
-  const owedTickets = newSync ? owedTicketsText(data.lotteryTickets) : null;
+  const { data, updateData, consumeLotteryTickets } = useAppData();
+  // 券是負數（欠券）時顯示「欠 N 張」，不顯示可以改的數字；不欠時是 null
+  const owedTickets = owedTicketsText(data.lotteryTickets);
   const { performLottery } = useLottery();
 
   const handleDraw = (count: number) => {

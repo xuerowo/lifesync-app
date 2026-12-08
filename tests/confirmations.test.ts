@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  actualTicketDeduction,
   historyRemovalImpact,
   deleteSubTaskMessage,
   deleteMajorTaskMessage,
@@ -39,12 +38,6 @@ const baseData = (): Required<ConfirmData> => ({
   ] as TaskHistoryRecord[],
 });
 
-describe('actualTicketDeduction：最多扣到 0 張', () => {
-  it('持有足夠時照扣', () => expect(actualTicketDeduction(5, 50)).toBe(5));
-  it('持有不足時只扣到 0', () => expect(actualTicketDeduction(5, 3)).toBe(3));
-  it('持有量不是數字時當作 0', () => expect(actualTicketDeduction(5, undefined)).toBe(0));
-});
-
 describe('historyRemovalImpact：刪除任務會刪掉的紀錄與券數', () => {
   it('依 taskId 加總，舊紀錄沒有 rewardTickets 時算 1 張', () => {
     expect(historyRemovalImpact(baseData().taskHistory, ['d1'])).toEqual({ records: 3, tickets: 5 });
@@ -70,11 +63,11 @@ describe('deleteSubTaskMessage', () => {
   it('已完成區的任務也找得到', () => {
     expect(deleteSubTaskMessage(baseData(), 'a1')).toContain('「報名」');
   });
-  it('持有的券不夠扣時，說明實際只會扣到 0', () => {
+  it('持有的券不夠扣時，照實扣並說明扣完會欠幾張', () => {
     const data = { ...baseData(), lotteryTickets: 2 };
     const msg = deleteSubTaskMessage(data, 'd1');
-    expect(msg).toContain('應扣 5 張');
-    expect(msg).toContain('只有 2 張');
+    expect(msg).toContain('並扣回 5 張抽卡券');
+    expect(msg).toContain('你目前只有 2 張，扣完會欠 3 張');
   });
 });
 
@@ -237,12 +230,10 @@ describe('hasUnsavedNoteChanges', () => {
   });
 });
 
-describe('新同步啟用時（clampTickets: false）扣完會欠券：確認文字要直接警告', () => {
-  const sync = { clampTickets: false };
-
+describe('扣完會欠券：確認文字要直接警告', () => {
   it('撤銷：持有 0 張、要扣 2 張 → 說會欠 2 張', () => {
     const data = { ...baseData(), lotteryTickets: 0 };
-    expect(revertCompletionMessage(data, 'd1', sync)).toBe(
+    expect(revertCompletionMessage(data, 'd1')).toBe(
       '確定要撤銷「每天讀書」最近一次完成嗎？\n\n' +
         '會刪除 1 筆完成紀錄，並扣回 2 張抽卡券。\n' +
         '注意：你目前沒有抽卡券，扣完會欠 2 張，之後拿到的券會先拿來補欠的。\n' +
@@ -251,32 +242,18 @@ describe('新同步啟用時（clampTickets: false）扣完會欠券：確認文
   });
 
   it('刪除任務、刪除計畫：持有不夠或已經欠券時也說清楚', () => {
-    expect(deleteSubTaskMessage({ ...baseData(), lotteryTickets: 1 }, 'd1', sync)).toContain(
+    expect(deleteSubTaskMessage({ ...baseData(), lotteryTickets: 1 }, 'd1')).toContain(
       '並扣回 5 張抽卡券。\n注意：你目前只有 1 張，扣完會欠 4 張',
     );
-    expect(deleteMajorTaskMessage({ ...baseData(), lotteryTickets: -1 }, 'm1', sync)).toContain(
+    expect(deleteMajorTaskMessage({ ...baseData(), lotteryTickets: -1 }, 'm1')).toContain(
       '並扣回 10 張抽卡券。\n注意：你目前已經欠 1 張，扣完會欠 11 張',
     );
   });
 
   it('夠扣時不警告', () => {
-    const msg = revertCompletionMessage({ ...baseData(), lotteryTickets: 2 }, 'd1', sync);
+    const msg = revertCompletionMessage({ ...baseData(), lotteryTickets: 2 }, 'd1');
     expect(msg).toContain('並扣回 2 張抽卡券。');
     expect(msg).not.toContain('欠');
-  });
-
-  it('新同步沒開（預設）：文字和原本一字不差', () => {
-    expect(revertCompletionMessage({ ...baseData(), lotteryTickets: 0 }, 'd1')).toBe(
-      '確定要撤銷「每天讀書」最近一次完成嗎？\n\n' +
-        '會刪除 1 筆完成紀錄，並扣回抽卡券：應扣 2 張，你目前只有 0 張，會扣到 0 張。\n' +
-        '完成次數會從 3 次變成 2 次。',
-    );
-    expect(deleteSubTaskMessage(baseData(), 'd1')).toBe(
-      '確定要刪除任務「每天讀書」嗎？\n\n會一起刪除它的 3 筆完成紀錄，並扣回 5 張抽卡券。\n刪除後無法復原。',
-    );
-    const plan = deleteMajorTaskMessage({ ...baseData(), lotteryTickets: 1 }, 'm1');
-    expect(plan).toContain('並扣回抽卡券：應扣 10 張，你目前只有 1 張，會扣到 0 張。');
-    expect(plan).not.toContain('欠');
   });
 });
 

@@ -17,7 +17,7 @@ import { recordCreatedBy } from '../src/sync/notices.ts';
 import type { SyncNotice } from '../src/sync/notices.ts';
 import type { ArchivedSubTask, LifeSyncData, SubTask, TaskHistoryRecord } from '../src/types/data.ts';
 
-const SYNC_OFF_CLAMPS = { clampTickets: false, clampCompletionCount: false } as const;
+const SYNC_OFF_CLAMPS = { clampCompletionCount: false } as const;
 
 const rec = (id: string, taskId: string, completedAt: string, rewardTickets = 1, type: SubTask['type'] = 'daily'): TaskHistoryRecord =>
   ({ id, taskId, title: '讀書', majorTaskTitle: '獨立任務', indicatorId: 'growth', completedAt, type, rewardTickets }) as TaskHistoryRecord;
@@ -94,7 +94,7 @@ describe('revertDuplicateCompletion', () => {
     expect(result.changes.archivedSubTasks![0]).toMatchObject({ id: 't1', completionCount: 2, lastCompletedAt: localStampedIsoFromUtcIso('2026-11-10T01:00:00.000Z') });
   });
 
-  it('新同步啟用時券和次數照實扣，可以變成負數；預設最少到 0', () => {
+  it('券一律照實扣、可以變成負數；完成次數新同步啟用時照實扣，預設最少到 0', () => {
     const data = base({ subTasks: [task({ completionCount: 0 })], taskHistory: [rec('ra', 't1', '2026-11-10T01:00:00.000Z', 3), rec('rb', 't1', '2026-11-10T02:00:00.000Z', 3)], lotteryTickets: 1 });
     const off = revertDuplicateCompletion(data, 'ra', SYNC_OFF_CLAMPS)!;
     expect(off.ticketsDeducted).toBe(3);
@@ -102,7 +102,7 @@ describe('revertDuplicateCompletion', () => {
     expect(off.changes.subTasks![0].completionCount).toBe(-1);
     const clamped = revertDuplicateCompletion(data, 'ra')!;
     expect(clamped.ticketsDeducted).toBe(3);
-    expect(clamped.changes.lotteryTickets).toBe(0);
+    expect(clamped.changes.lotteryTickets).toBe(-2);
     expect(clamped.changes.subTasks![0].completionCount).toBe(0);
   });
 

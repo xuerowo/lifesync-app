@@ -148,7 +148,7 @@ describe('刪除與復活（A5、A27）', () => {
     syncBoth(a, b);
     const [first, , third] = ids;
     // A 刪掉第 3 名；B 同時拿掉第 1 名的優先標記，重新編號時第 3 名變成第 2 名（副作用）
-    edit(a, (d) => ({ ...d, ...deleteTask(d, third, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deleteTask(d, third).changes }));
     edit(b, (d) => ({ ...d, subTasks: renumberPriorityTasks(d.subTasks.map((t) => (t.id === first ? { ...t, isPriority: false, priorityOrder: 0 } : t))) }));
     expect(b.data.subTasks.find((t) => t.id === third)?.priorityOrder).toBe(2);
     const { ra } = syncBoth(a, b);
@@ -191,8 +191,8 @@ describe('刪除與復活（A5、A27）', () => {
     const t = repeatTaskWithHistory(a.data);
     const count = t.completionCount as number;
     const original = findTask(a.data, t.id) as SubTask;
-    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
-    edit(b, (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
+    edit(b, (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
     syncBoth(a, b);
     expect(findTask(a.data, t.id)).toBeUndefined();
     edit(a, (d) => ({ ...d, subTasks: [...d.subTasks, original] }));
@@ -211,7 +211,7 @@ describe('刪除和另一台同時完成（第 1 階段計畫草稿 S1-4）', ()
     const oldTickets = oldRecords.reduce((n, h) => n + (h.rewardTickets ?? 1), 0);
     const tickets0 = a.data.lotteryTickets;
     complete(b, t, 'rec-new');
-    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
 
     const { ra, rb } = syncBoth(a, b);
     for (const dev of [a, b]) {
@@ -242,7 +242,7 @@ describe('刪除和另一台同時完成（第 1 階段計畫草稿 S1-4）', ()
     const { a, b } = pair();
     const t = repeatTaskWithHistory(a.data);
     complete(b, t, 'rec-new');
-    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
     const docA = docOf(a);
     const docB = docOf(b);
     syncWith(a, [], [docB]);
@@ -264,7 +264,7 @@ describe('刪除和另一台同時完成（第 1 階段計畫草稿 S1-4）', ()
     const task: SubTask = { id: 'new-task', majorTaskId: plan.id, title: '新任務', type: 'daily', completed: false, isPriority: false, priorityOrder: 0, completionCount: 0, rewardTickets: 2 };
     edit(b, (d) => ({ ...d, subTasks: [...d.subTasks, task] }));
     complete(b, task, 'rec-plan');
-    edit(a, (d) => ({ ...d, ...deletePlan(d, plan.id, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deletePlan(d, plan.id).changes }));
     const { ra } = syncBoth(a, b);
     expect(a.data.majorTasks.some((p) => p.id === plan.id)).toBe(true);
     expect(findTask(a.data, 'new-task')?.completionCount).toBe(1);
@@ -363,7 +363,7 @@ describe('整理只在不符合規則時才寫、不會來回改（no churn）',
     const { a, b } = pair();
     const t = repeatTaskWithHistory(a.data);
     complete(b, t, 'rec-x');
-    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id, { clampTickets: false }).changes }));
+    edit(a, (d) => ({ ...d, ...deleteTask(d, t.id).changes }));
     syncBoth(a, b);
     syncBoth(a, b);
     const again = syncBoth(a, b);

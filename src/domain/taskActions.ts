@@ -2,23 +2,21 @@
  * 完成任務、撤銷完成、刪除任務、刪除計畫，以及新同步的「撤銷重複完成的其中一筆」：
  * 會動到完成紀錄、完成次數與抽卡券的操作（純函式）。
  *
- * 規則和改版前寫在 AppDataContext 裡的一模一樣（tests/taskActions.test.ts 拿舊程式逐字對照）。
+ * 規則和改版前寫在 AppDataContext 裡的一樣（tests/taskActions.test.ts 拿舊程式逐字對照），
+ * 只有抽卡券改成照實扣、可以變成負數（欠券，決策紀錄「欠券」）。
  * AppDataContext 負責呼叫前的檢查（防連點、今天已完成、優先任務擋住）、產生 id 和時間，
  * 以及「扣了幾張券」的提示；這裡只算資料要變成什麼樣子。
  *
  * 回傳的 changes 要合併進原本的資料（{ ...data, ...changes }）；回傳 null 表示資料不變。
  *
- * 選項（預設都是 true，也就是目前電腦版的規則）：
- * - clampTickets：抽卡券最少扣到 0。新同步啟用後傳 false，券照實扣、可以變成負數
- *   （手機同步設計第 3 節）。
- * - clampCompletionCount：撤銷完成時，完成次數最少到 0。新同步啟用後改成只在畫面上顯示 0
+ * 選項：
+ * - clampCompletionCount（預設 true）：撤銷完成時，完成次數最少到 0。新同步啟用後改成只在畫面上顯示 0
  *   （第 1 階段計畫修訂 A13）。
  */
 
 import { completionRewardTickets, isStoppedTask, priorityAfterCompletion, renumberPriorityTasks, ticketsAfterDeduction } from './tasks.ts';
 import { localStampedIsoFromUtcIso } from './dates.ts';
 import { deleteHistoryRecords, hasCompletionCount, revertStoppedTaskRecord } from './taskHistory.ts';
-import type { TicketClampOptions } from './tasks.ts';
 import type { CountClampOptions } from './taskHistory.ts';
 import type { ArchivedSubTask, LifeSyncData, SubTask, TaskHistoryRecord } from '../types/data.ts';
 
@@ -33,8 +31,7 @@ export interface TicketActionResult {
   /** 要合併進資料的欄位 */
   changes: Partial<TaskActionData>;
   /**
-   * 這次操作要扣回的張數（刪掉的紀錄記的券加總），畫面用它顯示「扣了幾張」。
-   * 不受「最少扣到 0」影響：持有的券不夠時，實際少掉的張數會比這個少。沒有扣券時是 0。
+   * 這次操作要扣回的張數（刪掉的紀錄記的券加總），畫面用它顯示「扣了幾張」。沒有扣券時是 0。
    */
   ticketsDeducted: number;
 }
@@ -111,7 +108,7 @@ export function completeTask(
 // ---------------------------------------------------------------------------
 
 /** revertTaskCompletion 的選項 */
-export interface RevertCompletionOptions extends TicketClampOptions, CountClampOptions {
+export interface RevertCompletionOptions extends CountClampOptions {
   /** 指定要撤銷哪一筆完成紀錄（番茄鐘用）；不給就撤銷這個任務最新的一筆 */
   recordId?: string;
   /** 扣回那筆紀錄記的券（預設 true）；番茄鐘的券要結算才發，撤銷時傳 false */
@@ -134,12 +131,12 @@ export function revertTaskCompletion(
   id: string,
   options: RevertCompletionOptions = {},
 ): TicketActionResult | null {
-  const { recordId, deductTickets = true, clampTickets = true, clampCompletionCount = true } = options;
+  const { recordId, deductTickets = true, clampCompletionCount = true } = options;
   const targetArchivedTask = data.archivedSubTasks.find(t => t.id === id);
   if (targetArchivedTask?.archivedWithPlanId) return null;
   if (targetArchivedTask && isStoppedTask(targetArchivedTask) && !data.subTasks.some(t => t.id === id)) {
     if (!recordId) return null;
-    const reverted = revertStoppedTaskRecord(data, id, recordId, deductTickets, { clampTickets, clampCompletionCount });
+    const reverted = revertStoppedTaskRecord(data, id, recordId, deductTickets, { clampCompletionCount });
     if (!reverted) return null;
     const { ticketsDeducted, ...changes } = reverted;
     return { changes, ticketsDeducted };
@@ -158,7 +155,7 @@ export function revertTaskCompletion(
   const deducting = historyIndex !== -1 && deductTickets;
   const ticketsDeducted = deducting ? ticketsToRecover : 0;
   const newTickets = deducting
-    ? ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover, { clampTickets })
+    ? ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover)
     : (data.lotteryTickets || 0);
 
   const dailyTask = data.subTasks.find(t => t.id === id);
@@ -206,7 +203,7 @@ export function revertTaskCompletion(
  * 新同步提示「重複完成」（兩台裝置各完成了一次）時，「撤銷這一筆」的動作
  * （手機同步設計第 5 節「重複完成」）：
  * - 刪掉這一筆完成紀錄 recordId
- * - 扣回它記的券（rewardTickets；新同步啟用時傳 clampTickets: false，券可以變成負數）
+ * - 扣回它記的券（rewardTickets；券不夠時照實變成負數）
  * - 對應任務有完成次數（每日、每週、隨時挑戰）時：完成次數減 1，
  *   lastCompletedAt 改成這個任務剩下最新那筆紀錄的時間（沒有紀錄了就是 null）。
  *   進行中和「已結束」區的任務都算，同一個 id 兩邊都有時只改進行中那一份（和任務歷史的刪除一樣）
@@ -218,7 +215,7 @@ export function revertTaskCompletion(
 export function revertDuplicateCompletion(
   data: TaskActionData,
   recordId: string,
-  options: TicketClampOptions & CountClampOptions = {},
+  options: CountClampOptions = {},
 ): TicketActionResult | null {
   const record = data.taskHistory.find((h) => h?.id === recordId);
   if (!record) return null;
@@ -250,7 +247,7 @@ export function revertDuplicateCompletion(
       taskHistory,
       subTasks: withLast(subTasks, inActive),
       archivedSubTasks: withLast(archivedSubTasks, !inActive),
-      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsDeducted, options),
+      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsDeducted),
     },
   };
 }
@@ -263,7 +260,7 @@ export function revertDuplicateCompletion(
  * 刪除任務 id（進行中或已結束的都一樣）：連同它所有的完成紀錄，並扣回那些紀錄記的券。
  * 原本是優先任務的，剩下的優先任務重新編號。確認文字見 domain/confirmations.ts 的 deleteSubTaskMessage。
  */
-export function deleteTask(data: TaskActionData, id: string, { clampTickets = true }: TicketClampOptions = {}): TicketActionResult {
+export function deleteTask(data: TaskActionData, id: string): TicketActionResult {
   const task = data.subTasks.find(t => t.id === id) || data.archivedSubTasks.find(t => t.id === id);
   const relevantHistory = data.taskHistory.filter(h => h.taskId === id);
   const ticketsToRecover = relevantHistory.reduce((acc, h) => acc + completionRewardTickets(h), 0);
@@ -275,7 +272,7 @@ export function deleteTask(data: TaskActionData, id: string, { clampTickets = tr
   return {
     ticketsDeducted: ticketsToRecover,
     changes: {
-      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover, { clampTickets }),
+      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover),
       subTasks: newSubTasks.filter(t => t.id !== id),
       archivedSubTasks: data.archivedSubTasks.filter(t => t.id !== id),
       taskHistory: data.taskHistory.filter(h => h.taskId !== id),
@@ -287,7 +284,7 @@ export function deleteTask(data: TaskActionData, id: string, { clampTickets = tr
  * 刪除計畫 id（進行中或已完成的都一樣）：連同裡面所有的任務（進行中和已結束的）與它們的完成紀錄，
  * 並扣回那些紀錄記的券；剩下的優先任務重新編號。確認文字見 domain/confirmations.ts 的 deleteMajorTaskMessage。
  */
-export function deletePlan(data: TaskActionData, id: string, { clampTickets = true }: TicketClampOptions = {}): TicketActionResult {
+export function deletePlan(data: TaskActionData, id: string): TicketActionResult {
   // 寫成可以有 undefined：下面拿紀錄的 taskId（補登的紀錄沒有）來比對，undefined 一定比對不到
   const subTaskIdsToDelete: (string | undefined)[] = [
     ...data.subTasks.filter(s => s.majorTaskId === id).map(s => s.id),
@@ -301,7 +298,7 @@ export function deletePlan(data: TaskActionData, id: string, { clampTickets = tr
     changes: {
       majorTasks: data.majorTasks.filter(t => t.id !== id),
       archivedTasks: data.archivedTasks.filter(t => t.id !== id),
-      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover, { clampTickets }),
+      lotteryTickets: ticketsAfterDeduction(data.lotteryTickets, ticketsToRecover),
       subTasks: renumberPriorityTasks(data.subTasks.filter(s => s.majorTaskId !== id)),
       archivedSubTasks: data.archivedSubTasks.filter(s => s.majorTaskId !== id),
       taskHistory: data.taskHistory.filter(h => !subTaskIdsToDelete.includes(h.taskId)),

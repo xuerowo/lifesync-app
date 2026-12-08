@@ -120,7 +120,7 @@ const todayOf = (c: EditCtx) => localDateFromUtcIso(isoOf(c), TZ) as string;
 const stampOf = (c: EditCtx) => localStampedIsoFromUtcIso(isoOf(c), TZ) as string;
 const planTitleOf = (d: Data, t: SubTask) => allPlans(d).find((p) => p.id === t.majorTaskId)?.title;
 const doneToday = (t: SubTask, c: EditCtx) => isRepeating(t) && typeof t.lastCompletedAt === 'string' && t.lastCompletedAt.startsWith(todayOf(c));
-const clampOpts = (c: EditCtx) => ({ clampTickets: !!c.old, clampCompletionCount: !!c.old });
+const clampOpts = (c: EditCtx) => ({ clampCompletionCount: !!c.old });
 
 function mapAllTasks(d: Data, id: string, fn: (t: SubTask) => SubTask): Data {
   return { ...d, subTasks: d.subTasks.map((t) => (t.id === id ? fn(t) : t)), archivedSubTasks: d.archivedSubTasks.map((t) => (t.id === id ? (fn(t) as ArchivedSubTask) : t)) };
@@ -163,7 +163,7 @@ export const EDIT_OPS: Record<string, EditFn> = {
   deletePlan(d, c) {
     const plans = allPlans(d);
     if (plans.length === 0) return null;
-    return { ...d, ...deletePlan(d, c.rng.pick(plans).id, { clampTickets: !!c.old }).changes };
+    return { ...d, ...deletePlan(d, c.rng.pick(plans).id).changes };
   },
   archivePlan(d, c) {
     if (d.majorTasks.length === 0) return null;
@@ -206,7 +206,7 @@ export const EDIT_OPS: Record<string, EditFn> = {
   deleteTask(d, c) {
     const all = allTasks(d);
     if (all.length === 0) return null;
-    return { ...d, ...deleteTask(d, c.rng.pick(all).id, { clampTickets: !!c.old }).changes };
+    return { ...d, ...deleteTask(d, c.rng.pick(all).id).changes };
   },
   completeTask(d, c) {
     const cands = d.subTasks.filter((t) => !doneToday(t, c));

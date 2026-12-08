@@ -42,7 +42,7 @@ export function owedTicketsText(tickets: unknown): string | null {
 }
 
 /** 欠券時的說明（為什麼會欠） */
-export const OWED_TICKETS_NOTE = '兩台裝置同時用了券，或撤銷了已經花掉的券，所以先欠著；之後完成任務拿到的券會先補上欠的。';
+export const OWED_TICKETS_NOTE = '撤銷了已經花掉的券，或自動同步時兩台裝置同時用了券，所以先欠著；之後拿到的券會先補上欠的。';
 
 /** 開檔時資料檔格式比這版新（A24） */
 export const FORMAT_TOO_NEW_LOAD_WARNING =

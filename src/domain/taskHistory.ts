@@ -15,7 +15,6 @@
  */
 
 import { completionRewardTickets, ticketsAfterDeduction } from './tasks.ts';
-import type { TicketClampOptions } from './tasks.ts';
 import type { ArchivedSubTask, LifeSyncData, MajorTask, SubTask, TaskHistoryRecord, TaskType } from '../types/data.ts';
 
 const COUNTED_TYPES: readonly (TaskType | undefined)[] = ['daily', 'weekly', 'infinite'];
@@ -205,24 +204,23 @@ export function historyFieldsFromTask(
  * 番茄鐘撤銷任務 taskId 的某一筆完成紀錄（recordId），但那個任務已經停止了（domain/tasks.ts 的 isStoppedTask）：
  * 刪掉那一筆紀錄、完成次數減 1，任務仍維持停止（不會被搬回清單）。
  * deductTickets 為 true 時扣回那筆紀錄記的券；番茄鐘的券要結算才發，所以它傳 false。
- * 券預設最少到 0（options.clampTickets；不扣券時，原本是負數也會變成 0，和改版前一樣），
- * 完成次數預設最少到 0（options.clampCompletionCount）。
+ * 券照實扣（可以變成負數），完成次數預設最少到 0（options.clampCompletionCount）。
  * 回傳要更新的 { taskHistory, subTasks, archivedSubTasks, lotteryTickets } 和 ticketsDeducted
- * （那筆紀錄記的張數，不受最少到 0 影響；不扣券時是 0）；找不到這個任務的這筆紀錄時回傳 null。
+ * （那筆紀錄記的張數；不扣券時是 0）；找不到這個任務的這筆紀錄時回傳 null。
  */
 export function revertStoppedTaskRecord(
   data: (HistoryData & Partial<Pick<LifeSyncData, 'lotteryTickets'>>) | null | undefined,
   taskId: string,
   recordId: string,
   deductTickets: boolean = false,
-  options: TicketClampOptions & CountClampOptions = {},
+  options: CountClampOptions = {},
 ): (HistoryChanges & { lotteryTickets: number; ticketsDeducted: number }) | null {
   const record = (data?.taskHistory || []).find((h) => h?.id === recordId && h?.taskId === taskId);
   if (!record) return null;
   const ticketsDeducted = deductTickets ? completionRewardTickets(record) : 0;
   return {
     ...deleteHistoryRecords(data, [recordId], options),
-    lotteryTickets: ticketsAfterDeduction(data?.lotteryTickets, ticketsDeducted, options),
+    lotteryTickets: ticketsAfterDeduction(data?.lotteryTickets, ticketsDeducted),
     ticketsDeducted,
   };
 }

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { completeTask, deletePlan, deleteTask, revertTaskCompletion } from '../src/domain/taskActions.ts';
 import type { TaskActionData } from '../src/domain/taskActions.ts';
 import { addHistoryRecord, deleteHistoryRecords, revertStoppedTaskRecord } from '../src/domain/taskHistory.ts';
-import { actualTicketDeduction, deleteMajorTaskMessage, deleteSubTaskMessage, historyRemovalImpact, revertCompletionMessage } from '../src/domain/confirmations.ts';
+import { deleteMajorTaskMessage, deleteSubTaskMessage, historyRemovalImpact, revertCompletionMessage } from '../src/domain/confirmations.ts';
 import { completionRewardTickets, isStoppedTask, priorityAfterCompletion, renumberPriorityTasks } from '../src/domain/tasks.ts';
 import { localStampedIsoFromUtcIso } from '../src/domain/dates.ts';
 import { getLocalISOString } from '../src/utils/index.ts';
@@ -15,11 +15,15 @@ import type { ArchivedSubTask, MajorTask, SubTask, TaskHistoryRecord, TaskType }
 // 下面是改版前寫在 src/contexts/AppDataContext.tsx 裡的 updater 內容，以及當時
 // src/domain/taskHistory.ts 的 revertStoppedTaskRecord（連同它用到的函式），逐字照抄；
 // 只把 setTicketNotification 換成記進 notices、把 updateData 外層拿掉。
+// 唯一刻意改的是扣券（legacyTicketsAfter）：改版前是 Math.max(0, 持有 − 扣)，券最少扣到 0；
+// 現在一律照實扣、可以變成負數（欠券，決策紀錄「欠券」）。
 // 新的純函式（src/domain/taskActions.ts）在預設選項下必須和它們產生完全相同的資料與提示。
 // ===========================================================================
 
 type Data = TaskActionData;
 interface Notice { count: number; type: 'loss' }
+
+const legacyTicketsAfter = (current: number | undefined, amount: number) => (current || 0) - amount;
 
 // ---- 舊 taskHistory.ts ----
 const LEGACY_COUNTED_TYPES: readonly (TaskType | undefined)[] = ['daily', 'weekly', 'infinite'];
@@ -82,7 +86,7 @@ function legacyRevertStoppedTaskRecord(data: Partial<Data> | null | undefined, t
   const ticketsDeducted = deductTickets ? completionRewardTickets(record) : 0;
   return {
     ...legacyDeleteHistoryRecords(data, [recordId]),
-    lotteryTickets: Math.max(0, (data?.lotteryTickets || 0) - ticketsDeducted),
+    lotteryTickets: legacyTicketsAfter(data?.lotteryTickets, ticketsDeducted),
     ticketsDeducted,
   };
 }
@@ -117,7 +121,7 @@ function legacyApplyRevertTaskCompletion(prev: Data, id: string, skipTicketUpdat
   }
 
   const newTickets = (historyIndex !== -1 && !skipTicketUpdate)
-    ? Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover)
+    ? legacyTicketsAfter(prev.lotteryTickets, ticketsToRecover)
     : (prev.lotteryTickets || 0);
 
   const dailyTask = prev.subTasks.find(t => t.id === id);
@@ -156,7 +160,7 @@ function legacyDeleteSubTask(prev: Data, id: string, notices: Notice[]): Data {
   const task = prev.subTasks.find(t => t.id === id) || prev.archivedSubTasks.find(t => t.id === id);
   const relevantHistory = prev.taskHistory.filter(h => h.taskId === id);
   const ticketsToRecover = relevantHistory.reduce((acc, h) => acc + completionRewardTickets(h), 0);
-  const newTickets = Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover);
+  const newTickets = legacyTicketsAfter(prev.lotteryTickets, ticketsToRecover);
 
   if (ticketsToRecover > 0) {
     setTicketNotification({ count: ticketsToRecover, type: 'loss', id: 'x' });
@@ -183,7 +187,7 @@ function legacyDeleteMajorTask(prev: Data, id: string, notices: Notice[]): Data 
   ];
   const relevantHistory = prev.taskHistory.filter(h => subTaskIdsToDelete.includes(h.taskId));
   const ticketsToRecover = relevantHistory.reduce((acc, h) => acc + completionRewardTickets(h), 0);
-  const newTickets = Math.max(0, (prev.lotteryTickets || 0) - ticketsToRecover);
+  const newTickets = legacyTicketsAfter(prev.lotteryTickets, ticketsToRecover);
 
   if (ticketsToRecover > 0) {
     setTicketNotification({ count: ticketsToRecover, type: 'loss', id: 'x' });
@@ -243,19 +247,19 @@ function legacyCompleteUpdater(
 
 const merge = (prev: Data, changes: Partial<Data> | null | undefined): Data => (changes ? { ...prev, ...changes } : prev);
 
-function newRevert(prev: Data, id: string, skipTicketUpdate: boolean, recordId: string | undefined, notices: Notice[], clamp = true): Data {
-  const result = revertTaskCompletion(prev, id, { recordId, deductTickets: !skipTicketUpdate, clampTickets: clamp });
+function newRevert(prev: Data, id: string, skipTicketUpdate: boolean, recordId: string | undefined, notices: Notice[]): Data {
+  const result = revertTaskCompletion(prev, id, { recordId, deductTickets: !skipTicketUpdate });
   if (!result) return prev;
   if (result.ticketsDeducted > 0) notices.push({ count: result.ticketsDeducted, type: 'loss' });
   return merge(prev, result.changes);
 }
-function newDeleteTask(prev: Data, id: string, notices: Notice[], clamp = true): Data {
-  const { changes, ticketsDeducted } = deleteTask(prev, id, { clampTickets: clamp });
+function newDeleteTask(prev: Data, id: string, notices: Notice[]): Data {
+  const { changes, ticketsDeducted } = deleteTask(prev, id);
   if (ticketsDeducted > 0) notices.push({ count: ticketsDeducted, type: 'loss' });
   return merge(prev, changes);
 }
-function newDeletePlan(prev: Data, id: string, notices: Notice[], clamp = true): Data {
-  const { changes, ticketsDeducted } = deletePlan(prev, id, { clampTickets: clamp });
+function newDeletePlan(prev: Data, id: string, notices: Notice[]): Data {
+  const { changes, ticketsDeducted } = deletePlan(prev, id);
   if (ticketsDeducted > 0) notices.push({ count: ticketsDeducted, type: 'loss' });
   return merge(prev, changes);
 }
@@ -543,74 +547,27 @@ describe('預設選項下，結果和改版前 AppDataContext 的寫法完全相
 });
 
 // ===========================================================================
-// clampTickets: false：券照實扣，可以變成負數；其他欄位和預設完全相同
+// 欠券：券不夠扣時照實變成負數
 // ===========================================================================
 
-/** 關掉最少到 0 時應有的券數：原本的張數（沒有當 0）減掉要扣的張數 */
-const unclampedTickets = (data: Data, ticketsDeducted: number) => (data.lotteryTickets || 0) - ticketsDeducted;
-
-describe('clampTickets: false', () => {
-  it('撤銷完成：只有券數不同，券數 = 原本 − 那筆紀錄記的張數', () => {
-    const { failures, check } = collect();
-    for (const { name, data } of datasets()) {
-      for (const id of taskIdsOf(data)) {
-        for (const recordId of recordIdsFor(data, id)) {
-          for (const deductTickets of [true, false]) {
-            const on = revertTaskCompletion(data, id, { recordId, deductTickets });
-            const off = revertTaskCompletion(data, id, { recordId, deductTickets, clampTickets: false });
-            const label = `${name} id=${id} recordId=${recordId} deduct=${deductTickets}`;
-            if (!on || !off) {
-              check(`${label} (都不變)`, off, on);
-              continue;
-            }
-            check(`${label} (張數)`, off.ticketsDeducted, on.ticketsDeducted);
-            check(`${label} (券數)`, off.changes.lotteryTickets, unclampedTickets(data, on.ticketsDeducted));
-            check(`${label} (其他欄位)`, { ...off.changes, lotteryTickets: 0 }, { ...on.changes, lotteryTickets: 0 });
-          }
-        }
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('刪除任務、刪除計畫：只有券數不同', () => {
-    const { failures, check } = collect();
-    for (const { name, data } of datasets()) {
-      const actions: [string, string[], typeof deleteTask][] = [['task', taskIdsOf(data), deleteTask], ['plan', planIdsOf(data), deletePlan]];
-      for (const [kind, ids, action] of actions) {
-        for (const id of ids) {
-          const on = action(data, id);
-          const off = action(data, id, { clampTickets: false });
-          const label = `${name} ${kind}=${id}`;
-          check(`${label} (張數)`, off.ticketsDeducted, on.ticketsDeducted);
-          check(`${label} (券數)`, off.changes.lotteryTickets, unclampedTickets(data, on.ticketsDeducted));
-          check(`${label} (其他欄位)`, { ...off.changes, lotteryTickets: 0 }, { ...on.changes, lotteryTickets: 0 });
-        }
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('券不夠扣時變成負數（手寫的例子）', () => {
+describe('券不夠扣時照實變成負數（欠券）', () => {
+  it('手寫的例子', () => {
     // d1 有兩筆紀錄：2 張 + 舊紀錄當 1 張
-    expect(deleteTask(richData(1), 'd1').changes.lotteryTickets).toBe(0);
-    expect(deleteTask(richData(1), 'd1', { clampTickets: false }).changes.lotteryTickets).toBe(-2);
+    expect(deleteTask(richData(1), 'd1').changes.lotteryTickets).toBe(-2);
     // 計畫 m1 底下的紀錄：h1 2、h2 3、h3 3、h4 1、h5 5、h6 0、h8 '3'、h11 4、h12 1、h17 1 = 23 張
-    expect(deletePlan(richData(3), 'm1', { clampTickets: false })).toMatchObject({ ticketsDeducted: 23, changes: { lotteryTickets: -20 } });
+    expect(deletePlan(richData(3), 'm1')).toMatchObject({ ticketsDeducted: 23, changes: { lotteryTickets: -20 } });
     // 撤銷 d1 最新的一筆（2 張）
-    expect(revertTaskCompletion(richData(1), 'd1', { clampTickets: false })?.changes.lotteryTickets).toBe(-1);
-    // 已經是負數時再扣，照實往下扣；預設則會變回 0（和改版前一樣）
-    expect(revertTaskCompletion(richData(-2), 'd1', { clampTickets: false })?.changes.lotteryTickets).toBe(-4);
-    expect(revertTaskCompletion(richData(-2), 'd1')?.changes.lotteryTickets).toBe(0);
+    expect(revertTaskCompletion(richData(1), 'd1')?.changes.lotteryTickets).toBe(-1);
+    // 已經欠券時再扣，照實往下扣（不會把欠的勾銷）
+    expect(revertTaskCompletion(richData(-2), 'd1')?.changes.lotteryTickets).toBe(-4);
     // 停止的任務：番茄鐘撤銷指定的那一筆（3 張）
-    expect(revertTaskCompletion(richData(1), 'sd', { recordId: 'h3', clampTickets: false })?.changes.lotteryTickets).toBe(-2);
-    expect(revertStoppedTaskRecord(richData(1), 'sd', 'h3', true, { clampTickets: false })?.lotteryTickets).toBe(-2);
+    expect(revertTaskCompletion(richData(1), 'sd', { recordId: 'h3' })?.changes.lotteryTickets).toBe(-2);
+    expect(revertStoppedTaskRecord(richData(1), 'sd', 'h3', true)?.lotteryTickets).toBe(-2);
   });
 
-  it('不扣券時，負數的券保持原樣（預設的停止任務那條路會變成 0，和改版前一樣）', () => {
+  it('不扣券時，負數的券保持原樣', () => {
     expect(revertTaskCompletion(richData(-2), 'd1', { deductTickets: false })?.changes.lotteryTickets).toBe(-2);
-    expect(revertTaskCompletion(richData(-2), 'sd', { recordId: 'h3', deductTickets: false })?.changes.lotteryTickets).toBe(0);
-    expect(revertTaskCompletion(richData(-2), 'sd', { recordId: 'h3', deductTickets: false, clampTickets: false })?.changes.lotteryTickets).toBe(-2);
+    expect(revertTaskCompletion(richData(-2), 'sd', { recordId: 'h3', deductTickets: false })?.changes.lotteryTickets).toBe(-2);
   });
 });
 
@@ -672,37 +629,31 @@ describe('clampCompletionCount: false', () => {
 // ===========================================================================
 
 describe('確認文字（domain/confirmations.ts）和實際扣券一致', () => {
-  it('actualTicketDeduction：預設最多扣到持有的張數；clampTickets: false 照實回報', () => {
-    expect(actualTicketDeduction(5, 3)).toBe(3);
-    expect(actualTicketDeduction(5, 3, { clampTickets: false })).toBe(5);
-    expect(actualTicketDeduction(5, -2, { clampTickets: false })).toBe(5);
-    expect(actualTicketDeduction(5, undefined, { clampTickets: false })).toBe(5);
-    expect(actualTicketDeduction(-1, 3, { clampTickets: false })).toBe(0);
-  });
-
-  it('刪除任務、刪除計畫：預告的張數 = 資料裡實際少掉的張數（持有量不是負數時）', () => {
+  it('刪除任務、刪除計畫：預告的張數 = 資料裡實際少掉的張數', () => {
     const { failures, check } = collect();
     for (const { name, data } of datasets()) {
-      if ((data.lotteryTickets || 0) < 0) continue; // 已經是負數時，預設規則會把券「扣」回 0，不是扣掉
       const before = data.lotteryTickets || 0;
-      for (const clampTickets of [true, false]) {
-        for (const id of taskIdsOf(data)) {
-          const { tickets } = historyRemovalImpact(data.taskHistory, [id]);
-          const after = deleteTask(data, id, { clampTickets }).changes.lotteryTickets as number;
-          check(`${name} task=${id} clamp=${clampTickets}`, before - after, actualTicketDeduction(tickets, data.lotteryTickets, { clampTickets }));
-        }
+      for (const id of taskIdsOf(data)) {
+        const { tickets } = historyRemovalImpact(data.taskHistory, [id]);
+        check(`${name} task=${id}`, before - (deleteTask(data, id).changes.lotteryTickets as number), tickets);
+      }
+      for (const id of planIdsOf(data)) {
+        const subIds = [...data.subTasks, ...data.archivedSubTasks].filter((s) => s.majorTaskId === id).map((s) => s.id);
+        const { tickets } = historyRemovalImpact(data.taskHistory, subIds);
+        check(`${name} plan=${id}`, before - (deletePlan(data, id).changes.lotteryTickets as number), tickets);
       }
     }
     expect(failures).toEqual([]);
   });
 
-  it('確認文字：預設說明只會扣到 0；clampTickets: false 照實寫要扣的張數', () => {
+  it('確認文字：照實寫要扣的張數，券不夠時說明扣完會欠幾張', () => {
     const data = richData(1);
-    expect(deleteSubTaskMessage(data, 'd1')).toContain('應扣 3 張，你目前只有 1 張');
-    expect(deleteSubTaskMessage(data, 'd1', { clampTickets: false })).toContain('並扣回 3 張抽卡券');
-    expect(deleteMajorTaskMessage(data, 'm1')).toContain('會扣到 0 張');
-    expect(deleteMajorTaskMessage(data, 'm1', { clampTickets: false })).toContain('並扣回 23 張抽卡券');
-    expect(revertCompletionMessage(data, 'd1')).toContain('應扣 2 張');
-    expect(revertCompletionMessage(data, 'd1', { clampTickets: false })).toContain('並扣回 2 張抽卡券');
+    expect(deleteSubTaskMessage(data, 'd1')).toContain('並扣回 3 張抽卡券。\n注意：你目前只有 1 張，扣完會欠 2 張');
+    expect(deleteMajorTaskMessage(data, 'm1')).toContain('並扣回 23 張抽卡券。\n注意：你目前只有 1 張，扣完會欠 22 張');
+    expect(revertCompletionMessage(data, 'd1')).toContain('並扣回 2 張抽卡券。\n注意：你目前只有 1 張，扣完會欠 1 張');
+    expect(revertCompletionMessage(richData(-4), 'd1')).toContain('注意：你目前已經欠 4 張，扣完會欠 6 張');
+    expect(revertCompletionMessage(richData(0), 'd1')).toContain('注意：你目前沒有抽卡券，扣完會欠 2 張');
+    expect(revertCompletionMessage(richData(5), 'd1')).toContain('並扣回 2 張抽卡券。');
+    expect(revertCompletionMessage(richData(5), 'd1')).not.toContain('注意');
   });
 });

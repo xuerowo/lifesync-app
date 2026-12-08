@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { completeTask, deletePlan, deleteTask, revertTaskCompletion } from '../src/domain/taskActions.ts';
 import type { TaskActionData } from '../src/domain/taskActions.ts';
-import { actualTicketDeduction, historyRemovalImpact, revertCompletionImpact } from '../src/domain/confirmations.ts';
+import { historyRemovalImpact, revertCompletionImpact } from '../src/domain/confirmations.ts';
 import { addHistoryRecord, completionCountChanges, deleteHistoryRecords } from '../src/domain/taskHistory.ts';
 import { completionRewardTickets, isOneTimeTask } from '../src/domain/tasks.ts';
 import type { ArchivedSubTask, MajorTask, SubTask, TaskHistoryRecord, TaskType } from '../src/types/data.ts';
@@ -45,7 +45,7 @@ const worldArb: fc.Arbitrary<TaskActionData> = fc
       fc.record({ taskId: fc.constantFrom(...TASK_IDS, undefined, 'gone'), reward: rewardArb, age: fc.integer({ min: 0, max: 30 }) }),
       { maxLength: 12 },
     ),
-    tickets: fc.integer({ min: 0, max: 30 }),
+    tickets: fc.integer({ min: -10, max: 30 }),
   })
   .map(({ seeds, history, tickets }) => {
     const subTasks: SubTask[] = [];
@@ -87,7 +87,6 @@ const worldArb: fc.Arbitrary<TaskActionData> = fc
     };
   });
 
-const clampArb = fc.boolean();
 const apply = (data: TaskActionData, changes: Partial<TaskActionData>): TaskActionData => ({ ...data, ...changes });
 const ticketsOf = (data: TaskActionData) => data.lotteryTickets || 0;
 const ledger = (data: TaskActionData) => ticketsOf(data) - data.taskHistory.reduce((s, h) => s + completionRewardTickets(h), 0);
@@ -102,18 +101,18 @@ const revertableIds = (data: TaskActionData) => [
 describe('確認視窗說的就是實際會做的（修過：扣券數、筆數、完成次數不一致）', () => {
   it('撤銷最近一次完成：刪幾筆紀錄、扣幾張券、完成次數、搬回進行中，都和確認文字算的一樣', () => {
     fc.assert(
-      fc.property(worldArb, fc.nat(), clampArb, (data, pick, clampTickets) => {
+      fc.property(worldArb, fc.nat(), (data, pick) => {
         const ids = revertableIds(data);
         fc.pre(ids.length > 0);
         const id = ids[pick % ids.length];
         const impact = revertCompletionImpact(data, id);
-        const result = revertTaskCompletion(data, id, { clampTickets });
+        const result = revertTaskCompletion(data, id);
         expect(result).not.toBeNull();
         if (!result) return;
         const after = apply(data, result.changes);
         expect(data.taskHistory.length - after.taskHistory.length).toBe(impact.records);
         expect(result.ticketsDeducted).toBe(impact.tickets);
-        expect(ticketsOf(data) - ticketsOf(after)).toBe(actualTicketDeduction(impact.tickets, data.lotteryTickets, { clampTickets }));
+        expect(ticketsOf(data) - ticketsOf(after)).toBe(impact.tickets);
         if (impact.countChange) expect(countOf(after, id)).toBe(impact.countChange.to);
         const movedBack = data.archivedSubTasks.some((t) => t.id === id) && !after.archivedSubTasks.some((t) => t.id === id);
         expect(movedBack).toBe(impact.movesBackToActive);
@@ -124,13 +123,13 @@ describe('確認視窗說的就是實際會做的（修過：扣券數、筆數�
 
   it('刪除任務：確認文字算的紀錄筆數、券數和實際刪掉、扣掉的一樣', () => {
     fc.assert(
-      fc.property(worldArb, fc.constantFrom(...TASK_IDS), clampArb, (data, id, clampTickets) => {
+      fc.property(worldArb, fc.constantFrom(...TASK_IDS), (data, id) => {
         const impact = historyRemovalImpact(data.taskHistory, [id]);
-        const { changes, ticketsDeducted } = deleteTask(data, id, { clampTickets });
+        const { changes, ticketsDeducted } = deleteTask(data, id);
         const after = apply(data, changes);
         expect(data.taskHistory.length - after.taskHistory.length).toBe(impact.records);
         expect(ticketsDeducted).toBe(impact.tickets);
-        expect(ticketsOf(data) - ticketsOf(after)).toBe(actualTicketDeduction(impact.tickets, data.lotteryTickets, { clampTickets }));
+        expect(ticketsOf(data) - ticketsOf(after)).toBe(impact.tickets);
       }),
       { numRuns: 500 },
     );
@@ -138,14 +137,14 @@ describe('確認視窗說的就是實際會做的（修過：扣券數、筆數�
 
   it('刪除計畫：同上，算的是計畫裡所有任務（進行中和已結束）的紀錄', () => {
     fc.assert(
-      fc.property(worldArb, fc.constantFrom(...PLAN_IDS), clampArb, (data, planId, clampTickets) => {
+      fc.property(worldArb, fc.constantFrom(...PLAN_IDS), (data, planId) => {
         const ids = [...data.subTasks, ...data.archivedSubTasks].filter((t) => t.majorTaskId === planId).map((t) => t.id);
         const impact = historyRemovalImpact(data.taskHistory, ids);
-        const { changes, ticketsDeducted } = deletePlan(data, planId, { clampTickets });
+        const { changes, ticketsDeducted } = deletePlan(data, planId);
         const after = apply(data, changes);
         expect(data.taskHistory.length - after.taskHistory.length).toBe(impact.records);
         expect(ticketsDeducted).toBe(impact.tickets);
-        expect(ticketsOf(data) - ticketsOf(after)).toBe(actualTicketDeduction(impact.tickets, data.lotteryTickets, { clampTickets }));
+        expect(ticketsOf(data) - ticketsOf(after)).toBe(impact.tickets);
         expect(after.subTasks.some((t) => t.majorTaskId === planId) || after.archivedSubTasks.some((t) => t.majorTaskId === planId)).toBe(false);
       }),
       { numRuns: 500 },
@@ -156,13 +155,13 @@ describe('確認視窗說的就是實際會做的（修過：扣券數、筆數�
 describe('完成與撤銷互相抵銷（修過：撤銷後完成次數、紀錄、券不對）', () => {
   it('進行中的重複任務：完成再撤銷，完成次數、任務歷史、抽卡券都回到原樣', () => {
     fc.assert(
-      fc.property(worldArb, fc.nat(), clampArb, (data, pick, clampTickets) => {
+      fc.property(worldArb, fc.nat(), (data, pick) => {
         const repeating = data.subTasks.filter((t) => !isOneTimeTask(t));
         fc.pre(repeating.length > 0);
         const task = repeating[pick % repeating.length];
         const done = apply(data, completeTask(data, { task, recordId: 'new', completedAt: '2026-12-01T00:00:00.000Z', lastCompletedAt: '2026-12-01T08:00:00.000Z' }));
         const credited = { ...done, lotteryTickets: ticketsOf(done) + completionRewardTickets(task) };
-        const result = revertTaskCompletion(credited, task.id, { clampTickets });
+        const result = revertTaskCompletion(credited, task.id);
         expect(result).not.toBeNull();
         const back = apply(credited, result?.changes ?? {});
         expect(back.taskHistory).toEqual(data.taskHistory);
@@ -206,7 +205,7 @@ describe('一連串操作之後仍然成立的規則', () => {
     fc.record({ kind: fc.constant('deletePlan' as const), id: fc.constantFrom(...PLAN_IDS) }),
   );
 
-  const run = (data: TaskActionData, ops: Op[], clampTickets: boolean, check: (before: TaskActionData, after: TaskActionData, op: Op) => void) => {
+  const run = (data: TaskActionData, ops: Op[], check: (before: TaskActionData, after: TaskActionData, op: Op) => void) => {
     let world = data;
     let n = 0;
     for (const op of ops) {
@@ -220,12 +219,12 @@ describe('一連串操作之後仍然成立的規則', () => {
       } else if (op.kind === 'revert') {
         const ids = revertableIds(world);
         if (ids.length === 0) continue;
-        const result = revertTaskCompletion(world, ids[op.pick % ids.length], { clampTickets });
+        const result = revertTaskCompletion(world, ids[op.pick % ids.length]);
         if (result) next = apply(world, result.changes);
       } else if (op.kind === 'deleteTask') {
-        next = apply(world, deleteTask(world, op.id, { clampTickets }).changes);
+        next = apply(world, deleteTask(world, op.id).changes);
       } else {
-        next = apply(world, deletePlan(world, op.id, { clampTickets }).changes);
+        next = apply(world, deletePlan(world, op.id).changes);
       }
       check(world, next, op);
       world = next;
@@ -234,8 +233,8 @@ describe('一連串操作之後仍然成立的規則', () => {
 
   it('進行中的優先任務一直編成 1..n；任務 id 不重複', () => {
     fc.assert(
-      fc.property(worldArb, fc.array(opArb, { maxLength: 15 }), clampArb, (data, ops, clampTickets) => {
-        run(data, ops, clampTickets, (_before, after) => {
+      fc.property(worldArb, fc.array(opArb, { maxLength: 15 }), (data, ops) => {
+        run(data, ops, (_before, after) => {
           const orders = after.subTasks.filter((t) => t.isPriority).map((t) => t.priorityOrder).sort((a, b) => (a ?? 0) - (b ?? 0));
           expect(orders).toEqual(orders.map((_, i) => i + 1));
           const ids = [...after.subTasks, ...after.archivedSubTasks].map((t) => t.id);
@@ -246,12 +245,11 @@ describe('一連串操作之後仍然成立的規則', () => {
     );
   });
 
-  it('抽卡券帳本：券可以是負數時（新同步），「持有的券 − 任務歷史記的券」每一步都不變；最少到 0 時券不會是負數', () => {
+  it('抽卡券帳本：「持有的券 − 任務歷史記的券」每一步都不變（券照實扣、可以欠，欠的不會被勾銷）', () => {
     fc.assert(
-      fc.property(worldArb, fc.array(opArb, { maxLength: 15 }), clampArb, (data, ops, clampTickets) => {
-        run(data, ops, clampTickets, (before, after) => {
-          if (clampTickets) expect(ticketsOf(after)).toBeGreaterThanOrEqual(0);
-          else expect(ledger(after)).toBe(ledger(before));
+      fc.property(worldArb, fc.array(opArb, { maxLength: 15 }), (data, ops) => {
+        run(data, ops, (before, after) => {
+          expect(ledger(after)).toBe(ledger(before));
         });
       }),
       { numRuns: 500 },

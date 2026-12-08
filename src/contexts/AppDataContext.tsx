@@ -36,8 +36,8 @@ const noSyncStatus = (): DesktopSyncStatus | null => null;
 // 新同步開檔時補蓋了戳記（或換了裝置代號）：讀完要馬上存一次。用一個不會等於任何資料的物件當「還沒存」
 const NOT_SAVED_YET = {} as LifeSyncData;
 
-// 新同步啟用（資料已轉換）時：券、完成次數照實加減，可以變成負數（A13；完成次數只在畫面上顯示 0）
-const SYNC_CLAMP_OFF: SyncClampOptions = { clampTickets: false, clampCompletionCount: false };
+// 新同步啟用（資料已轉換）時：完成次數照實加減，可以變成負數（A13；只在畫面上顯示 0）
+const SYNC_CLAMP_OFF: SyncClampOptions = { clampCompletionCount: false };
 
 export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [ticketNotification, setTicketNotification] = useState<TicketNotification | null>(null);
@@ -88,7 +88,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   const [newSync, setNewSync] = useState<DesktopSync | null>(null);
   const syncRef = useRef<DesktopSync | null>(null);
   const newSyncStatus = useSyncExternalStore(newSync ? newSync.subscribe : noSyncSubscribe, newSync ? newSync.getStatus : noSyncStatus);
-  // 資料已經轉換成新同步格式：券和完成次數不再在資料裡壓到 0
+  // 資料已經轉換成新同步格式：完成次數不再在資料裡壓到 0
   const syncClampOptions = newSyncStatus?.mode === 'active' ? SYNC_CLAMP_OFF : undefined;
   // 開檔時的提醒（新同步打開、資料檔格式太新等）
   const [loadWarning, setLoadWarning] = useState<string | null>(null);
@@ -479,7 +479,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
 
   // 刪除任務、刪除計畫：連同完成紀錄一起刪，並扣回那些紀錄記的券（規則見 domain/taskActions.ts）
   const deleteSubTask = (id: string) => updateData(prev => {
-    const { changes, ticketsDeducted } = deleteTaskChanges(prev, id, syncClampOptions);
+    const { changes, ticketsDeducted } = deleteTaskChanges(prev, id);
     if (ticketsDeducted > 0) {
       setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }
@@ -487,7 +487,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
   });
 
   const deleteMajorTask = (id: string) => updateData(prev => {
-    const { changes, ticketsDeducted } = deletePlanChanges(prev, id, syncClampOptions);
+    const { changes, ticketsDeducted } = deletePlanChanges(prev, id);
     if (ticketsDeducted > 0) {
       setTicketNotification({ count: ticketsDeducted, type: 'loss', id: crypto.randomUUID() });
     }

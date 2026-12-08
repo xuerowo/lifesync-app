@@ -5,14 +5,10 @@
  * deleteTask、deletePlan、revertTaskCompletion（domain/taskActions.ts）、
  * archivePlan（domain/plans.ts），以及任務歷史的刪除（domain/taskHistory.ts）一致；
  * 改了那邊的規則，這裡也要一起改（tests/confirmations.test.ts、tests/taskActions.test.ts 有對照）。
- *
- * 會扣券的確認文字都可以傳 { clampTickets }，意思和 domain/taskActions.ts 相同：
- * 預設（true）券最少扣到 0，文字會說明實際只扣多少；false 時照實寫要扣的張數。
  */
 
 import { completionRewardTickets } from './tasks.ts';
 import { completionCountChanges } from './taskHistory.ts';
-import type { TicketClampOptions } from './tasks.ts';
 import type {
   Achievement,
   ArchivedSubTask,
@@ -43,43 +39,21 @@ const nameOf = (item: { title?: unknown } | null | undefined, fallback: string) 
 const ticketsOf = (record: Pick<TaskHistoryRecord, 'rewardTickets'> | null | undefined) => completionRewardTickets(record);
 
 /**
- * 實際會扣掉幾張券。預設券最多扣到 0，所以不會超過目前持有的張數；
- * clampTickets 為 false 時券可以變成負數，照實回報要扣的張數。
- */
-export function actualTicketDeduction(
-  ticketsToRecover: number,
-  currentTickets: unknown,
-  { clampTickets = true }: TicketClampOptions = {},
-): number {
-  const toRecover = Math.max(0, ticketsToRecover);
-  if (!clampTickets) return toRecover;
-  const owned = Math.max(0, Number(currentTickets) || 0);
-  return Math.min(toRecover, owned);
-}
-
-/**
- * 「並扣回 N 張抽卡券」這一段；張數被目前持有量限制時，說明實際只會扣多少。
- * 券可以變成負數時（clampTickets: false，新同步啟用後），扣完會欠券就換行警告欠幾張。
+ * 「並扣回 N 張抽卡券」這一段；券不夠扣時照實扣成負數（欠券），換行說明扣完會欠幾張。
  * 呼叫端會在後面接「。」。
  */
-function ticketPhrase(ticketsToRecover: number, currentTickets: unknown, options: TicketClampOptions): string {
+function ticketPhrase(ticketsToRecover: number, currentTickets: unknown): string {
   if (ticketsToRecover <= 0) return '不會扣抽卡券';
-  const actual = actualTicketDeduction(ticketsToRecover, currentTickets, options);
-  if (actual < ticketsToRecover) {
-    return `並扣回抽卡券：應扣 ${ticketsToRecover} 張，你目前只有 ${actual} 張，會扣到 0 張`;
-  }
-  if (options.clampTickets === false) {
-    const owned = Number(currentTickets) || 0;
-    const after = owned - ticketsToRecover;
-    if (after < 0) {
-      const now = owned > 0 ? `你目前只有 ${owned} 張` : owned < 0 ? `你目前已經欠 ${-owned} 張` : '你目前沒有抽卡券';
-      return `並扣回 ${ticketsToRecover} 張抽卡券。\n注意：${now}，扣完會欠 ${-after} 張，之後拿到的券會先拿來補欠的`;
-    }
+  const owned = Number(currentTickets) || 0;
+  const after = owned - ticketsToRecover;
+  if (after < 0) {
+    const now = owned > 0 ? `你目前只有 ${owned} 張` : owned < 0 ? `你目前已經欠 ${-owned} 張` : '你目前沒有抽卡券';
+    return `並扣回 ${ticketsToRecover} 張抽卡券。\n注意：${now}，扣完會欠 ${-after} 張，之後拿到的券會先拿來補欠的`;
   }
   return `並扣回 ${ticketsToRecover} 張抽卡券`;
 }
 
-/** 刪除這些任務時，會一起刪掉的完成紀錄筆數與要扣回的抽卡券（扣到 0 之前的張數） */
+/** 刪除這些任務時，會一起刪掉的完成紀錄筆數與要扣回的抽卡券張數 */
 export function historyRemovalImpact(
   taskHistory: readonly (TaskHistoryRecord | null | undefined)[] | null | undefined,
   taskIds: readonly (string | undefined)[],
@@ -96,12 +70,12 @@ const findSubTask = (data: ConfirmData | null | undefined, id: string): SubTask 
   (data?.subTasks || []).find((t) => t.id === id) || (data?.archivedSubTasks || []).find((t) => t.id === id);
 
 /** 刪除單一任務（進行中或已完成的都一樣）的確認文字 */
-export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
+export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: string): string {
   const task = findSubTask(data, id);
   const { records, tickets } = historyRemovalImpact(data?.taskHistory, [id]);
   const lines = [`確定要刪除任務${nameOf(task, '（未命名任務）')}嗎？`, ''];
   if (records > 0) {
-    lines.push(`會一起刪除它的 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`);
+    lines.push(`會一起刪除它的 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`);
   } else {
     lines.push('這個任務沒有完成紀錄，不會扣抽卡券。');
   }
@@ -110,7 +84,7 @@ export function deleteSubTaskMessage(data: ConfirmData | null | undefined, id: s
 }
 
 /** 刪除整個計畫（進行中或已完成的計畫都一樣）的確認文字 */
-export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
+export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id: string): string {
   const major =
     (data?.majorTasks || []).find((t) => t.id === id) || (data?.archivedTasks || []).find((t) => t.id === id);
   const subIds = [
@@ -123,7 +97,7 @@ export function deleteMajorTaskMessage(data: ConfirmData | null | undefined, id:
     lines.push('這個計畫裡沒有任務。');
   } else if (records > 0) {
     lines.push(
-      `會一起刪除裡面的 ${subIds.length} 個任務和 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`
+      `會一起刪除裡面的 ${subIds.length} 個任務和 ${records} 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`
     );
   } else {
     lines.push(`會一起刪除裡面的 ${subIds.length} 個任務。這些任務沒有完成紀錄，不會扣抽卡券。`);
@@ -138,7 +112,7 @@ export interface RevertCompletionImpact {
   task: SubTask | ArchivedSubTask | null;
   /** 會刪掉幾筆完成紀錄（0 或 1） */
   records: number;
-  /** 要扣回幾張券（扣到 0 之前的張數） */
+  /** 要扣回幾張券 */
   tickets: number;
   /** 已歸檔的任務會搬回進行中 */
   movesBackToActive: boolean;
@@ -191,11 +165,11 @@ export function revertCompletionImpact(data: ConfirmData | null | undefined, id:
 }
 
 /** 撤銷最近一次完成的確認文字 */
-export function revertCompletionMessage(data: ConfirmData | null | undefined, id: string, options: TicketClampOptions = {}): string {
+export function revertCompletionMessage(data: ConfirmData | null | undefined, id: string): string {
   const { task, records, tickets, movesBackToActive, countChange, archivedPlan, duplicate } = revertCompletionImpact(data, id);
   const lines = [`確定要撤銷${nameOf(task, '這個任務')}最近一次完成嗎？`, ''];
   if (records > 0) {
-    lines.push(`會刪除 1 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets, options)}。`);
+    lines.push(`會刪除 1 筆完成紀錄，${ticketPhrase(tickets, data?.lotteryTickets)}。`);
   } else {
     lines.push('完成紀錄和抽卡券都不會變動。');
   }
