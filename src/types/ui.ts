@@ -16,7 +16,7 @@ export type EditingTaskHistory = Omit<TaskHistoryRecord, 'id'> & { id?: string }
 export type EditingNote = Note;
 
 /**
- * 抽卡結果畫面要顯示的內容（RewardsView 設定）：
+ * 抽卡結果畫面要顯示的內容（抽卡 LotteryDraw、待領取 RewardsView 設定）：
  * - 十連抽：isMulti 為 true，results 是這次抽到的紀錄
  * - 單抽、或在獎勵庫點開一疊相同的獎勵：一筆抽卡紀錄；點開一疊時另外帶 groupIds（這疊每一筆的 id）與 totalInStack（張數）
  */

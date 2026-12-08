@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 vi.mock('../src/platform/detect.ts', () => ({ detectPlatform: () => 'browser' }));
 vi.mock('../src/platform/gallerySyncInstance.ts', () => ({ currentGallerySync: () => null, getGallerySync: async () => null }));
 
-import RewardsView from '../src/components/Rewards/RewardsView.tsx';
+import PoolConfig from '../src/components/Rewards/PoolConfig.tsx';
 import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue } from '../src/contexts/useAppData.ts';
 import { useOutsideTap } from '../src/hooks/useOutsideTap.ts';
@@ -109,12 +109,7 @@ describe('獎勵庫的獎品卡片「⋯」', () => {
     try {
       const m = mount(
         <AppDataContext.Provider value={value}>
-          <RewardsView
-            rewardSubTab="config"
-            setRewardSubTab={() => {}}
-            setEditingHistory={() => {}}
-            setRewardToShow={() => {}}
-            setRewardStage={() => {}}
+          <PoolConfig
             isScanning={false}
             setIsScanning={() => {}}
             blurImages={false}
@@ -145,7 +140,7 @@ describe('三個「⋯」都用 useOutsideTap 關（所以都接上了返回鍵�
   it.each([
     ['Tasks/TasksView.tsx'],
     ['Indicators/IndicatorsView.tsx'],
-    ['Rewards/RewardsView.tsx'],
+    ['Rewards/PoolConfig.tsx'],
   ])('%s', (file) => {
     const source = fs.readFileSync(path.join(COMPONENTS, file), 'utf8');
     expect(source).toContain('<MoreActionsButton');
@@ -158,6 +153,6 @@ describe('三個「⋯」都用 useOutsideTap 關（所以都接上了返回鍵�
       .filter((f) => /\.tsx$/.test(f))
       .map((f) => f.replace(/\\/g, '/'))
       .filter((f) => f !== 'Shared/MoreActionsButton.tsx' && fs.readFileSync(path.join(COMPONENTS, f), 'utf8').includes('<MoreActionsButton'));
-    expect(users.sort()).toEqual(['Indicators/IndicatorsView.tsx', 'Rewards/RewardsView.tsx', 'Tasks/TasksView.tsx']);
+    expect(users.sort()).toEqual(['Indicators/IndicatorsView.tsx', 'Rewards/PoolConfig.tsx', 'Tasks/TasksView.tsx']);
   });
 });

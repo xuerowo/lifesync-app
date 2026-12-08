@@ -1,5 +1,5 @@
 // 手機的獎勵庫：從相簿加圖片進卡池（手機版第 5 階段，第 5 階段計畫的 D8、D13，WP10）。
-// 只在 Android App 裡出現（RewardsView 用 detectPlatform() === 'capacitor' 判斷）；電腦版照舊是「從資料夾加入圖片」。
+// 只在 Android App 裡出現（卡池設定 PoolConfig 用 detectPlatform() === 'capacitor' 判斷）；電腦版照舊是「從資料夾加入圖片」。
 // - PhoneGalleryImportCard：選稀有度、打卡池名稱（預設「相簿 2026-11-25」）、按「從相簿選圖片」開系統的相片挑選器，
 //   選好的圖片存進手機的圖庫（檔名是內容雜湊名），建立一個圖庫卡池（content = 'gallery\<檔名>' 的清單、folderPath = 卡池名稱）。
 //   不改 rewardFolderPath（那是電腦版資料夾路徑的欄位）。
