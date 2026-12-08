@@ -92,15 +92,10 @@ const DrawHistory = ({ setEditingHistory }: DrawHistoryProps) => {
                   );
                 })}
               </div>
-              {(stats.assumedCount > 0 || stats.withoutOddsCount > 0) && (
-                <div className="mt-6 space-y-1 text-[10px] font-bold text-gray-400 leading-relaxed">
-                  {stats.assumedCount > 0 && (
-                    <p>其中 {stats.assumedCount} 筆是改版前的舊紀錄或補登的紀錄，沒有記下抽的當下機率，是用改版時（補登的用補登時）的機率設定推算的。</p>
-                  )}
-                  {stats.withoutOddsCount > 0 && (
-                    <p>另有 {stats.withoutOddsCount} 筆沒有抽的當下機率，也無法推算（卡池裡沒有獎品時會這樣），沒有算進應有次數和應有比例。</p>
-                  )}
-                </div>
+              {stats.withoutOddsCount > 0 && (
+                <p className="mt-6 text-[10px] font-bold text-gray-400 leading-relaxed">
+                  有 {stats.withoutOddsCount} 筆查不到當時的機率，沒有算進應有次數和應有比例。
+                </p>
               )}
             </>
           );

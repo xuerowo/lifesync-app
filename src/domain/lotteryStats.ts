@@ -38,8 +38,6 @@ export interface LotteryStats {
   total: number;
   /** 有有效 odds 的筆數 */
   withOddsCount: number;
-  /** 有效 odds 是推算的筆數（改版前的舊紀錄、補登的紀錄） */
-  assumedCount: number;
   /** 沒有有效 odds、不算進應有次數的筆數 */
   withoutOddsCount: number;
   /** 依 RARITIES 的順序（UR 到 N） */
@@ -59,7 +57,6 @@ export function computeLotteryStats(history: readonly unknown[]): LotteryStats {
   const countsWithOdds: Record<Rarity, number> = { UR: 0, SSR: 0, SR: 0, R: 0, N: 0 };
   const expected: Record<Rarity, number> = { UR: 0, SSR: 0, SR: 0, R: 0, N: 0 };
   let withOddsCount = 0;
-  let assumedCount = 0;
 
   for (const item of history) {
     if (item === null || typeof item !== 'object') continue;
@@ -71,7 +68,6 @@ export function computeLotteryStats(history: readonly unknown[]): LotteryStats {
     const odds = record.odds;
     if (!isValidOdds(odds)) continue;
     withOddsCount++;
-    if (record.oddsAssumed === true) assumedCount++;
     if (rarity) countsWithOdds[rarity]++;
     for (const r of RARITIES) expected[r] += odds[r] / 100;
   }
@@ -97,5 +93,5 @@ export function computeLotteryStats(history: readonly unknown[]): LotteryStats {
     };
   });
 
-  return { total, withOddsCount, assumedCount, withoutOddsCount: total - withOddsCount, rarities };
+  return { total, withOddsCount, withoutOddsCount: total - withOddsCount, rarities };
 }

@@ -88,11 +88,11 @@ describe('computeLotteryStats', () => {
     expect(byRarity(stats, 'UR').actualPercent).toBeCloseTo(50);
   });
 
-  it('算出推算的筆數（oddsAssumed 為 true，而且 odds 有效）', () => {
+  it('推算的機率（oddsAssumed）和抽的當下記下的一樣算進應有次數；沒有有效 odds 的另外算', () => {
     const history = [rec('UR', ODDS_A, true), rec('N', ODDS_A, true), rec('N', ODDS_A), rec('N', undefined, true)];
     const stats = computeLotteryStats(history);
-    expect(stats.assumedCount).toBe(2);
     expect(stats.withOddsCount).toBe(3);
+    expect(stats.withoutOddsCount).toBe(1);
   });
 
   it('壞掉的紀錄（不是物件、稀有度不認得）不會丟錯，只算進總筆數', () => {
