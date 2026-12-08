@@ -227,7 +227,7 @@ const AlarmTestPanel: React.FC = () => {
             <p className={note}>鈴聲用的是手機的「鬧鐘」音量，先確認鬧鐘音量沒有調到最小。</p>
           </>
         ) : (
-          <p className={note}>讀取中…</p>
+          <p className={note}>讀取中……</p>
         )}
       </div>
 

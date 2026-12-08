@@ -20,7 +20,7 @@ const summarize = (error: unknown): string => {
   const described = toText((error as { message?: unknown } | null | undefined)?.message || error || '');
   // 丟出 null、0、false 這類值時沒有訊息可看：顯示「未知的錯誤」，能寫出來的值附在後面方便查
   const thrown = toText(error);
-  const text = described || (thrown ? `未知的錯誤（丟出的值是 ${thrown}）` : '未知的錯誤');
+  const text = described || (thrown ? `未知的錯誤（技術細節：${thrown}）` : '未知的錯誤');
   return text.length > MAX_MESSAGE_LENGTH ? `${text.slice(0, MAX_MESSAGE_LENGTH)}……` : text;
 };
 

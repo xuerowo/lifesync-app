@@ -79,6 +79,8 @@ describe('圖庫狀態的白話說法', () => {
     expect(auth.join('\n')).toContain('使用者名稱或應用程式密碼不對，圖庫同步停了');
     expect(auth.join('\n')).toContain('「雲端設定」');
     expect(texts(status({ lastPassAt: new Date(2026, 10, 20, 8, 5).getTime() }))).toContain('上次檢查：2026/11/20 08:05');
+    // 月、日補 0，和其他地方的日期寫法一樣（用詞規範）
+    expect(texts(status({ lastPassAt: new Date(2026, 0, 5, 14, 3).getTime() }))).toContain('上次檢查：2026/01/05 14:03');
   });
 
   it('大小的說法', () => {

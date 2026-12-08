@@ -7,6 +7,7 @@
 import type { LifeSyncData } from '../types/data.ts';
 import type { ElectronAPI } from '../types/electronApi.ts';
 import { approxSizeText } from './galleryText.ts';
+import { formatDisplayDateTime } from '../utils/displayFormat.ts';
 
 export const SNAPSHOT_REASONS = {
   cloudRestore: 'before-cloud-restore',
@@ -32,15 +33,15 @@ const KEEP_NOTE = '覆蓋前會先自動把目前的資料備份一份（程式�
 const NO_SNAPSHOT_NOTE =
   '注意：瀏覽器模式不會在覆蓋前自動備份目前的資料。想保留的話，請先自己把資料檔（lifesync-data.json）複製一份。';
 
-// 手機有同步控制器時，覆蓋前會先拍快照，但快照存在 App 裡面、手機版還不能打開或匯出它（階段 5 才做）。
+// 手機有同步控制器時，覆蓋前會先拍快照，但快照存在 App 裡面、手機上沒有打開它的畫面。
 // 所以不說「救得回來」，改請用戶先建立存檔點（存檔點在手機上就能讀回）
 const PHONE_KEEP_NOTE =
-  '覆蓋前會先自動把目前的資料另外備份一份（存在 App 裡面，目前還不能在 App 裡打開它）。' +
+  '覆蓋前會先自動把目前的資料另外備份一份，存在 App 裡面。' +
   '想保險一點，可以先在上面的「雲端同步」按「建立存檔點」，按錯時再讀回來。';
 
-// 手機版沒有同步控制器時（第 0 階段的讀檔存檔方式），沒有覆蓋前的自動備份，也還不能匯出資料，覆蓋後就救不回來
+// 手機版沒有同步控制器時（同步沒能啟動），沒有覆蓋前的自動備份，覆蓋後就救不回來
 const PHONE_NO_SNAPSHOT_NOTE =
-  '注意：這個版本目前不會在覆蓋前自動備份，也還不能把這台的資料匯出保存，覆蓋之後就救不回來。' +
+  '注意：這次覆蓋前不會自動備份，覆蓋之後就救不回來。' +
   '確定這台目前的資料都不需要了，再按「確定」。';
 
 /** 這個環境能不能在覆蓋前拍快照（桌面版可以；瀏覽器模式沒有 electronAPI.snapshotData，不行） */
@@ -77,10 +78,8 @@ export interface FullBackupSummary {
 }
 
 const dateTimeText = (iso: string): string | null => {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return null;
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const text = formatDisplayDateTime(iso);
+  return text === '' ? null : text;
 };
 
 /** 「這份備份：…」那一段 */

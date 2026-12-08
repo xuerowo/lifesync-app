@@ -119,7 +119,8 @@ describe('confirmJsonImportMessage（手機）', () => {
     const phone = confirmJsonImportMessage('a.json', { canSnapshot: false, device: 'phone' });
     expect(phone).toContain('取代這台上目前的資料嗎');
     expect(phone).toContain('保留這台目前的');
-    expect(phone).toContain('這個版本目前不會在覆蓋前自動備份');
+    expect(phone).toContain('這次覆蓋前不會自動備份，覆蓋之後就救不回來');
+    expect(phone).not.toContain('這個版本目前');
     expect(phone).not.toContain('手機');
     expect(phone).not.toContain('電腦');
     expect(phone).not.toContain('瀏覽器模式');

@@ -156,7 +156,7 @@ export async function createPhoneSync(): Promise<SyncController | null> {
     startupError = null;
     return controller;
   } catch (e) {
-    startupError = `新同步沒有啟動：${messageOf(e)}`;
+    startupError = messageOf(e) || '原因不明';
     console.error('[phoneSync]', startupError);
     return null;
   }

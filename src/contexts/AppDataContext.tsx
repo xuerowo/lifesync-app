@@ -279,7 +279,7 @@ export const AppDataProvider = ({ children }: { children?: ReactNode }) => {
         // 沒有 _sync 的舊備份會讓兩台一起回到那份：開始同步前先問用戶
         const { loaded } = await loadWithSync(sync, () =>
           sync.restoreFromBackup(toLoadResult(res), {
-            confirmWholeRestore: () => confirm(oldBackupWholeRestoreConfirm(detectPlatform() === 'capacitor' ? 'phoneUser' : 'sandbox')),
+            confirmWholeRestore: () => confirm(oldBackupWholeRestoreConfirm(detectPlatform() === 'capacitor' ? 'phoneUser' : sync.configSource === 'user' ? 'desktopUser' : 'sandbox')),
           }),
         );
         if (loaded.result.ok) setRestoreNotice({ restoredFrom: res.restoredFrom, restoredFromTime: res.restoredFromTime, preservedAs: res.preservedAs });

@@ -1002,7 +1002,7 @@ const SettingsView = () => {
           </div>
           {showAlarmTest && (
             <div className="mt-4">
-              <Suspense fallback={<p className="text-sm text-sky-700">載入中…</p>}>
+              <Suspense fallback={<p className="text-sm text-sky-700">載入中……</p>}>
                 <AlarmTestPanel />
               </Suspense>
             </div>

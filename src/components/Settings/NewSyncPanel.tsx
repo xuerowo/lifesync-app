@@ -35,7 +35,7 @@ import {
   confirmDeleteSavepointMessage,
   confirmReplaceSavepointMessage,
   confirmRestorePointMessage,
-  desktopUserSavepointName,
+  savepointDisplayName,
   describeSyncMode,
   describeSyncOutcome,
   formatSyncTime,
@@ -90,8 +90,8 @@ const NewSyncPanel = ({ sync, status, variant = 'sandbox', testBuild = false, cl
   const device: SyncTextDevice = phone ? (testBuild ? 'phoneTest' : 'phoneUser') : user ? 'desktopUser' : 'sandbox';
   // 標題旁圖示的顏色：desktopUser 用設定頁其他卡片的天藍色，其他照舊紫色
   const accent = user ? 'text-sky-500' : 'text-violet-500';
-  // 存檔點在自己的畫面上的名稱：電腦版把「啟用新同步」顯示成「啟用自動同步」（存在資料裡的名稱不變）
-  const shown = (point: RestorePoint): RestorePoint => (user ? desktopUserSavepointName(point) : point);
+  // 存檔點在自己的畫面上的名稱：沙盒以外把「啟用新同步」顯示成「啟用自動同步」（存在資料裡的名稱不變）
+  const shown = (point: RestorePoint): RestorePoint => (device === 'sandbox' ? point : savepointDisplayName(point));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [name, setName] = useState('');

@@ -512,7 +512,7 @@ describe('「自動同步」開關：關著時打開它（檢查自動做）', (
     await enable(m);
     expect(asked).toEqual([CONFIRM_ENABLE_USE_CLOUD]);
     expect(CONFIRM_ENABLE_USE_CLOUD).toContain(CLOUD_HAS_DATA_TEXT);
-    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。');
+    expect(CLOUD_HAS_DATA_TEXT).toBe('雲端上已經有自動同步的資料，這台會改用雲端上的資料。');
     expect(f.calls).toEqual(CHECKS);
 
     answer = true;
@@ -1390,7 +1390,7 @@ describe('NewSyncPanel（desktopUser）：卡片裡的內容，不是獨立的�
     m.unmount();
   });
 
-  it('存檔點清單：名稱是「啟用新同步」的，電腦版顯示成「啟用自動同步」（存在資料裡的名稱不變）', async () => {
+  it('存檔點清單：名稱是「啟用新同步」的，電腦版和手機都顯示成「啟用自動同步」（存在資料裡的名稱不變），沙盒照舊', async () => {
     const point = { type: 'savepoint', id: 'sp1', kind: 'manual', name: '啟用新同步', nameKnown: true, time: Date.UTC(2026, 10, 25, 1, 0), deviceId: 'aaaaaaaaaaaa', local: true, cloud: true, pending: false } as unknown as RestorePoint;
     const c = fakeController({});
     const sync = { ...c.sync, listRestorePoints: async () => ({ points: [point], cloudAvailable: true }) } as unknown as DesktopSync;
@@ -1398,12 +1398,16 @@ describe('NewSyncPanel（desktopUser）：卡片裡的內容，不是獨立的�
     await press(button(m.container, '列出可以讀回的'));
     expect(textOf(m.container)).toContain('啟用自動同步');
     expect(textOf(m.container)).not.toContain('啟用新同步');
-    // 手機（和沙盒）看到的名稱不變
     const phone = mountFake(<NewSyncPanel sync={sync} status={c.status} variant="phone" />);
     await press(button(phone.container, '列出可以讀回的'));
-    expect(textOf(phone.container)).toContain('啟用新同步');
+    expect(textOf(phone.container)).toContain('啟用自動同步');
+    expect(textOf(phone.container)).not.toContain('啟用新同步');
+    const sandbox = mountFake(<NewSyncPanel sync={sync} status={c.status} variant="sandbox" />);
+    await press(button(sandbox.container, '列出可以讀回的'));
+    expect(textOf(sandbox.container)).toContain('啟用新同步');
     m.unmount();
     phone.unmount();
+    sandbox.unmount();
   });
 });
 

@@ -504,7 +504,7 @@ describe('完整設定的步驟', () => {
     const { m } = mountSheet({ phone, storage: memoryStorage() });
     click(buttonInStep(m, '試一次鈴聲', '試一次鈴聲（10 秒後響）'));
     await flush();
-    expect(stepText(m, '試一次鈴聲')).toContain('已經有別的鬧鐘排著');
+    expect(stepText(m, '試一次鈴聲')).toContain('上一次試響還沒結束');
   });
 
   it('按鈕的動作失敗 → 請再按一次', async () => {

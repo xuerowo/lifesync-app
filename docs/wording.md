@@ -50,7 +50,7 @@
 
 - 中文句子裡的括號、冒號、加號用全形：（）、：、＋。
 - 範圍一律用「～」，例如分頁寫「第 11～20 筆，共 25 筆」（`src/domain/pagination.ts` 的 `formatPageRange`）。
-- 刪節號用「……」。輸入框的提示文字可以不加。
+- 刪節號用「……」。輸入框的提示文字可以不加。按了會打開視窗的按鈕結尾可以用一個「…」（「清掉沒用到的圖片…」）。`tests/wordingGuard.test.ts` 會擋程式碼裡單個「…」，例外要加進那個檔的清單。
 - 單位寫中文：「25 分鐘」，不寫「25 min」。
 - 日期寫「2026/11/22」，時間寫 24 小時制的「14:05」（不顯示秒），月份寫「2026 年 11 月」。一律用 `src/utils/displayFormat.ts` 的 `formatDisplayDate`、`formatDisplayTime`、`formatDisplayDateTime`、`formatDisplayMonth` 和 `RANGE_SEP`，不要用 `toLocaleDateString`、`toLocaleTimeString`（會跟著電腦語系變）。
   - 這些函式只管怎麼寫出來；時間要當本地時間還是 UTC，由呼叫的地方決定。只有日期的字串（計畫的 `startDate`、`endDate`）和沒有時區的本地時間字串（一次性任務的 `startDateTime`）由 `src/utils/index.ts` 的 `formatDateOnly`、`formatTaskTime` 直接拆字串，不經過 `Date`，避免被當成 UTC 而差一天或差 8 小時。

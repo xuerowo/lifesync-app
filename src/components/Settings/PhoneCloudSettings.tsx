@@ -417,7 +417,7 @@ export const PhoneSyncFallback = ({ testBuild }: { testBuild: boolean }) => {
       .then(async (sync) => {
         if (sync) return null;
         const m: { getPhoneSyncStartupError: () => string | null } = await import('../../platform/phoneSync.ts');
-        return m.getPhoneSyncStartupError() ?? '新同步沒有啟動（原因不明）';
+        return m.getPhoneSyncStartupError() ?? '原因不明';
       })
       .catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
       .then((reason) => {

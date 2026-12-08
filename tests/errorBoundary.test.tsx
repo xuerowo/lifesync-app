@@ -45,10 +45,10 @@ describe('ErrorBoundary', () => {
   });
 
   it.each([
-    [null, '未知的錯誤（丟出的值是 null）'],
-    [undefined, '未知的錯誤（丟出的值是 undefined）'],
-    [0, '未知的錯誤（丟出的值是 0）'],
-    [false, '未知的錯誤（丟出的值是 false）'],
+    [null, '未知的錯誤（技術細節：null）'],
+    [undefined, '未知的錯誤（技術細節：undefined）'],
+    [0, '未知的錯誤（技術細節：0）'],
+    [false, '未知的錯誤（技術細節：false）'],
     ['', '未知的錯誤'],
   ])('丟出假值 %j 時仍顯示錯誤頁，不會回到原畫面', (thrown, message) => {
     const html = renderWithState(ErrorBoundary.getDerivedStateFromError(thrown));

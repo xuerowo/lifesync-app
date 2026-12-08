@@ -90,10 +90,10 @@ export function unusedResultHeadline(status: 'done' | 'partial', result: { delet
 /** 列出計畫或刪除失敗 */
 const ERROR_CODE_HINTS: Record<string, string> = {
   NEW_SYNC_ENABLED: '自動同步已經打開，這個功能只給舊的雲端圖庫備份用。',
-  INVALID_ARGUMENT: '畫面送給主程式的資料格式不對。',
+  INVALID_ARGUMENT: '程式出了問題。',
   BUSY: '圖庫正在忙（有別的圖庫動作進行中），請等它做完再試。',
-  TOKEN_INVALID: '這份清理計畫已經用過、不存在，或雲端設定改過了。',
-  TOKEN_EXPIRED: '這份清理計畫已經過期（超過 10 分鐘）。',
+  TOKEN_INVALID: '這份清單已經用過，或雲端設定改過了，請按「重新檢查」再試。',
+  TOKEN_EXPIRED: '這份清單已經過期（超過 10 分鐘），請按「重新檢查」再試。',
   DATA_UNREADABLE: '讀不到 LifeSync 的資料檔，沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
   DATA_LOAD_ERROR: 'LifeSync 剛才讀資料檔就出了問題，沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',
   DATA_NEW: '這台的資料還是空的（第一次使用），沒辦法確定哪些圖片有在用，為了不刪錯，這次不清。',

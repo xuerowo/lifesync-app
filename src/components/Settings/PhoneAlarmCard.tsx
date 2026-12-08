@@ -7,11 +7,12 @@ import type { UseAlarmPreflightOptions } from '../../hooks/useAlarmPreflight.ts'
 import { SETUP_TEXTS, issuesFromStatus, loadAlarmSetupRecord } from '../../domain/alarmSetup.ts';
 import type { AlarmIssue, AlarmSetupStorage } from '../../domain/alarmSetup.ts';
 import type { AlarmSetupPort } from '../../platform/alarmSetupPort.ts';
+import { formatDisplayDate } from '../../utils/displayFormat.ts';
 
 const PHONE_ALARM_TEXTS = {
   title: '專注計時的鬧鐘',
   intro: '時間到時，手機要能響鈴、跳出通知。這裡看手機的設定有沒有問題。',
-  checking: '正在檢查手機的設定…',
+  checking: '正在檢查手機的設定……',
   failed: '讀不到手機的設定。',
   allGood: '通知和鬧鐘的設定看起來都沒問題。',
   neverDone: '還沒做過第一次的鬧鐘設定。',
@@ -19,11 +20,8 @@ const PHONE_ALARM_TEXTS = {
   firstTime: '帶我設定',
 } as const;
 
-/** 上次做完設定的日期（「上次設定：2026 年 11 月 25 日」） */
-const setupDoneText = (doneAt: number): string => {
-  const d = new Date(doneAt);
-  return `上次設定：${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
-};
+/** 上次做完設定的日期（「上次設定：2026/11/25」） */
+const setupDoneText = (doneAt: number): string => `上次設定：${formatDisplayDate(doneAt)}`;
 
 /** 專注計時是不是待機中（App 一直把狀態寫在 localStorage 的 pomodoroStatus；沒有就是待機） */
 const pomodoroIdleNow = (storage: Pick<Storage, 'getItem'>): boolean => {

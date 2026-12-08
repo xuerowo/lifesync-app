@@ -1511,13 +1511,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       if (NETWORK_CODES.has(codeOf(error))) throw Object.assign(new Error(RESTORE_NEEDS_SYNC_MESSAGE), { code: RESTORE_NEEDS_SYNC });
       throw error;
     }
-    if (host.getLocal().kind !== 'active') throw Object.assign(new Error('新同步還沒開始，先不還原'), { code: 'SYNC_NOT_ACTIVE' });
+    if (host.getLocal().kind !== 'active') throw Object.assign(new Error('自動同步還沒開始，先不還原'), { code: 'SYNC_NOT_ACTIVE' });
     // 整份還原一定要先和雲端同步成功：沒看到另一台最新的修改就還原，那些修改之後會贏過還原（第 6 節）
     const synced = await sync();
     if (synced.status !== 'synced') throw Object.assign(new Error(RESTORE_NEEDS_SYNC_MESSAGE), { code: RESTORE_NEEDS_SYNC, sync: synced });
     const pre = await createSavepointAfter(synced, { kind: 'auto', name: PRE_RESTORE_SAVEPOINT_NAME });
     if (pre.status !== 'created') {
-      throw Object.assign(new Error(`還原前的自動存檔點沒有建立（${pre.status}），先不還原`), { code: 'PRE_RESTORE_SAVEPOINT_FAILED' });
+      throw Object.assign(new Error(`還原前沒辦法先建立自動存檔點，先不還原（技術細節：${pre.status}）`), { code: 'PRE_RESTORE_SAVEPOINT_FAILED' });
     }
     return { content, preRestore: pre.savepoint, preRestoreUploaded: pre.uploaded };
   }

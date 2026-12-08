@@ -72,7 +72,7 @@ export function preflightKind(result: NewSyncPreflightResult): PreflightKind {
 }
 
 /** 雲端上已經有自動同步的資料、這台沒開過（§2 的說法） */
-export const CLOUD_HAS_DATA_TEXT = '雲端上已經有自動同步的資料，這台會改用雲端上的資料（先拍快照）。';
+export const CLOUD_HAS_DATA_TEXT = '雲端上已經有自動同步的資料，這台會改用雲端上的資料。';
 
 /** 這台之前開過自動同步，但雲端上的同步資料是另一組（otherDataSet） */
 export const CLOUD_OTHER_DATA_SET_TEXT =

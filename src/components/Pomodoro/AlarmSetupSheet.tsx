@@ -39,14 +39,14 @@ import type { AlarmSetupPort } from '../../platform/alarmSetupPort.ts';
 const SHEET_TEXTS = {
   close: '關閉',
   recheck: '重新檢查',
-  rechecking: '檢查中…',
+  rechecking: '檢查中……',
   /** 從「開始專注」打開時，底下兩個按鈕會順便開始 */
   doneAndStart: `${SETUP_TEXTS.done}，開始專注`,
   laterAndStart: `${SETUP_TEXTS.later}，先開始專注`,
   /** 試響：專注計時還在進行（只有一個鬧鐘可以用） */
   testRingNotIdle: '專注計時進行中，結束這一輪後才能試響。',
-  /** 試響：已經有別的鬧鐘排著或正在響 */
-  testRingBusy: '已經有別的鬧鐘排著（例如「鬧鐘小測試」），等它響完再試。',
+  /** 試響：已經有別的鬧鐘排著或正在響（正式版只會是上一次的試響） */
+  testRingBusy: '上一次試響還沒結束，等它響完再試。',
   /** 按鈕的動作失敗 */
   failed: '沒有成功，請再按一次。',
 } as const;

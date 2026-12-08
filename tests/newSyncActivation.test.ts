@@ -25,7 +25,7 @@ import {
   describeSyncMode,
   describeSyncOutcome,
   desktopUserConfigMissingText,
-  desktopUserSavepointName,
+  savepointDisplayName,
   galleryProbeText,
   joinedText,
   legacyCopyProgressText,
@@ -858,7 +858,8 @@ describe('啟用步驟 ③④⑤：檢查圖庫、複製舊圖庫（取消、接
     const probe = await runGalleryProbe(ctx());
     expect(probe.status).toBe('overwrote');
     expect(store.current.galleryProbe?.ok).toBe(true);
-    expect(galleryProbeText(probe).tone).toBe('warning');
+    // 會蓋掉的雲端照樣複製得了，用戶不必知道：和一般的檢查通過同一句
+    expect(galleryProbeText(probe)).toEqual({ tone: 'ok', text: '圖庫檢查通過，可以開始複製舊圖庫。' });
     const run = await runLegacyGalleryCopy(ctx());
     expect(run).toMatchObject({ status: 'ran', overwroteServer: true, result: { status: 'done', copied: 3, failed: 0 } });
     expect(store.current.galleryCopy).toMatchObject({ ok: true, overwroteServer: true });
@@ -926,23 +927,23 @@ describe("文字：'desktopUser' 和沙盒、手機的不同", () => {
 
 // ── 電腦版看到的名稱是「自動同步」（存在資料裡的名稱不變）──────────────────────
 
-describe('「啟用新同步」存檔點：電腦版顯示成「啟用自動同步」，資料裡的名稱不變', () => {
+describe('「啟用新同步」存檔點：電腦版和手機顯示成「啟用自動同步」，資料裡的名稱不變', () => {
   it('存在資料裡的名稱還是「啟用新同步」（和 newSyncActivation.ts 的 ACTIVATION_SAVEPOINT_NAME 一樣）', () => {
     expect(ACTIVATION_SAVEPOINT_NAME).toBe('啟用新同步');
     expect(ACTIVATION_SAVEPOINT_STORED_NAME).toBe(ACTIVATION_SAVEPOINT_NAME);
     expect(ACTIVATION_SAVEPOINT_DISPLAY_NAME).toBe('啟用自動同步');
   });
 
-  it('desktopUserSavepointName：只換名稱是「啟用新同步」的存檔點，其他原樣回傳', () => {
+  it('savepointDisplayName：只換名稱是「啟用新同步」的存檔點，其他原樣回傳', () => {
     const base = { type: 'savepoint', id: 'a', kind: 'manual', nameKnown: true, time: 1, deviceId: 'aaaaaaaaaaaa', local: true, cloud: true, pending: false };
     const activation = { ...base, name: '啟用新同步' } as unknown as RestorePoint;
     const other = { ...base, name: '整理前' } as unknown as RestorePoint;
     const version = { type: 'version', id: 'v', time: 2 } as unknown as RestorePoint;
-    expect(desktopUserSavepointName(activation)).toMatchObject({ name: '啟用自動同步', id: 'a' });
+    expect(savepointDisplayName(activation)).toMatchObject({ name: '啟用自動同步', id: 'a' });
     // 沒有改到傳進來的那一份
     expect(activation).toMatchObject({ name: '啟用新同步' });
-    expect(desktopUserSavepointName(other)).toBe(other);
-    expect(desktopUserSavepointName(version)).toBe(version);
+    expect(savepointDisplayName(other)).toBe(other);
+    expect(savepointDisplayName(version)).toBe(version);
   });
 
   it('建立存檔點的結果訊息用「啟用自動同步」', () => {
@@ -950,12 +951,13 @@ describe('「啟用新同步」存檔點：電腦版顯示成「啟用自動同�
     expect(activationSavepointText('pendingUpload').text).toContain('「啟用自動同步」');
   });
 
-  it('電腦版（desktopUser）看到的錯誤說法不再講「新同步」，手機、沙盒的說法不變', () => {
+  it('安裝版電腦和手機看到的錯誤說法不講「新同步」，只有沙盒講', () => {
     expect(DESKTOP_USER_WRONG_PASSWORD_TEXT).not.toContain('新同步');
     expect(DESKTOP_USER_WRONG_PASSWORD_TEXT).toContain('先把「自動同步」關掉');
-    expect(describeBlockReason('conversionFailed', 'X1', 'desktopUser')).toBe('這台的資料有地方要先整理，才能開始自動同步（代號：X1）。');
-    expect(describeBlockReason('conversionFailed', 'X1')).toBe('這台的資料有地方要先整理，才能開始新同步（代號：X1）。');
-    expect(describeBlockReason('conversionFailed', 'X1', 'phoneUser')).toBe('這台的資料有地方要先整理，才能開始新同步（代號：X1）。');
+    expect(describeBlockReason('conversionFailed', 'X1', 'desktopUser')).toBe('這台的資料裡有紀錄的格式不對，沒辦法開始自動同步，資料沒有任何改變。請把技術細節告訴開發者。\n（技術細節：X1）');
+    expect(describeBlockReason('conversionFailed', 'X1')).toBe('這台的資料裡有紀錄的格式不對，沒辦法開始新同步，資料沒有任何改變。請把技術細節告訴開發者。\n（技術細節：X1）');
+    expect(describeBlockReason('conversionFailed', 'X1', 'phoneUser')).toContain('沒辦法開始自動同步');
+    expect(describeBlockReason('conversionFailed', undefined, 'desktopUser')).toBe('這台的資料裡有紀錄的格式不對，沒辦法開始自動同步，資料沒有任何改變。');
     const stats = { downloaded: 0, unchanged: 0, merged: 0, uploaded: true, versionsCreated: 0, versionsPruned: 0, savepointsUploaded: 0 };
     const started: SyncOutcome = { status: 'synced', started: 'convert', changed: true, notices: [], stats };
     expect(describeSyncOutcome(started, { device: 'desktopUser' }).text).toBe('已經開始自動同步，這台的資料已經上傳到雲端。');

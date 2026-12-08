@@ -191,9 +191,9 @@ export function revertCompletionMessage(data: ConfirmData | null | undefined, id
     lines.push('這個任務會回到進行中。');
   }
   if (duplicate && movesBackToActive) {
-    lines.push('注意：進行中已經有一個同樣的任務（舊資料重複留下的），撤銷後進行中會有兩份。');
+    lines.push('注意：進行中已經有一個同樣的任務，撤銷後進行中會有兩份。');
   } else if (duplicate) {
-    lines.push('「已結束」區裡還有一份同樣的任務（舊資料重複留下的），它不會變動；這次只改進行中那一份。');
+    lines.push('「已結束」區裡還有一份同樣的任務，它不會變動；這次只改進行中那一份。');
   }
   return lines.join('\n');
 }

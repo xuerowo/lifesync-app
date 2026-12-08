@@ -4,6 +4,7 @@
 
 import type { GalleryDownloadAllStatus, GallerySyncStatus } from '../platform/galleryTypes.ts';
 import { IMAGE_PLACEHOLDER_TEXT } from './imagePlaceholderText.ts';
+import { formatDisplayDate, formatDisplayDateTime, formatDisplayTime } from '../utils/displayFormat.ts';
 
 export type GalleryTextPlatform = 'desktop' | 'phone';
 
@@ -52,11 +53,8 @@ export const GALLERY_NOT_READY_TEXT = '圖庫同步還沒開始：要先設定�
 
 /** 上次檢查的時間（今天只寫時間，其他天寫日期） */
 export function lastPassText(at: number, now: number = Date.now()): string {
-  const d = new Date(at);
-  const today = new Date(now);
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
-  return sameDay ? `今天 ${hm}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  const date = formatDisplayDate(at);
+  return date === formatDisplayDate(now) ? `今天 ${formatDisplayTime(at)}` : formatDisplayDateTime(at);
 }
 
 /** 圖庫同步上次的錯誤 → 白話（帳號密碼、雲端滿了有專門的說法，其他的當成暫時連不上） */

@@ -13,6 +13,7 @@ import type { SyncNotice } from '../sync/notices.ts';
 import { ABSURD_FUTURE_MS, parseHlc } from '../sync/hlc.ts';
 import { PRE_RESTORE_SAVEPOINT_NAME as PRE_RESTORE_NAME } from '../sync/savepoints.ts';
 import type { RestorePoint } from '../sync/savepoints.ts';
+import { formatDisplayDateTime } from '../utils/displayFormat.ts';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -30,8 +31,7 @@ const isPhone = (device: SyncTextDevice) => device === 'phoneTest' || device ===
 /** 毫秒 → 「2026/11/24 14:03」（這台電腦的時間）；沒有時間時是「不知道時間」 */
 export function formatSyncTime(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return '不知道時間';
-  const d = new Date(ms);
-  return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return formatDisplayDateTime(ms);
 }
 
 /** 抽卡券是負數時的顯示（例如「欠 2 張」）；不是負數時回傳 null（照原本的方式顯示） */
@@ -116,7 +116,7 @@ export function describeBlockReason(reason: BlockReason, conversionCode?: string
     case 'formatTooNew':
       return '雲端上的資料是比較新版本的 LifeSync 寫的，這一版看不懂。請先把這台的 LifeSync 更新到最新版。';
     case 'conversionFailed':
-      return `這台的資料有地方要先整理，才能開始${device === 'desktopUser' ? '自動同步' : '新同步'}${conversionCode ? `（代號：${conversionCode}）` : ''}。`;
+      return `這台的資料裡有紀錄的格式不對，沒辦法開始${device === 'sandbox' ? '新同步' : '自動同步'}，資料沒有任何改變。${conversionCode ? `請把技術細節告訴開發者。\n（技術細節：${conversionCode}）` : ''}`;
     case 'adoptDeclined':
       return '這次沒有換上雲端的資料。';
     case 'busy':
@@ -150,12 +150,12 @@ export function joinedText(backupPath: string | null | undefined): string {
 }
 
 /**
- * 手機加入雲端那組資料之後的說明。加入前的快照存在 App 裡面（backups 資料夾），手機上還沒有打開它的方法
- * （要等階段 5 的匯出），所以不提路徑、也不叫用戶去匯入檔案（plan 風險 6）
+ * 手機加入雲端那組資料之後的說明。加入前的快照存在 App 裡面（backups 資料夾），手機上沒有打開它的畫面，
+ * 所以不提路徑、也不叫用戶去匯入檔案（plan 風險 6）
  */
 export const PHONE_JOINED_TEXT =
   '已經加入雲端上的資料，這台現在和另一台用同一份資料。\n' +
-  '這台原本的資料先另外備份了一份（存在 App 裡面；目前還不能在 App 裡打開它，之後的版本會加上匯出的方法）。';
+  '這台原本的資料先另外備份了一份，存在 App 裡面。';
 
 const PHONE_OFFLINE_TEXT = '連不上雲端，等連得上時會再同步。這台的修改都有存起來。';
 
@@ -245,7 +245,7 @@ export function describeNotice(notice: SyncNotice): string {
     case 'differentDataSet':
       return '雲端上有另一組資料，和這台的不是同一組。';
     case 'regressionRotated':
-      return '這台的同步身分換了一個新的（可能是資料檔被換成舊的，或是從別台複製過來）。資料不會因此不見。';
+      return '這台的資料換成了比較舊的一份（或是從別台複製過來的），已經重新接上同步，資料不會因此不見。';
     case 'fileTooLarge':
       return `雲端上有一台裝置的同步檔太大（超過 ${megabytes(notice.limit)} MB），這次先略過它，其他的照常同步。請檢查那台裝置的資料是不是突然變得很大。`;
     case 'uploadLarge':
@@ -347,14 +347,14 @@ export function restorePointTitle(point: RestorePoint): string {
 
 /** 打開自動同步時建的那個存檔點，存在資料裡的名稱（src/platform/newSyncActivation.ts 的 ACTIVATION_SAVEPOINT_NAME；tests/newSyncActivation.test.ts 對照兩邊一樣） */
 export const ACTIVATION_SAVEPOINT_STORED_NAME = '啟用新同步';
-/** 電腦版畫面上顯示的名稱 */
+/** 畫面上顯示的名稱（沙盒以外） */
 export const ACTIVATION_SAVEPOINT_DISPLAY_NAME = '啟用自動同步';
 
 /**
- * 電腦版（desktopUser）顯示存檔點時：名稱是「啟用新同步」的，畫面上叫「啟用自動同步」。
- * 只換畫面上的名稱，存在資料和雲端的名稱不變（手機看到的還是原本的名稱）；其他存檔點原樣回傳
+ * 安裝版電腦和手機顯示存檔點時：名稱是「啟用新同步」的，畫面上叫「啟用自動同步」（沙盒照舊）。
+ * 只換畫面上的名稱，存在資料和雲端的名稱不變（舊版手機寫的也是這個名稱）；其他存檔點原樣回傳
  */
-export function desktopUserSavepointName(point: RestorePoint): RestorePoint {
+export function savepointDisplayName(point: RestorePoint): RestorePoint {
   return point.type === 'savepoint' && point.name === ACTIVATION_SAVEPOINT_STORED_NAME ? { ...point, name: ACTIVATION_SAVEPOINT_DISPLAY_NAME } : point;
 }
 
@@ -693,10 +693,8 @@ export function galleryProbeText(run: GalleryProbeRun): { tone: 'ok' | 'warning'
     case 'ok':
       return { tone: 'ok', text: '圖庫檢查通過，可以開始複製舊圖庫。' };
     case 'overwrote':
-      return {
-        tone: 'warning',
-        text: '圖庫檢查發現：這個雲端就算被要求「不要蓋掉」，還是會把已經有的檔案蓋掉。複製時會先看雲端上有沒有那張才放，所以照樣可以複製；這件事會記下來。',
-      };
+      // 這種雲端會蓋掉已有的檔案；複製時每張先確認雲端上有沒有才放，所以照樣能複製，用戶不必知道
+      return { tone: 'ok', text: '圖庫檢查通過，可以開始複製舊圖庫。' };
     case 'noSize':
       return {
         tone: 'error',
@@ -763,9 +761,8 @@ export function legacyCopyResultText(run: LegacyCopyRun): { tone: 'ok' | 'warnin
       if (undecided.length > 0) {
         return { tone: 'warning', text: `舊圖庫的其他圖片都複製好了，${legacyExistingDiffersText(undecided)}\n${counts}${skippedNote}` };
       }
-      const overwroteNote = run.overwroteServer ? '（這個雲端會蓋掉已有的檔案，所以每張都先確認過才放。）' : '';
       const keptNote = keptNow.length > 0 ? `\n${legacyKeptSeparatelyText(keptNow)}` : '';
-      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${overwroteNote}${keptNote}${skippedNote}` };
+      return { tone: 'ok', text: `舊圖庫已經全部複製好。${counts}${keptNote}${skippedNote}` };
     }
   }
 }
