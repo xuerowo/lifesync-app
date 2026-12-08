@@ -4,9 +4,10 @@
 // 1. 有開著的視窗（編輯框、抽卡畫面、放大圖片…）：關掉最上面那一個（最後打開的先關）。
 //    關法和按 X／取消一樣，例如筆記有沒存的修改時照樣先問。沒有安全關法的視窗（例如還沒翻開的卡包）
 //    登記的是「什麼都不做」，返回鍵就被吃掉，不會跳到後面的步驟。
-// 2. 沒有視窗：在「規劃」或「獎勵庫」而且不在第一個小分頁 → 回到第一個小分頁（計畫清單／抽卡大廳）。
-// 3. 不在「維度」分頁 → 回到「維度」。
-// 4. 都沒有 → 交給呼叫端把 App 縮到背景（見 backButton.ts）。
+// 2. 沒有視窗：在「計畫清單」或「抽卡大廳」而且不在第一個檢視 → 回到第一個檢視（清單／抽卡）。
+// 3. 在「規劃」或「獎勵庫」而且不在第一個小分頁 → 回到第一個小分頁（計畫清單／抽卡大廳）。
+// 4. 不在「維度」分頁 → 回到「維度」。
+// 5. 都沒有 → 交給呼叫端把 App 縮到背景（見 backButton.ts）。
 //
 // 視窗用 useBackHandler（src/hooks/useBackHandler.ts）登記；分頁的部分由 App.tsx 用 useBackNavigation 登記。
 // 電腦版也會登記（只是記在記憶體裡），但只有 Android 的返回鍵會來讀，所以電腦版的行為完全不變。
@@ -74,27 +75,44 @@ export function createBackStack(): BackStack {
 /** 整個 App 共用的一份（useBackHandler、useBackNavigation、backButton.ts 都用它） */
 export const backStack: BackStack = createBackStack();
 
-// 各分頁的「第一個」：App.tsx 打開時沒有記錄就用這些，返回鍵也是退回這些
-export const DEFAULT_TAB = 'indicators';
-export const DEFAULT_TASK_SUB_TAB = 'list';
-export const DEFAULT_REWARD_SUB_TAB = 'lottery';
+// 各層分頁的合法 id，第一個就是預設：App.tsx 打開時沒有記錄（或記的是不認得的值）就用它，返回鍵也是退回它
+export const TABS = ['indicators', 'tasks', 'rewards', 'settings'] as const;
+export const TASK_SUB_TABS = ['list', 'pomodoro', 'note', 'rules'] as const;
+/** 「計畫清單」裡的檢視：清單、週曆、任務歷史 */
+export const PLAN_VIEWS = ['list', 'calendar', 'history'] as const;
+export const REWARD_SUB_TABS = ['lottery', 'pending', 'achievements'] as const;
+/** 「抽卡大廳」裡的檢視：抽卡、卡池設定、抽卡紀錄 */
+export const HALL_VIEWS = ['draw', 'config', 'history'] as const;
+
+export type PlanView = (typeof PLAN_VIEWS)[number];
+export type HallView = (typeof HALL_VIEWS)[number];
+
+export const DEFAULT_TAB = TABS[0];
+export const DEFAULT_TASK_SUB_TAB = TASK_SUB_TABS[0];
+export const DEFAULT_PLAN_VIEW = PLAN_VIEWS[0];
+export const DEFAULT_REWARD_SUB_TAB = REWARD_SUB_TABS[0];
+export const DEFAULT_HALL_VIEW = HALL_VIEWS[0];
 
 export interface BackNavState {
   activeTab: string;
   taskSubTab: string;
+  planView: string;
   rewardSubTab: string;
+  hallView: string;
 }
 
 /** 沒有開著的視窗時，按返回要換到哪裡 */
 export type BackNavStep =
-  | { kind: 'taskSubTab' | 'rewardSubTab' | 'tab'; to: string }
+  | { kind: 'planView' | 'hallView' | 'taskSubTab' | 'rewardSubTab' | 'tab'; to: string }
   | { kind: 'leave' };
 
 /**
- * 算出返回鍵的分頁導覽（上面第 2～4 步）。只看目前所在的大分頁的小分頁：
- * 例如在「維度」時，「規劃」裡記著的小分頁是什麼都不管，直接離開。
+ * 算出返回鍵的分頁導覽（上面第 2～5 步）。只看目前所在的大分頁、小分頁裡的檢視：
+ * 例如在「維度」時，「規劃」裡記著的小分頁、檢視是什麼都不管，直接離開。
  */
-export function backNavStep({ activeTab, taskSubTab, rewardSubTab }: BackNavState): BackNavStep {
+export function backNavStep({ activeTab, taskSubTab, planView, rewardSubTab, hallView }: BackNavState): BackNavStep {
+  if (activeTab === 'tasks' && taskSubTab === DEFAULT_TASK_SUB_TAB && planView !== DEFAULT_PLAN_VIEW) return { kind: 'planView', to: DEFAULT_PLAN_VIEW };
+  if (activeTab === 'rewards' && rewardSubTab === DEFAULT_REWARD_SUB_TAB && hallView !== DEFAULT_HALL_VIEW) return { kind: 'hallView', to: DEFAULT_HALL_VIEW };
   if (activeTab === 'tasks' && taskSubTab !== DEFAULT_TASK_SUB_TAB) return { kind: 'taskSubTab', to: DEFAULT_TASK_SUB_TAB };
   if (activeTab === 'rewards' && rewardSubTab !== DEFAULT_REWARD_SUB_TAB) return { kind: 'rewardSubTab', to: DEFAULT_REWARD_SUB_TAB };
   if (activeTab !== DEFAULT_TAB) return { kind: 'tab', to: DEFAULT_TAB };

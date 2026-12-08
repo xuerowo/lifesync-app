@@ -11,6 +11,8 @@ import AchievementConditionInput from './AchievementConditionInput.tsx';
 import LotteryDraw from './LotteryDraw.tsx';
 import PoolConfig from './PoolConfig.tsx';
 import DrawHistory from './DrawHistory.tsx';
+import ViewSwitch from '../Shared/ViewSwitch.tsx';
+import type { HallView } from '../../platform/backStack.ts';
 import type { Achievement, AchievementCategory, Rarity, RewardHistoryRecord } from '../../types/data.ts';
 import type { EditingRewardHistory, RewardStage, RewardToShow } from '../../types/ui.ts';
 
@@ -23,10 +25,19 @@ interface AchievementCategoryTab {
   color: string;
 }
 
+const HALL_VIEW_TABS: readonly { id: HallView; name: string }[] = [
+  { id: 'draw', name: '抽卡' },
+  { id: 'config', name: '卡池設定' },
+  { id: 'history', name: '抽卡紀錄' },
+];
+
 interface RewardsViewProps {
-  /** 目前的分頁：'lottery' 抽卡大廳、'config' 卡池設定、'pending' 待領取、'history' 抽卡紀錄、'achievements' 成就區 */
+  /** 目前的小分頁：'lottery' 抽卡大廳、'pending' 待領取、'achievements' 成就區 */
   rewardSubTab: string;
   setRewardSubTab: (tab: string) => void;
+  /** 抽卡大廳裡的檢視：'draw' 抽卡、'config' 卡池設定、'history' 抽卡紀錄 */
+  hallView: HallView;
+  setHallView: (view: HallView) => void;
   /** 開啟抽卡紀錄的編輯視窗（補登時傳沒有 id 的新紀錄） */
   setEditingHistory: (history: EditingRewardHistory) => void;
   /** 開啟抽卡結果畫面 */
@@ -43,6 +54,8 @@ interface RewardsViewProps {
 const RewardsView = ({
   rewardSubTab,
   setRewardSubTab,
+  hallView,
+  setHallView,
   setEditingHistory,
   setRewardToShow,
   setRewardStage,
@@ -77,13 +90,11 @@ const RewardsView = ({
             <h2 className="text-2xl md:text-4xl font-black text-sky-900 tracking-tight">獎勵庫</h2>
             {/* 可以左右捲動的容器會把超出範圍的東西切掉，數字徽章的紅色光暈（陰影）會被切到。
                 四邊加內距留出光暈的空間，再用負的外距抵銷，位置和原本（mt-1、pb-1）一樣。
-                手機寬度：五個分頁放不下一行，改成自動換行、不捲動（捲動時看不出後面還有分頁），也就不會切到光暈 */}
+                手機寬度：放不下一行時自動換行、不捲動（捲動時看不出後面還有分頁），也就不會切到光暈 */}
             <nav className="flex gap-4 max-md:gap-x-3 max-md:gap-y-1 max-md:flex-wrap max-md:overflow-visible -mx-4 px-4 -mt-2 pt-3 -mb-4 pb-5 overflow-x-auto no-scrollbar">
               {[
                 { id: 'lottery', name: '抽卡大廳' },
-                { id: 'config', name: '卡池設定' },
                 { id: 'pending', name: '待領取', count: data.rewardHistory.filter(h => !h.claimed).length },
-                { id: 'history', name: '抽卡紀錄' },
                 { id: 'achievements', name: '成就區', count: data.achievements.filter(a => {
                   const currentCount = getIndicatorStats(a.type);
                   return currentCount >= a.condition && !a.claimed;
@@ -115,11 +126,16 @@ const RewardsView = ({
       </div>
 
       {rewardSubTab === 'lottery' && (
-        <LotteryDraw setRewardToShow={setRewardToShow} setRewardStage={setRewardStage} />
-      )}
-
-      {rewardSubTab === 'config' && (
-        <PoolConfig isScanning={isScanning} setIsScanning={setIsScanning} blurImages={blurImages} setBlurImages={setBlurImages} />
+        <div className="space-y-6 md:space-y-8">
+          <ViewSwitch label="抽卡大廳的檢視" views={HALL_VIEW_TABS} value={hallView} onChange={setHallView} />
+          {hallView === 'draw' && (
+            <LotteryDraw onOpenPoolConfig={() => setHallView('config')} setRewardToShow={setRewardToShow} setRewardStage={setRewardStage} />
+          )}
+          {hallView === 'config' && (
+            <PoolConfig isScanning={isScanning} setIsScanning={setIsScanning} blurImages={blurImages} setBlurImages={setBlurImages} />
+          )}
+          {hallView === 'history' && <DrawHistory setEditingHistory={setEditingHistory} />}
+        </div>
       )}
 
       {rewardSubTab === 'achievements' && (
@@ -351,9 +367,6 @@ const RewardsView = ({
         </div>
       )}
 
-      {rewardSubTab === 'history' && (
-        <DrawHistory setEditingHistory={setEditingHistory} />
-      )}
     </div>
   );
 };

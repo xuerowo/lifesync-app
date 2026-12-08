@@ -44,7 +44,7 @@ interface ClickAction {
 
 export interface Scene {
   name: string;
-  /** localStorage 的 activeTab／taskSubTab／rewardSubTab，以及其他要先放進去的值 */
+  /** localStorage 的 activeTab／taskSubTab／planView／rewardSubTab／hallView，以及其他要先放進去的值 */
   storage: Record<string, string>;
   /** 載入後依序要點的按鈕 */
   actions?: ClickAction[];
@@ -56,7 +56,7 @@ const tab = (activeTab: string, extra: Record<string, string> = {}) => ({ active
 
 export const SCENES: Scene[] = [
   { name: 'indicators', storage: tab('indicators') },
-  { name: 'tasks-list', storage: tab('tasks', { taskSubTab: 'list' }) },
+  { name: 'tasks-list', storage: tab('tasks', { taskSubTab: 'list', planView: 'list' }) },
   { name: 'tasks-pomodoro', storage: tab('tasks', { taskSubTab: 'pomodoro' }) },
   {
     name: 'tasks-pomodoro-running',
@@ -64,14 +64,14 @@ export const SCENES: Scene[] = [
     actions: [{ click: 'button', text: '開始專注' }],
     expectText: '專注中',
   },
-  { name: 'tasks-history', storage: tab('tasks', { taskSubTab: 'history' }) },
-  { name: 'tasks-calendar', storage: tab('tasks', { taskSubTab: 'calendar' }) },
+  { name: 'tasks-history', storage: tab('tasks', { taskSubTab: 'list', planView: 'history' }) },
+  { name: 'tasks-calendar', storage: tab('tasks', { taskSubTab: 'list', planView: 'calendar' }) },
   { name: 'tasks-note', storage: tab('tasks', { taskSubTab: 'note' }) },
   { name: 'tasks-rules', storage: tab('tasks', { taskSubTab: 'rules' }) },
-  { name: 'rewards-lottery', storage: tab('rewards', { rewardSubTab: 'lottery' }) },
-  { name: 'rewards-config', storage: tab('rewards', { rewardSubTab: 'config' }) },
+  { name: 'rewards-lottery', storage: tab('rewards', { rewardSubTab: 'lottery', hallView: 'draw' }) },
+  { name: 'rewards-config', storage: tab('rewards', { rewardSubTab: 'lottery', hallView: 'config' }) },
   { name: 'rewards-pending', storage: tab('rewards', { rewardSubTab: 'pending' }) },
-  { name: 'rewards-history', storage: tab('rewards', { rewardSubTab: 'history' }) },
+  { name: 'rewards-history', storage: tab('rewards', { rewardSubTab: 'lottery', hallView: 'history' }) },
   { name: 'rewards-achievements', storage: tab('rewards', { rewardSubTab: 'achievements' }) },
   { name: 'settings', storage: tab('settings') },
   { name: 'settings-help', storage: tab('settings'), actions: [{ click: 'button', text: '設定教學' }], expectText: '關閉教學' },
@@ -87,8 +87,8 @@ export const SCENES: Scene[] = [
   },
   { name: 'dialog-note', storage: tab('tasks', { taskSubTab: 'note' }), actions: [{ click: '[aria-label="編輯筆記"]' }] },
   { name: 'dialog-priority', storage: tab('tasks', { taskSubTab: 'list' }), actions: [{ click: 'button', text: '管理優先順序' }] },
-  { name: 'dialog-reward-history', storage: tab('rewards', { rewardSubTab: 'history' }), actions: [{ click: '[aria-label="編輯"]' }] },
-  { name: 'dialog-task-history', storage: tab('tasks', { taskSubTab: 'history' }), actions: [{ click: '[aria-label="編輯紀錄"]' }] },
+  { name: 'dialog-reward-history', storage: tab('rewards', { rewardSubTab: 'lottery', hallView: 'history' }), actions: [{ click: '[aria-label="編輯"]' }] },
+  { name: 'dialog-task-history', storage: tab('tasks', { taskSubTab: 'list', planView: 'history' }), actions: [{ click: '[aria-label="編輯紀錄"]' }] },
   {
     name: 'dialog-pomodoro-summary',
     storage: tab('tasks', { taskSubTab: 'pomodoro' }),

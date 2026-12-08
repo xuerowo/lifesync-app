@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { backNavStep, backStack, createBackStack } from '../src/platform/backStack.ts';
+import type { BackNavState } from '../src/platform/backStack.ts';
 import { useBackHandler, useBackNavigation } from '../src/hooks/useBackHandler.ts';
 
 describe('createBackStack', () => {
@@ -79,22 +80,36 @@ describe('createBackStack', () => {
 });
 
 describe('backNavStep', () => {
-  it('規劃的小分頁不是計畫清單 → 回計畫清單', () => {
-    expect(backNavStep({ activeTab: 'tasks', taskSubTab: 'pomodoro', rewardSubTab: 'history' })).toEqual({ kind: 'taskSubTab', to: 'list' });
+  /** 各層都在第一個；每個測試只改要測的那幾層 */
+  const at = (s: Partial<BackNavState>): BackNavState => ({
+    activeTab: 'indicators', taskSubTab: 'list', planView: 'list', rewardSubTab: 'lottery', hallView: 'draw', ...s,
   });
 
-  it('獎勵庫的小分頁不是抽卡大廳 → 回抽卡大廳', () => {
-    expect(backNavStep({ activeTab: 'rewards', taskSubTab: 'history', rewardSubTab: 'pending' })).toEqual({ kind: 'rewardSubTab', to: 'lottery' });
+  it('計畫清單的檢視不是「清單」→ 回清單', () => {
+    expect(backNavStep(at({ activeTab: 'tasks', planView: 'calendar' }))).toEqual({ kind: 'planView', to: 'list' });
+    expect(backNavStep(at({ activeTab: 'tasks', planView: 'history' }))).toEqual({ kind: 'planView', to: 'list' });
   });
 
-  it('小分頁已經是第一個 → 回「維度」', () => {
-    expect(backNavStep({ activeTab: 'tasks', taskSubTab: 'list', rewardSubTab: 'pending' })).toEqual({ kind: 'tab', to: 'indicators' });
-    expect(backNavStep({ activeTab: 'rewards', taskSubTab: 'note', rewardSubTab: 'lottery' })).toEqual({ kind: 'tab', to: 'indicators' });
-    expect(backNavStep({ activeTab: 'settings', taskSubTab: 'note', rewardSubTab: 'pending' })).toEqual({ kind: 'tab', to: 'indicators' });
+  it('抽卡大廳的檢視不是「抽卡」→ 回抽卡', () => {
+    expect(backNavStep(at({ activeTab: 'rewards', hallView: 'config' }))).toEqual({ kind: 'hallView', to: 'draw' });
   });
 
-  it('在「維度」→ 離開；別的大分頁記著的小分頁不管', () => {
-    expect(backNavStep({ activeTab: 'indicators', taskSubTab: 'calendar', rewardSubTab: 'config' })).toEqual({ kind: 'leave' });
+  it('規劃的小分頁不是計畫清單 → 回計畫清單（記著的檢視不管）', () => {
+    expect(backNavStep(at({ activeTab: 'tasks', taskSubTab: 'pomodoro', planView: 'calendar', hallView: 'history' }))).toEqual({ kind: 'taskSubTab', to: 'list' });
+  });
+
+  it('獎勵庫的小分頁不是抽卡大廳 → 回抽卡大廳（記著的檢視不管）', () => {
+    expect(backNavStep(at({ activeTab: 'rewards', rewardSubTab: 'pending', hallView: 'config', planView: 'history' }))).toEqual({ kind: 'rewardSubTab', to: 'lottery' });
+  });
+
+  it('小分頁和檢視已經是第一個 → 回「維度」', () => {
+    expect(backNavStep(at({ activeTab: 'tasks', rewardSubTab: 'pending', hallView: 'config' }))).toEqual({ kind: 'tab', to: 'indicators' });
+    expect(backNavStep(at({ activeTab: 'rewards', taskSubTab: 'note', planView: 'history' }))).toEqual({ kind: 'tab', to: 'indicators' });
+    expect(backNavStep(at({ activeTab: 'settings', taskSubTab: 'note', rewardSubTab: 'pending' }))).toEqual({ kind: 'tab', to: 'indicators' });
+  });
+
+  it('在「維度」→ 離開；別的大分頁記著的小分頁、檢視不管', () => {
+    expect(backNavStep(at({ taskSubTab: 'pomodoro', planView: 'calendar', rewardSubTab: 'pending', hallView: 'config' }))).toEqual({ kind: 'leave' });
   });
 });
 
@@ -234,14 +249,16 @@ describe('useBackHandler', () => {
 describe('useBackNavigation（App 的分頁退回）', () => {
   /** 和 App.tsx 一樣的寫法：用 backNavStep 算，換分頁 */
   const Tabs = ({ initial, onState }: {
-    initial: { activeTab: string; taskSubTab: string; rewardSubTab: string };
-    onState: (s: typeof initial) => void;
+    initial: BackNavState;
+    onState: (s: BackNavState) => void;
   }) => {
     const [s, setS] = useState(initial);
     onState(s);
     useBackNavigation(() => {
       const step = backNavStep(s);
-      if (step.kind === 'taskSubTab') setS({ ...s, taskSubTab: step.to });
+      if (step.kind === 'planView') setS({ ...s, planView: step.to });
+      else if (step.kind === 'hallView') setS({ ...s, hallView: step.to });
+      else if (step.kind === 'taskSubTab') setS({ ...s, taskSubTab: step.to });
       else if (step.kind === 'rewardSubTab') setS({ ...s, rewardSubTab: step.to });
       else if (step.kind === 'tab') setS({ ...s, activeTab: step.to });
       return step.kind !== 'leave';
@@ -250,10 +267,10 @@ describe('useBackNavigation（App 的分頁退回）', () => {
   };
 
   it('規劃／專注計時 → 計畫清單 → 維度 → 離開（每次都讀到最新的分頁）', () => {
-    let state = { activeTab: '', taskSubTab: '', rewardSubTab: '' };
-    mount(<Tabs initial={{ activeTab: 'tasks', taskSubTab: 'pomodoro', rewardSubTab: 'pending' }} onState={(s) => { state = s; }} />);
+    let state: BackNavState = { activeTab: '', taskSubTab: '', planView: '', rewardSubTab: '', hallView: '' };
+    mount(<Tabs initial={{ activeTab: 'tasks', taskSubTab: 'pomodoro', planView: 'list', rewardSubTab: 'pending', hallView: 'draw' }} onState={(s) => { state = s; }} />);
     expect(press()).toBe(true);
-    expect(state).toEqual({ activeTab: 'tasks', taskSubTab: 'list', rewardSubTab: 'pending' });
+    expect(state).toEqual({ activeTab: 'tasks', taskSubTab: 'list', planView: 'list', rewardSubTab: 'pending', hallView: 'draw' });
     expect(press()).toBe(true);
     expect(state.activeTab).toBe('indicators');
     expect(press()).toBe(false);
@@ -261,8 +278,8 @@ describe('useBackNavigation（App 的分頁退回）', () => {
   });
 
   it('獎勵庫／待領取 → 抽卡大廳 → 維度', () => {
-    let state = { activeTab: '', taskSubTab: '', rewardSubTab: '' };
-    mount(<Tabs initial={{ activeTab: 'rewards', taskSubTab: 'list', rewardSubTab: 'pending' }} onState={(s) => { state = s; }} />);
+    let state: BackNavState = { activeTab: '', taskSubTab: '', planView: '', rewardSubTab: '', hallView: '' };
+    mount(<Tabs initial={{ activeTab: 'rewards', taskSubTab: 'list', planView: 'list', rewardSubTab: 'pending', hallView: 'draw' }} onState={(s) => { state = s; }} />);
     press();
     expect(state.rewardSubTab).toBe('lottery');
     expect(state.activeTab).toBe('rewards');
@@ -270,14 +287,34 @@ describe('useBackNavigation（App 的分頁退回）', () => {
     expect(state.activeTab).toBe('indicators');
   });
 
+  it('規劃／專注計時 → 計畫清單的週曆 → 清單 → 維度（檢視記著，回到計畫清單時先停在週曆）', () => {
+    let state: BackNavState = { activeTab: '', taskSubTab: '', planView: '', rewardSubTab: '', hallView: '' };
+    mount(<Tabs initial={{ activeTab: 'tasks', taskSubTab: 'pomodoro', planView: 'calendar', rewardSubTab: 'lottery', hallView: 'draw' }} onState={(s) => { state = s; }} />);
+    press();
+    expect([state.taskSubTab, state.planView]).toEqual(['list', 'calendar']);
+    press();
+    expect([state.taskSubTab, state.planView]).toEqual(['list', 'list']);
+    press();
+    expect(state.activeTab).toBe('indicators');
+  });
+
+  it('獎勵庫／抽卡大廳的卡池設定 → 抽卡 → 維度', () => {
+    let state: BackNavState = { activeTab: '', taskSubTab: '', planView: '', rewardSubTab: '', hallView: '' };
+    mount(<Tabs initial={{ activeTab: 'rewards', taskSubTab: 'list', planView: 'list', rewardSubTab: 'lottery', hallView: 'config' }} onState={(s) => { state = s; }} />);
+    press();
+    expect([state.activeTab, state.hallView]).toEqual(['rewards', 'draw']);
+    press();
+    expect(state.activeTab).toBe('indicators');
+  });
+
   it('有視窗開著時先關視窗，分頁不動', () => {
-    let state = { activeTab: '', taskSubTab: '', rewardSubTab: '' };
+    let state: BackNavState = { activeTab: '', taskSubTab: '', planView: '', rewardSubTab: '', hallView: '' };
     const log: string[] = [];
     const Host = () => {
       const [open, setOpen] = useState(true);
       return (
         <>
-          <Tabs initial={{ activeTab: 'tasks', taskSubTab: 'note', rewardSubTab: 'lottery' }} onState={(s) => { state = s; }} />
+          <Tabs initial={{ activeTab: 'tasks', taskSubTab: 'note', planView: 'list', rewardSubTab: 'lottery', hallView: 'draw' }} onState={(s) => { state = s; }} />
           {open && <Overlay name="editor" log={log} onClosed={() => setOpen(false)} />}
         </>
       );
@@ -291,7 +328,7 @@ describe('useBackNavigation（App 的分頁退回）', () => {
   });
 
   it('App 拿掉後導覽也取消，返回鍵就直接離開', () => {
-    const root = mount(<Tabs initial={{ activeTab: 'settings', taskSubTab: 'list', rewardSubTab: 'lottery' }} onState={() => {}} />);
+    const root = mount(<Tabs initial={{ activeTab: 'settings', taskSubTab: 'list', planView: 'list', rewardSubTab: 'lottery', hallView: 'draw' }} onState={() => {}} />);
     act(() => root.unmount());
     roots = roots.filter((r) => r !== root);
     expect(backStack.handleBack()).toBe(false);

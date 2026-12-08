@@ -3,6 +3,7 @@ import { useAppData } from '../../contexts/useAppData.ts';
 import { getDateStr, getTodayStr, formatTaskTime } from '../../utils/index.ts';
 import { WEEK_DAYS } from '../../constants/index.tsx';
 import { getCalendarTasksForDay, isDoneOnDate } from '../../domain/calendar.ts';
+import type { IndicatorFilter } from '../../domain/calendar.ts';
 import { formatDisplayMonth } from '../../utils/displayFormat.ts';
 import type { Dispatch, SetStateAction } from 'react';
 import type { EditingTask } from '../../types/ui.ts';
@@ -12,9 +13,11 @@ interface CalendarViewProps {
   calendarDate: Date;
   setCalendarDate: Dispatch<SetStateAction<Date>>;
   setEditingTask: Dispatch<SetStateAction<EditingTask | null>>;
+  /** 計畫清單上方選的維度 */
+  filterIndicator: IndicatorFilter;
 }
 
-const CalendarView = ({ calendarDate, setCalendarDate, setEditingTask }: CalendarViewProps) => {
+const CalendarView = ({ calendarDate, setCalendarDate, setEditingTask, filterIndicator }: CalendarViewProps) => {
   const { data } = useAppData();
 
   const weekDays = Array.from({ length: 7 }, (_, i) => {
@@ -24,7 +27,7 @@ const CalendarView = ({ calendarDate, setCalendarDate, setEditingTask }: Calenda
   });
 
   // 各種時間欄位分別換成本地日期再比較（以前直接切 UTC 字串，台灣凌晨 0～8 點的事會跑到前一天）
-  const getTasksForDay = (day: Date) => getCalendarTasksForDay(data, getDateStr(day), day.getDay(), getTodayStr());
+  const getTasksForDay = (day: Date) => getCalendarTasksForDay(data, getDateStr(day), day.getDay(), getTodayStr(), undefined, filterIndicator);
 
   return (
     <div className="bg-white/40 backdrop-blur-xl rounded-3xl md:rounded-[48px] p-5 md:p-10 border border-white/60 shadow-xl animate-in slide-up">
@@ -34,8 +37,8 @@ const CalendarView = ({ calendarDate, setCalendarDate, setEditingTask }: Calenda
             <CalendarIcon className="w-6 h-6 md:w-7 md:h-7" />
           </div>
           <div>
-            <h2 className="text-2xl md:text-3xl font-black text-sky-900">週曆</h2>
-            <p className="text-[8px] md:text-[10px] font-black text-sky-600 uppercase tracking-widest">{formatDisplayMonth(calendarDate)}</p>
+            {/* 「週曆」已經寫在上面的檢視切換，這裡只寫月份 */}
+            <h2 className="text-2xl md:text-3xl font-black text-sky-900">{formatDisplayMonth(calendarDate)}</h2>
           </div>
         </div>
         <div className="flex items-center gap-2 p-1 md:p-1.5 bg-white/50 rounded-xl md:rounded-2xl border border-white">

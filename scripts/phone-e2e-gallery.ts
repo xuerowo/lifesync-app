@@ -6,7 +6,7 @@
 // - 手機加圖片：adb push 到 /data/local/tmp，再用 run-as 複製進 App 的 cache/e2e/，最後用除錯掛鉤的 importFromCache 加進圖庫
 //   （和「從相簿加入圖片」同一套規則）；G1 另外用 uiautomator 真的點一次系統的相片挑選器
 // - 電腦加圖片：沙盒畫面的 window.electronAPI.scanFolder／syncImages（和「從資料夾加入圖片」同一條路），再像畫面一樣加一個圖庫卡池
-// - 顯示：真的打開「獎勵庫 → 卡池設定」、展開卡池，看每一格是圖片（naturalWidth > 0）還是提示文字
+// - 顯示：真的打開「獎勵庫 → 抽卡大廳 → 卡池設定」、展開卡池，看每一格是圖片（naturalWidth > 0）還是提示文字
 // - 完整備份：電腦的存檔／開檔對話框照沙盒 zip-dialog\next-dialog.json 回答（electron/sandboxZipDialogs.ts，只有沙盒測試設定才有）；
 //   手機的系統檔案挑選器（建立文件、開啟文件）用 uiautomator 點
 // - 舊版沙盒 B（沒有 --new-sync）：做舊雲端圖庫（根目錄 /gallery/）和以前的資料夾備份
@@ -281,7 +281,7 @@ interface Tile {
   text?: string;
 }
 
-/** 打開「獎勵庫 → 卡池設定」，展開名稱是 poolName 的圖庫卡池，回傳每一格（順序和 content 一樣） */
+/** 打開「獎勵庫 → 抽卡大廳 → 卡池設定」（上次停在待領取、成就區時要先回抽卡大廳），展開名稱是 poolName 的圖庫卡池，回傳每一格（順序和 content 一樣） */
 const POOL_TILES_JS = `async (poolName) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const findLabel = () => [...document.querySelectorAll('p')].find((p) => p.textContent.trim() === poolName);
@@ -289,6 +289,8 @@ const POOL_TILES_JS = `async (poolName) => {
     const nav = document.querySelectorAll('nav button');
     if (nav[2]) nav[2].click();
     await wait(500);
+    const hall = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '抽卡大廳'); if (hall) hall.click();
+    await wait(300);
     const cfg = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '卡池設定');
     if (cfg) cfg.click();
     await wait(600);
@@ -773,6 +775,7 @@ export const galleryScenarios: Record<GalleryScenarioId, ScenarioFn> = {
     const openPicker = () => ctx.phone.eval<string>(`(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       document.querySelectorAll('nav button')[2].click(); await wait(500);
+      const hall = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '抽卡大廳'); if (hall) hall.click(); await wait(300);
       const cfg = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '卡池設定'); if (cfg) cfg.click(); await wait(600);
       const input = document.querySelector('input[aria-label="卡池名稱"]');
       if (!input) return 'no input';

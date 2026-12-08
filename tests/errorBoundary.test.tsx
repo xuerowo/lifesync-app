@@ -73,7 +73,7 @@ describe('ErrorBoundary', () => {
     const removed: string[] = [];
     forgetSavedTabs({ removeItem: (key: string) => { removed.push(key); } });
     expect(removed).toEqual([...SAVED_TAB_KEYS]);
-    expect(removed).toEqual(['activeTab', 'taskSubTab', 'rewardSubTab']);
+    expect(removed).toEqual(['activeTab', 'taskSubTab', 'planView', 'rewardSubTab', 'hallView']);
   });
 
   it('localStorage 不能用時也不會丟錯', () => {

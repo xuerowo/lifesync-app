@@ -8,13 +8,15 @@ import type { RewardHistoryRecord } from '../../types/data.ts';
 import type { RewardStage, RewardToShow } from '../../types/ui.ts';
 
 interface LotteryDrawProps {
+  /** 切到抽卡大廳的「卡池設定」（卡池空了的提醒裡的按鈕） */
+  onOpenPoolConfig: () => void;
   /** 開啟抽卡結果畫面 */
   setRewardToShow: (reward: RewardToShow) => void;
   setRewardStage: (stage: RewardStage) => void;
 }
 
 /** 抽卡大廳的「抽卡」：持有抽卡券、單抽、十連抽 */
-const LotteryDraw = ({ setRewardToShow, setRewardStage }: LotteryDrawProps) => {
+const LotteryDraw = ({ onOpenPoolConfig, setRewardToShow, setRewardStage }: LotteryDrawProps) => {
   const { data, updateData, consumeLotteryTickets, newSync } = useAppData();
   // 新同步打開（沙盒限定）時券可能是負數（兩台同時用了券等）：顯示「欠 N 張」，不顯示可以改的數字。平常是 null
   const owedTickets = newSync ? owedTicketsText(data.lotteryTickets) : null;
@@ -108,9 +110,10 @@ const LotteryDraw = ({ setRewardToShow, setRewardStage }: LotteryDrawProps) => {
               // 卡池空了才提醒：抽中空的稀有度時會改給別的稀有度（見 src/domain/lottery.ts 的 emptyPoolFallbacks），平常什麼都不顯示
               if (!hasAnyUsablePrize(data.lotteryPrizes)) {
                 return (
-                  <p className="mt-4 px-4 py-2 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs md:text-sm font-bold text-amber-700">
-                    卡池裡還沒有可以抽的獎品，請先到「卡池設定」新增獎品。
-                  </p>
+                  <div className="mt-4 px-4 py-3 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs md:text-sm font-bold text-amber-700 flex flex-col items-center gap-2">
+                    <p>卡池裡還沒有可以抽的獎品，請先到「卡池設定」新增獎品。</p>
+                    <button type="button" onClick={onOpenPoolConfig} className="px-4 py-2 max-md:min-h-[44px] rounded-xl bg-amber-400 hover:bg-amber-500 text-white font-black transition-colors shadow-sm">打開卡池設定</button>
+                  </div>
                 );
               }
               const empties = emptyPoolFallbacks(data.lotteryPrizes, data.lotteryProbability);

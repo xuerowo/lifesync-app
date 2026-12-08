@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getCalendarRange, getCalendarTasksForDay, isDoneOnDate, isInRange } from '../src/domain/calendar.ts';
+import { getCalendarRange, getCalendarTasksForDay, isDoneOnDate, isInRange, matchesIndicator } from '../src/domain/calendar.ts';
 import type { LifeSyncData, MajorTask, SubTask, TaskHistoryRecord } from '../src/types/data.ts';
 
 // 下面的 `as SubTask`、`as MajorTask`：日曆只看日期和時間欄位，測試資料省略了用不到的 id、indicatorId
@@ -96,6 +96,34 @@ describe('getCalendarTasksForDay', () => {
     // 2026-03-03 是星期二：凌晨完成的一次性任務不會跑到這天
     expect(getCalendarTasksForDay(data, '2026-03-03', 2, TODAY, UTC_PLUS_8).map(t => t.id))
       .toEqual(['daily']);
+  });
+
+  it('依維度篩選：看任務自己的維度，任務沒記維度（舊資料）就看計畫的', () => {
+    const filtered: Partial<LifeSyncData> = {
+      majorTasks: [{ ...major, indicatorId: 'health' }],
+      archivedTasks: [],
+      subTasks: [
+        { id: 'own-growth', majorTaskId: 'm', indicatorId: 'growth', type: 'daily', startTime: '08:00' },
+        { id: 'from-plan', majorTaskId: 'm', type: 'daily', startTime: '09:00' },
+      ],
+      archivedSubTasks: [],
+    };
+    const ids = (filter: Parameters<typeof matchesIndicator>[1]) =>
+      getCalendarTasksForDay(filtered, '2026-03-04', 3, TODAY, UTC_PLUS_8, filter).map(t => t.id);
+    expect(ids('all')).toEqual(['own-growth', 'from-plan']);
+    expect(ids('growth')).toEqual(['own-growth']);
+    expect(ids('health')).toEqual(['from-plan']);
+    expect(ids('happiness')).toEqual([]);
+  });
+});
+
+describe('matchesIndicator', () => {
+  it('「全部」什麼都留；選了維度只留那個維度，沒有維度的只在「全部」出現', () => {
+    expect(matchesIndicator('growth', 'all')).toBe(true);
+    expect(matchesIndicator(undefined, 'all')).toBe(true);
+    expect(matchesIndicator('growth', 'growth')).toBe(true);
+    expect(matchesIndicator('health', 'growth')).toBe(false);
+    expect(matchesIndicator(undefined, 'growth')).toBe(false);
   });
 });
 

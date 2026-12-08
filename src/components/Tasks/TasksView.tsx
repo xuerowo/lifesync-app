@@ -19,6 +19,8 @@ import {
 } from '../../domain/confirmations.ts';
 import { applySortOrders, reorderSortOrders, sortBySortOrder } from '../../shared/taskOrder.ts';
 import { canStopTask, completionRewardTickets, isScheduledWeekday, isStoppedTask } from '../../domain/tasks.ts';
+import { matchesIndicator } from '../../domain/calendar.ts';
+import type { IndicatorFilter } from '../../domain/calendar.ts';
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from 'react';
 import type {
   Active, Announcements, DragEndEvent, DraggableAttributes, Over, ScreenReaderInstructions, UniqueIdentifier
@@ -53,6 +55,8 @@ interface TasksViewProps {
   setIsPriorityManagerOpen: Dispatch<SetStateAction<boolean>>;
   /** 勾選完成任務時呼叫（App 會順便發券）；沒傳時只更新資料 */
   onCompleteSubTask?: (id: string) => void;
+  /** 計畫清單上方選的維度（篩選列在 PlansPage，清單、週曆、任務歷史共用） */
+  filterIndicator: IndicatorFilter;
 }
 
 // 可以拖曳換位置的一格。拖曳只從「把手」開始（handleProps 給把手按鈕），點卡片其他地方照常操作。
@@ -163,14 +167,13 @@ function useSortSensors() {
   );
 }
 
-const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask }: TasksViewProps) => {
+const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask, filterIndicator }: TasksViewProps) => {
   const {
     data, updateData, activePriorityTasks, toggleMajorTask, restoreMajorTask,
     completeSubTaskData, revertTaskCompletion, deleteMajorTask, deleteSubTask, stopSubTask, restoreStoppedSubTask,
     syncClampOptions
   } = useAppData();
   const [expandedArchived, setExpandedArchived] = useState<Record<string, boolean>>({});
-  const [filterIndicator, setFilterIndicator] = useState<IndicatorId | 'all'>('all');
   // 手指點按時，哪個任務的「⋯」工具列是打開的（同時只開一個）
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const closeActions = useCallback(() => setOpenActionsId(null), []);
@@ -292,14 +295,12 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
   // 使用者自己排的順序（見 shared/taskOrder.ts）
   const sensors = useSortSensors();
   const visiblePlans = sortBySortOrder(data.majorTasks)
-    .filter(t => filterIndicator === 'all' || t.indicatorId === filterIndicator);
+    .filter(t => matchesIndicator(t.indicatorId, filterIndicator));
   const visiblePlanIds = visiblePlans.map(t => t.id);
   const planA11y = dragAccessibility(id => data.majorTasks.find(t => t.id === id)?.title);
   const taskA11y = dragAccessibility(id => data.subTasks.find(t => t.id === id)?.title);
   // 現在能做的第一優先任務在哪個計畫：計畫不再自動排到最前面，改用醒目的框和標籤標出來
   const topPriorityPlanId = activePriorityTasks[0]?.majorTaskId;
-
-  const filterIds: (IndicatorId | 'all')[] = ['all', ...INDICATORS.map(i => i.id)];
 
   // 拖曳不算「操作某個計畫」：清掉待捲動的目標，免得拖完畫面突然捲走
   const handlePlanDragEnd = ({ active, over }: DragEndEvent) => {
@@ -331,29 +332,6 @@ const TasksView = ({ setEditingTask, setIsPriorityManagerOpen, onCompleteSubTask
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 md:gap-3 w-full md:w-auto">
-          <div className="flex p-1 bg-white/40 backdrop-blur-md rounded-2xl border border-white/60 shadow-sm relative overflow-x-auto no-scrollbar">
-            {filterIds.map(id => {
-              // id 來自 INDICATORS 本身，一定找得到
-              const name = id === 'all' ? '全部' : INDICATORS.find(i => i.id === id)!.name;
-              const isActive = filterIndicator === id;
-              return (
-                <button
-                  key={id}
-                  onClick={() => setFilterIndicator(id)}
-                  className={`relative max-md:flex-1 px-3 md:px-4 py-2 md:py-1.5 rounded-xl text-[13px] md:text-[10px] font-black transition-colors duration-300 z-10 whitespace-nowrap ${isActive ? 'text-white' : 'text-sky-600 hover:text-sky-700'}`}
-                >
-                  <span className="relative z-10">{name}</span>
-                  {isActive && (
-                    <motion.div
-                      layoutId="taskFilterHighlight"
-                      className="absolute inset-0 bg-sky-500 rounded-xl shadow-md"
-                      transition={{ type: "spring", stiffness: 500, damping: 35 }}
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
           <div className="flex gap-2.5 md:gap-3">
             <button onClick={addPlan} className="flex-1 sm:flex-none px-4 py-2.5 md:py-2 bg-sky-500 hover:bg-sky-600 text-white rounded-2xl font-black text-[13px] md:text-xs flex items-center justify-center gap-2 transition-colors shadow-sm">
                 <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" /> 新增計畫

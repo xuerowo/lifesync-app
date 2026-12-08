@@ -9,7 +9,15 @@ import {
   localDateFromLocalDateTime,
   localDateFromUtcIso,
 } from './dates.ts';
-import type { LifeSyncData, MajorTask, SubTask, ArchivedSubTask, TaskHistoryRecord } from '../types/data.ts';
+import type { IndicatorId, LifeSyncData, MajorTask, SubTask, ArchivedSubTask, TaskHistoryRecord } from '../types/data.ts';
+
+/** 計畫清單上方的維度篩選（清單、週曆、任務歷史共用）：'all' 是全部 */
+export type IndicatorFilter = IndicatorId | 'all';
+
+/** 符不符合維度篩選；沒有維度的（很舊的資料、補登沒選的）只在「全部」出現 */
+export function matchesIndicator(indicatorId: IndicatorId | undefined, filter: IndicatorFilter): boolean {
+  return filter === 'all' || indicatorId === filter;
+}
 
 /** 日曆上的日期範圍（本地日期 YYYY-MM-DD）；null 的一邊不設限 */
 export interface CalendarRange {
@@ -68,6 +76,7 @@ export function isInRange(dateStr: string, range: CalendarRange | null | undefin
 /**
  * 某一天（dateStr，星期 weekday：0 = 星期日）日曆上要顯示的任務，依開始時間排序。
  * data 需要 majorTasks、archivedTasks、subTasks、archivedSubTasks。
+ * indicator：只留這個維度的任務（任務沒有記維度的舊資料看它的計畫）。
  */
 export function getCalendarTasksForDay(
   data: Partial<Pick<LifeSyncData, 'majorTasks' | 'archivedTasks' | 'subTasks' | 'archivedSubTasks'>>,
@@ -75,6 +84,7 @@ export function getCalendarTasksForDay(
   weekday: number,
   todayStr: string,
   offsetMinutes?: number,
+  indicator: IndicatorFilter = 'all',
 ): (SubTask | ArchivedSubTask)[] {
   const allMajorTasks: MajorTask[] = [...(data.majorTasks || []), ...(data.archivedTasks || [])];
   const allSubTasks: (SubTask | ArchivedSubTask)[] = [...(data.subTasks || []), ...(data.archivedSubTasks || [])];
@@ -84,6 +94,7 @@ export function getCalendarTasksForDay(
       if (task.type === 'infinite') return false;
       const major = allMajorTasks.find(m => m.id === task.majorTaskId);
       if (!major) return false;
+      if (!matchesIndicator(task.indicatorId ?? major.indicatorId, indicator)) return false;
       if (!isInRange(dateStr, getCalendarRange(task, major, todayStr, offsetMinutes))) return false;
       if (task.type === 'weekly') return Array.isArray(task.days) && task.days.includes(weekday);
       return true;

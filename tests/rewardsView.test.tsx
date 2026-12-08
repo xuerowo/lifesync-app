@@ -1,5 +1,5 @@
 // 獎勵庫（src/components/Rewards/RewardsView.tsx）手機版第 5 階段 WP10：
-// - 電腦版畫面不變：卡池設定、展開的卡池圖片、抽卡紀錄的 HTML 和加手機區塊之前一模一樣（快照是改之前產生的）
+// - 電腦版畫面：卡池設定、展開的卡池圖片、抽卡紀錄的 HTML 用快照鎖住（改畫面時要看過快照的差異再更新）
 // - 手機（Android App）才有「從相簿加入圖片」，沒有「從資料夾加入圖片」；瀏覽器模式（開發用）照舊是資料夾
 // - 從相簿加圖片 → 一個圖庫卡池；摘要；卡池名稱不准斜線
 // - 展開的卡池預覽不再有「下載這個卡池」按鈕：缺的圖自動下載（不分 Wi-Fi 或行動數據）
@@ -21,6 +21,7 @@ import { AppDataContext } from '../src/contexts/useAppData.ts';
 import type { AppDataContextValue, DataUpdater } from '../src/contexts/useAppData.ts';
 import { createDefaultData } from '../src/shared/defaultData.ts';
 import type { LifeSyncData } from '../src/types/data.ts';
+import type { HallView } from '../src/platform/backStack.ts';
 import { click, findElement, fire, installFakeDomGlobals, mountFake, toHtml } from './fakeDom.ts';
 import type { FakeElement, Mounted } from './fakeDom.ts';
 
@@ -54,9 +55,12 @@ function contextValue(data: LifeSyncData, extra: Partial<AppDataContextValue> = 
   } as unknown as AppDataContextValue;
 }
 
-const viewProps = (rewardSubTab: string) => ({
-  rewardSubTab,
+// 卡池設定、抽卡紀錄是「抽卡大廳」裡的檢視
+const viewProps = (hallView: HallView, setHallView: (view: HallView) => void = () => {}) => ({
+  rewardSubTab: 'lottery',
   setRewardSubTab: () => {},
+  hallView,
+  setHallView,
   setEditingHistory: () => {},
   setRewardToShow: () => {},
   setRewardStage: () => {},
@@ -66,14 +70,14 @@ const viewProps = (rewardSubTab: string) => ({
   setBlurImages: () => {},
 });
 
-const renderTab = (tab: string, data: LifeSyncData = sampleData()) =>
+const renderTab = (tab: HallView, data: LifeSyncData = sampleData()) =>
   renderToStaticMarkup(
     <AppDataContext.Provider value={contextValue(data)}>
       <RewardsView {...viewProps(tab)} />
     </AppDataContext.Provider>,
   );
 
-const mountTab = (tab: string, data: LifeSyncData = sampleData()) =>
+const mountTab = (tab: HallView, data: LifeSyncData = sampleData()) =>
   mountFake(
     <AppDataContext.Provider value={contextValue(data)}>
       <RewardsView {...viewProps(tab)} />
@@ -205,6 +209,24 @@ describe('手機的獎勵庫', () => {
     expect(grid).not.toBeNull();
     expect(grid.textContent).not.toContain('下載這個卡池');
     expect(countOf(toHtml(grid), 'aspect-square')).toBe(2);
+    mounted.unmount();
+  });
+
+  it('抽卡大廳上方的切換：預設在「抽卡」；卡池空了時「打開卡池設定」切到卡池設定', () => {
+    const empty = createDefaultData();
+    const views: HallView[] = [];
+    const mounted = mountFake(
+      <AppDataContext.Provider value={contextValue(empty)}>
+        <RewardsView {...viewProps('draw', (v) => { views.push(v); })} />
+      </AppDataContext.Provider>,
+    );
+    const selected = findElement(mounted.container, (el) => el.attributes.get('role') === 'tab' && el.attributes.get('aria-selected') === 'true');
+    expect(selected?.textContent).toBe('抽卡');
+    expect(mounted.html()).toContain('卡池裡還沒有可以抽的獎品');
+    click(byText(mounted.container, 'button', '打開卡池設定')!);
+    expect(views).toEqual(['config']);
+    click(byText(mounted.container, 'button', '抽卡紀錄')!);
+    expect(views).toEqual(['config', 'history']);
     mounted.unmount();
   });
 

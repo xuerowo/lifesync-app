@@ -10,7 +10,12 @@ import { usePomodoroAutoAdvance } from './hooks/usePomodoroAutoAdvance.ts';
 import { usePomodoroNativeAlarm } from './hooks/usePomodoroNativeAlarm.ts';
 import { detectPlatform } from './platform/detect.ts';
 import { useBackHandler, useBackNavigation } from './hooks/useBackHandler.ts';
-import { DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB, backNavStep } from './platform/backStack.ts';
+import {
+  DEFAULT_HALL_VIEW, DEFAULT_PLAN_VIEW, DEFAULT_REWARD_SUB_TAB, DEFAULT_TAB, DEFAULT_TASK_SUB_TAB,
+  HALL_VIEWS, PLAN_VIEWS, REWARD_SUB_TABS, TABS, TASK_SUB_TABS, backNavStep
+} from './platform/backStack.ts';
+import type { HallView, PlanView } from './platform/backStack.ts';
+import { readSavedTab } from './utils/savedTabs.ts';
 import ErrorBoundary from './components/Shared/ErrorBoundary.tsx';
 import { useSystemBarStyle } from './platform/systemBars.ts';
 import { useIsPhoneLayout } from './hooks/useMediaQuery.ts';
@@ -22,16 +27,14 @@ import { generateTeethPath } from './utils/index.ts';
 // Components
 import IpcImage from './components/Shared/IpcImage.tsx';
 import IndicatorsView from './components/Indicators/IndicatorsView.tsx';
-import TasksView from './components/Tasks/TasksView.tsx';
+import PlansPage from './components/Tasks/PlansPage.tsx';
 import RewardsView from './components/Rewards/RewardsView.tsx';
 import MultiRewardReveal from './components/Rewards/MultiRewardReveal.tsx';
 import SettingsView from './components/Settings/SettingsView.tsx';
 import Pomodoro from './components/Pomodoro/Pomodoro.tsx';
 import RarityBadge from './components/Shared/RarityBadge.tsx';
-import CalendarView from './components/Calendar/CalendarView.tsx';
 import NoteView from './components/Note/NoteView.tsx';
 import RulesView from './components/Rules/RulesView.tsx';
-import TasksHistory from './components/Tasks/TasksHistory.tsx';
 
 import TaskEditor from './components/Tasks/TaskEditor.tsx';
 import HistoryEditor from './components/Rewards/HistoryEditor.tsx';
@@ -71,9 +74,12 @@ const App = () => {
   const secretsNoticeText = describeSecretsUnavailable(secretsUnavailable);
 
   // --- UI State ---
-  const [activeTab, setActiveTab] = useState(() => localStorage.getItem('activeTab') || DEFAULT_TAB);
-  const [rewardSubTab, setRewardSubTab] = useState(() => localStorage.getItem('rewardSubTab') || DEFAULT_REWARD_SUB_TAB);
-  const [taskSubTab, setTaskSubTab] = useState(() => localStorage.getItem('taskSubTab') || DEFAULT_TASK_SUB_TAB);
+  // 記住的分頁不認得（例如改版拿掉的「任務歷史」「卡池設定」小分頁）時從第一個開始，見 readSavedTab
+  const [activeTab, setActiveTab] = useState<string>(() => readSavedTab('activeTab', TABS));
+  const [rewardSubTab, setRewardSubTab] = useState<string>(() => readSavedTab('rewardSubTab', REWARD_SUB_TABS));
+  const [hallView, setHallView] = useState<HallView>(() => readSavedTab('hallView', HALL_VIEWS));
+  const [taskSubTab, setTaskSubTab] = useState<string>(() => readSavedTab('taskSubTab', TASK_SUB_TABS));
+  const [planView, setPlanView] = useState<PlanView>(() => readSavedTab('planView', PLAN_VIEWS));
   const [calendarDate, setCalendarDate] = useState(new Date());
   
   const [rewardToShow, setRewardToShow] = useState<RewardToShow | null>(null);
@@ -139,15 +145,25 @@ const App = () => {
   }, [rewardSubTab]);
 
   useEffect(() => {
+    localStorage.setItem('hallView', hallView);
+  }, [hallView]);
+
+  useEffect(() => {
+    localStorage.setItem('planView', planView);
+  }, [planView]);
+
+  useEffect(() => {
     localStorage.setItem('taskSubTab', taskSubTab);
   }, [taskSubTab]);
 
-  // Android 返回鍵（規則見 platform/backStack.ts）。沒有開著的視窗時：先回第一個小分頁，再回「維度」，最後離開
+  // Android 返回鍵（規則見 platform/backStack.ts）。沒有開著的視窗時：先回第一個檢視、第一個小分頁，再回「維度」，最後離開
   useBackNavigation(() => {
     // 載入中、讀檔失敗的畫面沒有分頁可退，直接離開
     if (isLoading) return false;
-    const step = backNavStep({ activeTab, taskSubTab, rewardSubTab });
-    if (step.kind === 'taskSubTab') setTaskSubTab(step.to);
+    const step = backNavStep({ activeTab, taskSubTab, planView, rewardSubTab, hallView });
+    if (step.kind === 'planView') setPlanView(DEFAULT_PLAN_VIEW);
+    else if (step.kind === 'hallView') setHallView(DEFAULT_HALL_VIEW);
+    else if (step.kind === 'taskSubTab') setTaskSubTab(step.to);
     else if (step.kind === 'rewardSubTab') setRewardSubTab(step.to);
     else if (step.kind === 'tab') setActiveTab(step.to);
     return step.kind !== 'leave';
@@ -496,8 +512,11 @@ const App = () => {
         <main className="animate-in fade-in duration-700 pb-20 max-md:pb-[calc(60px+1.5rem)]">
           {/* 分頁內容出錯時只換掉這一塊，分頁列照常能用（可以去「設定」還原備份）；出錯後換了分頁就重新試一次 */}
           <ErrorBoundary
-            resetKey={`${activeTab}/${taskSubTab}/${rewardSubTab}`}
-            onLeave={() => { setActiveTab(DEFAULT_TAB); setTaskSubTab(DEFAULT_TASK_SUB_TAB); setRewardSubTab(DEFAULT_REWARD_SUB_TAB); }}
+            resetKey={`${activeTab}/${taskSubTab}/${planView}/${rewardSubTab}/${hallView}`}
+            onLeave={() => {
+              setActiveTab(DEFAULT_TAB); setTaskSubTab(DEFAULT_TASK_SUB_TAB); setPlanView(DEFAULT_PLAN_VIEW);
+              setRewardSubTab(DEFAULT_REWARD_SUB_TAB); setHallView(DEFAULT_HALL_VIEW);
+            }}
             hideLeave={activeTab === DEFAULT_TAB}
           >
           {activeTab === 'indicators' && <IndicatorsView />}
@@ -511,12 +530,10 @@ const App = () => {
                   </div>
                   <div className="min-w-0 flex-1 max-md:contents">
                     <h2 className="text-xl md:text-4xl font-black text-sky-900 tracking-tight">規劃</h2>
-                    <nav className="relative flex gap-1.5 md:gap-6 mt-2 px-1 overflow-x-auto no-scrollbar pb-1 max-md:grid max-md:grid-cols-3 max-md:basis-full max-md:mt-0 max-md:px-0 max-md:pb-0 max-md:overflow-visible">
+                    <nav className="relative flex gap-1.5 md:gap-6 mt-2 px-1 overflow-x-auto no-scrollbar pb-1 max-md:grid max-md:grid-cols-4 max-md:basis-full max-md:mt-0 max-md:px-0 max-md:pb-0 max-md:overflow-visible">
                       {[
                         { id: 'list', name: '計畫清單' },
                         { id: 'pomodoro', name: '專注計時' },
-                        { id: 'history', name: '任務歷史' },
-                        { id: 'calendar', name: '週曆' },
                         { id: 'note', name: '生活筆記' },
                         { id: 'rules', name: '行動準則' }
                       ].map(tab => (
@@ -537,8 +554,13 @@ const App = () => {
               </div>
 
               {taskSubTab === 'list' && (
-                <TasksView
+                <PlansPage
+                  planView={planView}
+                  setPlanView={setPlanView}
+                  calendarDate={calendarDate}
+                  setCalendarDate={setCalendarDate}
                   setEditingTask={setEditingTask}
+                  setEditingTaskHistory={setEditingTaskHistory}
                   setIsPriorityManagerOpen={setIsPriorityManagerOpen}
                   onCompleteSubTask={handleCompleteSubTask}
                 />
@@ -574,8 +596,6 @@ const App = () => {
                   setAlarmMuted={setPomodoroAlarmMuted}
                 />
               )}
-              {taskSubTab === 'history' && <TasksHistory setEditingTaskHistory={setEditingTaskHistory} />}
-              {taskSubTab === 'calendar' && <CalendarView calendarDate={calendarDate} setCalendarDate={setCalendarDate} setEditingTask={setEditingTask} />}
               {taskSubTab === 'note' && <NoteView setEditingNote={setEditingNote} />}
               {taskSubTab === 'rules' && <RulesView />}
             </div>
@@ -584,6 +604,8 @@ const App = () => {
             <RewardsView
               rewardSubTab={rewardSubTab}
               setRewardSubTab={setRewardSubTab}
+              hallView={hallView}
+              setHallView={setHallView}
               setEditingHistory={setEditingHistory}
               setRewardToShow={setRewardToShow}
               setRewardStage={setRewardStage}

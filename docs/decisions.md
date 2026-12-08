@@ -125,7 +125,9 @@
 - **捲軸樣式用 `scrollbar-width`、`scrollbar-color`**：`src/index.css` 對所有元素設了 `scrollbar-width: thin`，Chromium 121 起 `::-webkit-scrollbar` 系列整個不生效。`.no-scrollbar` 用 `scrollbar-width: none`。
 - **會捲動的容器裡放有陰影的東西，要用內距留空間、負外距抵銷**（例如獎勵庫分頁列 `-mx-4 px-4 -mt-2 pt-3 -mb-4 pb-5`），否則陰影被切掉。
 - **「排序依據」的欄位離開或按 Enter 才存**（Esc 放棄），例如成就的條件次數（`AchievementConditionInput.tsx`）：邊打邊存會讓卡片打字途中跳位、失去游標。清空或打 0 時退回原值。數字欄位保留 `type="number"`（注音輸入法開著時文字欄位會變注音），另外把滾輪改成捲動頁面、擋掉 e、-、小數點，並在 `validity.badInput` 時不更新草稿。卡片用 framer-motion `layout="position"` 滑到新位置，CSS 過渡只留顏色、透明度和陰影。
-- **某個分頁出錯不會困住人**：分頁內容有自己的錯誤保護（`App.tsx`，用 `resetKey` 重設，不用 `key` 以免每次換小分頁都重建），分頁列照常能用；最外層錯誤頁按「重新載入」前會忘掉記住的分頁（`src/utils/savedTabs.ts`）。已知：「規劃」的小分頁出錯時小分頁列也一起被換掉。
+- **看同一批東西的不同畫面，收在小分頁裡用上方的切換列換**（`src/components/Shared/ViewSwitch.tsx`）：計畫清單的「清單／週曆／任務歷史」、抽卡大廳的「抽卡／卡池設定／抽卡紀錄」。不疊在同一頁往下捲（太長）、不做成入口按鈕加「返回」（看不出在哪一層，返回又多一條路）。維度篩選放在切換列旁邊，三種畫面共用；任務歷史換篩選時頁碼和勾選一起清掉，免得刪到看不到的紀錄。
+- **記住的分頁、檢視**（`activeTab`、`taskSubTab`、`planView`、`rewardSubTab`、`hallView`）讀的時候檢查是不是現在有的值，不是就從第一個開始（`src/utils/savedTabs.ts` 的 `readSavedTab`，合法值在 `src/platform/backStack.ts`）；改版拿掉的舊小分頁不另外轉換。返回鍵先退回第一個檢視，再退回第一個小分頁。
+- **某個分頁出錯不會困住人**：分頁內容有自己的錯誤保護（`App.tsx`，用 `resetKey` 重設，不用 `key` 以免每次換小分頁都重建），分頁列照常能用，「回到第一個分頁」連檢視也回到第一個；最外層錯誤頁按「重新載入」前會忘掉記住的分頁和檢視（`src/utils/savedTabs.ts`）。已知：「規劃」的小分頁出錯時小分頁列也一起被換掉。
 - 日期、時間一律經 `src/utils/displayFormat.ts`（格式見[用詞規範](wording.md)），只有日期或沒有時區的字串在 `src/utils/index.ts` 直接拆字串，不經過 `Date`，避免差一天或差 8 小時。
 
 ## 錯誤訊息

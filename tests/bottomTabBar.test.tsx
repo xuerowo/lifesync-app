@@ -45,14 +45,14 @@ describe('BottomTabBar', () => {
 });
 
 describe('App.tsx 手機版的 class 產生得出 CSS', () => {
-  it('卡包在矮螢幕縮小、計時膠囊在分頁列上方、規劃小分頁三欄', async () => {
+  it('卡包在矮螢幕縮小、計時膠囊在分頁列上方、規劃小分頁四欄一排', async () => {
     const root = path.resolve(import.meta.dirname, '..');
     const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
     const wanted = [
       'max-md:[@media(min-height:580px)_and_(max-height:719px)]:[scale:0.85]',
       'max-md:[@media(max-height:579px)]:[scale:0.72]',
       'bottom-[calc(60px+0.75rem+var(--app-safe-bottom))]',
-      'max-md:grid-cols-3',
+      'max-md:grid-cols-4',
       'max-md:contents',
       'max-md:to-sky-50',
     ];
@@ -67,7 +67,7 @@ describe('App.tsx 手機版的 class 產生得出 CSS', () => {
     expect(phoneBlock).toMatch(/@media\s*\(min-height:580px\) and \(max-height:719px\) \{ [^}]*\{ scale: 0\.85/);
     expect(phoneBlock).toMatch(/@media\s*\(max-height:579px\) \{ [^}]*\{ scale: 0\.72/);
     expect(flat).toContain('bottom: calc(60px + 0.75rem + var(--app-safe-bottom))');
-    expect(flat).toMatch(/grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+    expect(flat).toMatch(/grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
     expect(flat).toContain('display: contents');
   });
 });

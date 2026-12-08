@@ -6,6 +6,8 @@ import { ITEMS_PER_PAGE, INDICATORS } from '../../constants/index.tsx';
 import { clampPage, formatPageRange, getTotalPages } from '../../domain/pagination.ts';
 import { deleteHistoryRecords } from '../../domain/taskHistory.ts';
 import { deleteHistoryRecordsMessage } from '../../domain/confirmations.ts';
+import { matchesIndicator } from '../../domain/calendar.ts';
+import type { IndicatorFilter } from '../../domain/calendar.ts';
 import { formatDisplayDate, formatDisplayTime } from '../../utils/displayFormat.ts';
 import type { Dispatch, SetStateAction } from 'react';
 import type { TaskType } from '../../types/data.ts';
@@ -13,6 +15,11 @@ import type { EditingTaskHistory } from '../../types/ui.ts';
 
 interface TasksHistoryProps {
   setEditingTaskHistory: Dispatch<SetStateAction<EditingTaskHistory | null>>;
+  /**
+   * 計畫清單上方選的維度。換維度時由 PlansPage 換 key 重新建立這個元件，
+   * 頁碼和勾選一起清掉（否則「刪除選取的紀錄」會刪到看不到的那幾筆）
+   */
+  filterIndicator: IndicatorFilter;
 }
 
 /** 紀錄的任務類型（電腦版表格和手機卡片共用；沒有類型的舊紀錄當作一次性任務） */
@@ -26,14 +33,14 @@ const CardCheckbox = ({ checked }: { checked: boolean }) => (
   </div>
 );
 
-const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
+const TasksHistory = ({ setEditingTaskHistory, filterIndicator }: TasksHistoryProps) => {
   // syncClampOptions：新同步啟用時完成次數照實減（可以變成負數，畫面上顯示 0）；平常是 undefined
   const { data, updateData, syncClampOptions } = useAppData();
   const [currentPageState, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // 取得所有任務完成紀錄並按時間排序
-  const historyTasks = [...data.taskHistory].sort((a, b) =>
+  const historyTasks = data.taskHistory.filter(h => matchesIndicator(h.indicatorId, filterIndicator)).sort((a, b) =>
     new Date(b.completedAt ?? NaN).getTime() - new Date(a.completedAt ?? NaN).getTime()
   );
 
@@ -78,13 +85,14 @@ const TasksHistory = ({ setEditingTaskHistory }: TasksHistoryProps) => {
   };
 
   return (
-    <div className="mt-12 space-y-6 animate-in slide-up">
+    <div className="space-y-6 animate-in slide-up">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 px-2">
         <div className="flex items-center gap-5">
           <div className="w-12 h-12 rounded-2xl bg-white/40 backdrop-blur-2xl border border-white/60 flex items-center justify-center shadow-xl shadow-sky-100/50 text-sky-500">
             <History className="w-5 h-5" />
           </div>
-          <h3 className="text-xl font-black text-sky-900">任務歷史</h3>
+          {/* 「任務歷史」已經寫在上面的檢視切換，這裡寫筆數 */}
+          <h3 className="text-xl font-black text-sky-900">共 {historyTasks.length} 筆完成紀錄</h3>
         </div>
         <button
           onClick={() => setEditingTaskHistory({ title: '', majorTaskTitle: '手動補登', indicatorId: 'growth', type: 'daily', completedAt: new Date().toISOString() })}

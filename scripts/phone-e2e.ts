@@ -676,7 +676,7 @@ const TITLES: Record<ScenarioId, string> = {
   S10: 'formatVersion 99 → 警告、不存檔',
   S11: '欠 N 張、撤銷這一筆（跨裝置）',
   S12: '雲端換成另一組資料 → 手機只顯示「用雲端的」，選了之後一致',
-  S13: '返回鍵的順序（視窗 → 小分頁 → 維度 → 離開）',
+  S13: '返回鍵的順序（視窗 → 小分頁 → 檢視 → 維度 → 離開）',
   S14: '安全區域（每個視窗）＋截圖（含深色模式）',
   S15: '正式版 debug 的雲端設定表單',
   S16: '外部連結用 Chrome 開',
@@ -1310,31 +1310,37 @@ const scenarios: Record<Exclude<ScenarioId, GalleryScenarioId>, ScenarioFn> = {
   async S13(ctx, ev) {
     await ensurePhone(ctx);
     if ((await ctx.app.resumedPackage()) !== TEST_APP_ID) await ctx.app.launch();
-    const state = () => ctx.phone.eval<{ tab: string | null; taskSub: string | null; editor: boolean }>(
-      `({ tab: localStorage.getItem('activeTab'), taskSub: localStorage.getItem('taskSubTab'), editor: !!document.querySelector('input[placeholder="輸入筆記標題"]') })`,
+    type BackState = { tab: string | null; taskSub: string | null; planView: string | null; editor: boolean };
+    const state = () => ctx.phone.eval<BackState>(
+      `({ tab: localStorage.getItem('activeTab'), taskSub: localStorage.getItem('taskSubTab'), planView: localStorage.getItem('planView'), editor: !!document.querySelector('input[placeholder="輸入筆記標題"]') })`,
     );
-    // 規劃 → 生活筆記 → 打開一筆筆記
+    // 規劃 → 計畫清單的「週曆」→ 生活筆記 → 打開一筆筆記（計畫清單記著停在週曆）
     check(await ctx.phone.clickMainTab(1), '點不到「規劃」');
     await sleep(500);
+    check(await ctx.phone.clickText('計畫清單'), '點不到「計畫清單」');
+    await sleep(300);
+    check(await ctx.phone.clickText('週曆'), '點不到「週曆」');
+    await sleep(300);
     check(await ctx.phone.clickText('生活筆記'), '點不到「生活筆記」');
     await sleep(500);
     check(await ctx.phone.eval<boolean>(`(() => { const b = document.querySelector('[aria-label="編輯筆記"]'); if (!b) return false; b.click(); return true; })()`), '沒有可以打開的筆記');
     await waitFor('筆記視窗打開', async () => (await state()).editor, { timeoutMs: 5_000 });
     const steps: string[] = [];
-    const expectAfterBack = async (what: string, ok: (s: { tab: string | null; taskSub: string | null; editor: boolean }) => boolean) => {
+    const expectAfterBack = async (what: string, ok: (s: BackState) => boolean) => {
       await ctx.app.key('KEYCODE_BACK');
       const s = await waitFor(what, async () => {
         const v = await state();
         return ok(v) ? v : null;
       }, { timeoutMs: 5_000 });
-      steps.push(`${what}（tab=${s.tab}, sub=${s.taskSub}, editor=${s.editor}）`);
+      steps.push(`${what}（tab=${s.tab}, sub=${s.taskSub}, view=${s.planView}, editor=${s.editor}）`);
     };
     await expectAfterBack('1. 關掉筆記視窗，還在生活筆記', (s) => !s.editor && s.tab === 'tasks' && s.taskSub === 'note');
-    await expectAfterBack('2. 回到計畫清單', (s) => s.tab === 'tasks' && s.taskSub === 'list');
-    await expectAfterBack('3. 回到維度', (s) => s.tab === 'indicators');
+    await expectAfterBack('2. 回到計畫清單（停在記著的週曆）', (s) => s.tab === 'tasks' && s.taskSub === 'list' && s.planView === 'calendar');
+    await expectAfterBack('3. 回到計畫清單的「清單」', (s) => s.tab === 'tasks' && s.taskSub === 'list' && s.planView === 'list');
+    await expectAfterBack('4. 回到維度', (s) => s.tab === 'indicators');
     await ctx.app.key('KEYCODE_BACK');
-    const left = await waitFor('4. 離開 App（縮到背景）', async () => ((await ctx.app.resumedPackage()) !== TEST_APP_ID ? true : null), { timeoutMs: 5_000 });
-    steps.push(`4. 離開 App：${left}`);
+    const left = await waitFor('5. 離開 App（縮到背景）', async () => ((await ctx.app.resumedPackage()) !== TEST_APP_ID ? true : null), { timeoutMs: 5_000 });
+    steps.push(`5. 離開 App：${left}`);
     ev.push(...steps);
     await ctx.app.launch();
     await ensurePhone(ctx);
